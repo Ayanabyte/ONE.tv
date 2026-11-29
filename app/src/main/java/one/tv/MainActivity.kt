@@ -108,34 +108,41 @@ class MainActivity : Activity() {
 
     private fun loadDigitalTdtChannels(): List<DigitalTdtChannel> {
         val manager = getSystemService(Context.TV_INPUT_SERVICE) as TvInputManager
-        val allInputs = manager.tvInputList
-        debugInfo = "Inputs detectados (${allInputs.size}): " +
-            allInputs.joinToString(", ") { "${it.id}[type=${it.type}]" }
-
-        val targetInputs = allInputs
-            .filter { it.type == TvInputInfo.TYPE_TUNER || it.id.contains("TDT", ignoreCase = true) || it.id.contains("tvinput", ignoreCase = true) }
+        val tunerInputs = manager.tvInputList
+            .filter { it.type == TvInputInfo.TYPE_TUNER }
             .map { it.id }
 
-        val projection = arrayOf(
-            "_id",
-            TvContract.Channels.COLUMN_DISPLAY_NAME,
-            TvContract.Channels.COLUMN_DISPLAY_NUMBER,
-            TvContract.Channels.COLUMN_SERVICE_TYPE,
-            "browsable"
-        )
+        val counts = mutableListOf<String>()
         val list = mutableListOf<DigitalTdtChannel>()
-        for (inputId in targetInputs) {
+
+        for (inputId in tunerInputs) {
             val uri = TvContract.buildChannelsUriForInput(inputId)
-            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            var rowCount = 0
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                rowCount = cursor.count
+                val idIdx = cursor.getColumnIndex("_id")
+                val nameIdx = cursor.getColumnIndex(TvContract.Channels.COLUMN_DISPLAY_NAME)
+                val numIdx = cursor.getColumnIndex(TvContract.Channels.COLUMN_DISPLAY_NUMBER)
+                val typeIdx = cursor.getColumnIndex(TvContract.Channels.COLUMN_SERVICE_TYPE)
+
                 while (cursor.moveToNext()) {
-                    if (cursor.getString(3) == TvContract.Channels.SERVICE_TYPE_AUDIO) continue
-                    if (!cursor.isNull(4) && cursor.getInt(4) == 0) continue
-                    val id = cursor.getLong(0)
-                    val name = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: "Canal $id"
-                    list += DigitalTdtChannel(id, inputId, cursor.getString(2)?.toIntOrNull(), name)
+                    val id = if (idIdx >= 0) cursor.getLong(idIdx) else cursor.position.toLong()
+                    val svcType = if (typeIdx >= 0) cursor.getString(typeIdx) else null
+                    if (svcType == TvContract.Channels.SERVICE_TYPE_AUDIO) continue
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } else null
+                    val numStr = if (numIdx >= 0) cursor.getString(numIdx) else null
+                    list += DigitalTdtChannel(
+                        id = id,
+                        inputId = inputId,
+                        number = numStr?.toIntOrNull(),
+                        name = name ?: "Canal $id"
+                    )
                 }
             }
+            counts += "$inputId -> $rowCount filas"
         }
+
+        debugInfo = counts.joinToString(" | ")
         return list.sortedWith(compareBy({ it.number ?: Int.MAX_VALUE }, { it.id }))
     }
 }
