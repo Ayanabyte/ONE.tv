@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.media.tv.TvContract
+import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.media.tv.TvView
 import android.os.Bundle
@@ -27,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var hudLabel: TextView
     private var channels: List<DigitalTdtChannel> = emptyList()
     private var currentIndex = 0
+    private var debugInfo = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,9 +45,11 @@ class MainActivity : Activity() {
         setContentView(root)
         try {
             channels = loadDigitalTdtChannels()
-            if (channels.isEmpty()) hudLabel.text = "Sin canales TDT digitales"
+            if (channels.isEmpty()) {
+                hudLabel.text = "Sin canales TDT digitales\n$debugInfo"
+            }
         } catch (failure: SecurityException) {
-            hudLabel.text = "Sin acceso a la lista de canales TDT"
+            hudLabel.text = "Sin acceso a la lista de canales TDT: ${failure.message}"
         }
     }
 
@@ -99,13 +103,19 @@ class MainActivity : Activity() {
         currentIndex = index
         tvView.reset()
         tvView.tune(channel.inputId, TvContract.buildChannelUri(channel.id), Bundle())
-        hudLabel.text = channel.name
+        hudLabel.text = "${channel.name} (${channel.inputId})"
     }
 
     private fun loadDigitalTdtChannels(): List<DigitalTdtChannel> {
         val manager = getSystemService(Context.TV_INPUT_SERVICE) as TvInputManager
-        val inputs = manager.tvInputList.map { it.id }
-            .filter { it.startsWith("com.tcl.tvinput/.TDTVInputService") }
+        val allInputs = manager.tvInputList
+        debugInfo = "Inputs detectados (${allInputs.size}): " +
+            allInputs.joinToString(", ") { "${it.id}[type=${it.type}]" }
+
+        val targetInputs = allInputs
+            .filter { it.type == TvInputInfo.TYPE_TUNER || it.id.contains("TDT", ignoreCase = true) || it.id.contains("tvinput", ignoreCase = true) }
+            .map { it.id }
+
         val projection = arrayOf(
             "_id",
             TvContract.Channels.COLUMN_DISPLAY_NAME,
@@ -114,7 +124,7 @@ class MainActivity : Activity() {
             "browsable"
         )
         val list = mutableListOf<DigitalTdtChannel>()
-        for (inputId in inputs) {
+        for (inputId in targetInputs) {
             val uri = TvContract.buildChannelsUriForInput(inputId)
             contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
