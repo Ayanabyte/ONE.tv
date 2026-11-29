@@ -1,0 +1,111 @@
+package one.tv
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Color
+import android.media.tv.TvContract
+import android.media.tv.TvInputManager
+import android.media.tv.TvView
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.TextView
+
+data class DigitalTdtChannel(
+    val id: Long,
+    val inputId: String,
+    val number: Int?,
+    val name: String
+)
+
+class MainActivity : Activity() {
+    private lateinit var tvView: TvView
+    private lateinit var hudLabel: TextView
+    private var channels: List<DigitalTdtChannel> = emptyList()
+    private var currentIndex = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        tvView = TvView(this)
+        hudLabel = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x99000000.toInt())
+            textSize = 18f
+            setPadding(24, 16, 24, 16)
+        }
+        root.addView(tvView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(hudLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START))
+        setContentView(root)
+        try {
+            channels = loadDigitalTdtChannels()
+            if (channels.isEmpty()) hudLabel.text = "Sin canales TDT digitales"
+        } catch (failure: SecurityException) {
+            hudLabel.text = "Sin acceso a la lista de canales TDT"
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        tuneChannelAt(currentIndex)
+    }
+
+    override fun onStop() {
+        tvView.reset()
+        super.onStop()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && channels.isNotEmpty()) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
+                    tuneChannelAt((currentIndex + 1) % channels.size)
+                    return true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    tuneChannelAt((currentIndex - 1 + channels.size) % channels.size)
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun tuneChannelAt(index: Int) {
+        val channel = channels.getOrNull(index) ?: return
+        currentIndex = index
+        tvView.reset()
+        tvView.tune(channel.inputId, TvContract.buildChannelUri(channel.id), Bundle())
+        hudLabel.text = channel.name
+    }
+
+    private fun loadDigitalTdtChannels(): List<DigitalTdtChannel> {
+        val manager = getSystemService(Context.TV_INPUT_SERVICE) as TvInputManager
+        val inputs = manager.tvInputList.map { it.id }
+            .filter { it.startsWith("com.tcl.tvinput/.TDTVInputService") }
+        val projection = arrayOf(
+            "_id",
+            TvContract.Channels.COLUMN_DISPLAY_NAME,
+            TvContract.Channels.COLUMN_DISPLAY_NUMBER,
+            TvContract.Channels.COLUMN_SERVICE_TYPE,
+            "browsable"
+        )
+        val list = mutableListOf<DigitalTdtChannel>()
+        for (inputId in inputs) {
+            val uri = TvContract.buildChannelsUriForInput(inputId)
+            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(3) == TvContract.Channels.SERVICE_TYPE_AUDIO) continue
+                    if (!cursor.isNull(4) && cursor.getInt(4) == 0) continue
+                    val id = cursor.getLong(0)
+                    val name = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: "Canal $id"
+                    list += DigitalTdtChannel(id, inputId, cursor.getString(2)?.toIntOrNull(), name)
+                }
+            }
+        }
+        return list.sortedWith(compareBy({ it.number ?: Int.MAX_VALUE }, { it.id }))
+    }
+}
