@@ -13,6 +13,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.TextView
+import one.tv.hbbtv.HbbTvLauncher
 
 data class DigitalTdtChannel(
     val id: Long,
@@ -50,15 +51,34 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        val returned = HbbTvLauncher.takeReturn(this)
+        if (returned != null && channels.isNotEmpty()) {
+            val foundIndex = channels.indexOfFirst { it.id == returned.id }
+            if (foundIndex >= 0) {
+                currentIndex = foundIndex
+            }
+        }
         tuneChannelAt(currentIndex)
     }
 
     override fun onStop() {
+        HbbTvLauncher.cancel(this)
         tvView.reset()
         super.onStop()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val activeChannel = channels.getOrNull(currentIndex)
+        if (activeChannel != null && HbbTvLauncher.handle(
+                this,
+                event,
+                activeChannel.inputId,
+                activeChannel.id,
+                activeChannel.name
+            )
+        ) {
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && channels.isNotEmpty()) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
