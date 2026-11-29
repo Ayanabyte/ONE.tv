@@ -12,8 +12,6 @@ import android.util.Log;
 import android.view.KeyEvent;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
-import java.text.Normalizer;
-import java.util.Locale;
 import java.util.WeakHashMap;
 import org.json.JSONObject;
 
@@ -74,22 +72,23 @@ public final class HbbTvLauncher {
     }
 
     public static boolean supported(String input, long id, boolean process64, boolean runtimePresent) {
-        return id >= 0
+        boolean ok = id >= 0
                 && input != null
                 && input.startsWith(TCL_TDT_PREFIX)
-                && !process64
                 && runtimePresent;
+        Log.d(TAG, "supported input=" + input + " id=" + id + " 64bit=" + process64 + " jar=" + runtimePresent + " -> " + ok);
+        return ok;
     }
 
     static boolean accepts(int key, String label) {
-        if (key == KeyEvent.KEYCODE_PROG_BLUE || key == KeyEvent.KEYCODE_PROG_YELLOW) return true;
-        if (key != KeyEvent.KEYCODE_PROG_RED || label == null) return false;
-        String name = Normalizer.normalize(label, Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "")
-                .toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9]", "")
-                .replaceAll("(4k|uhd|fhd|hd|sd)$", "");
-        return name.matches("(la1|la2|tve1|tve2|canal24horas|24horas|24h|clan|clantve|teledeporte|tdp)");
+        boolean accepted = key == KeyEvent.KEYCODE_PROG_BLUE
+                || key == KeyEvent.KEYCODE_PROG_YELLOW
+                || key == KeyEvent.KEYCODE_PROG_RED
+                || key == KeyEvent.KEYCODE_PROG_GREEN;
+        if (accepted) {
+            Log.d(TAG, "accepts key=" + key + " label=" + label);
+        }
+        return accepted;
     }
 
     public static boolean handle(Activity activity, KeyEvent event, String input, long id, String label) {
