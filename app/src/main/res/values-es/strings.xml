@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">One.tv</string>
-    <string name="hbbtv_loading">Abriendo HbbTV…</string>
-    <string name="hbbtv_menu">Opciones HbbTV</string>
-    <string name="hbbtv_continue">Continuar</string>
-    <string name="hbbtv_exit">Salir de HbbTV</string>
-    <string name="hbbtv_report">Diagnóstico</string>
-</resources>
