@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
         final ArrayList<Channels.Channel> data=result;final String message=error;
         main.post(()->{if(destroyed)return;long old=index>=0&&index<channels.size()?channels.get(index).id:-1;channels=data;index=-1;for(int i=0;i<channels.size();i++)if(channels.get(i).id==old){index=i;break;}loading=false;loadError=message;Log.i(TAG,"channels="+channels.size());if(nav.screen!=Navigation.Screen.LIVE)render();});
     });}
+    private int sessionId(){try{Object v=tv.getClass().getMethod("getSessionId").invoke(tv);return v instanceof Number?((Number)v).intValue():-1;}catch(Exception e){return -1;}}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView label(String t,int size){TextView v=new TextView(this);v.setText(t);v.setTextColor(Color.WHITE);v.setTextSize(size);return v;}
     private Button button(String text,Runnable action){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(18);b.setOnClickListener(v->action.run());return b;}
@@ -92,25 +93,26 @@ public final class MainActivity extends Activity {
         list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_activated_1,names){@Override public View getView(int pos,View view,ViewGroup parent){TextView row=(TextView)super.getView(pos,view,parent);row.setTextColor(Color.WHITE);row.setTextSize(20);row.setMinHeight(dp(48));return row;}});
         page.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((parent,v,pos,id)->select(pos));list.requestFocus();list.setSelection(Math.max(0,index));
     }
-    private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id);show("Sintonizando "+c.label(),false);
+    private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
-            @Override public void onVideoAvailable(String input){if(!current(input))return;videoReady=true;hbb.video(true);show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
-            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;videoReady=false;hbb.video(false);Log.d(TAG,"video unavailable reason="+reason);}
-            @Override public void onConnectionFailed(String input){if(current(input)){videoReady=false;hbb.video(false);show("No se pudo conectar al sintonizador",false);}}
-            @Override public void onDisconnected(String input){if(current(input)){videoReady=false;hbb.video(false);show("Sintonizador desconectado",false);}}
+            @Override public void onVideoAvailable(String input){if(!current(input))return;videoReady=true;hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
+            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;videoReady=false;hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
+            @Override public void onConnectionFailed(String input){if(current(input)){videoReady=false;hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
+            @Override public void onDisconnected(String input){if(current(input)){videoReady=false;hbb.video(false,-1);show("Sintonizador desconectado",false);}}
         });
         try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);show("Error de sintonización",false);}
     }
     private void show(String t,boolean temp){if(nav.screen!=Navigation.Screen.LIVE)return;main.removeCallbacks(hideHud);hud.setText(t);hud.setVisibility(View.VISIBLE);if(temp)main.postDelayed(hideHud,3000);}
     private void back(){if(nav.screen==Navigation.Screen.LIVE&&hbb.interactive()){hbb.key(KeyEvent.KEYCODE_BACK);return;}switch(nav.back(SystemClock.elapsedRealtime())){case WARN_EXIT:Toast.makeText(this,"Pulsa atrás de nuevo para salir",Toast.LENGTH_SHORT).show();break;case EXIT:finish();break;default:render();}}
     @Override public void onBackPressed(){back();}
-    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;if(e.getAction()!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(e);
+    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(code==KeyEvent.KEYCODE_PROG_BLUE){Log.i(TAG,"BLUE to tuner "+e.getAction());if(tv!=null)tv.dispatchKeyEvent(e);consumed.add(code);return true;}if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;if(e.getAction()!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(e);
         if(code==KeyEvent.KEYCODE_BACK){if(e.getRepeatCount()==0)back();consumed.add(code);return true;}
         if(nav.screen!=Navigation.Screen.LIVE)return super.dispatchKeyEvent(e);
         if(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_CHANNEL_DOWN){select(index+(code==KeyEvent.KEYCODE_CHANNEL_UP?1:-1));consumed.add(code);return true;}
         if(hbb.key(code)){consumed.add(code);return true;}
-        if(code>=183&&code<=186){if(code==186)show("HbbTV no disponible o todavía iniciándose",true);consumed.add(code);return true;}
-        if(code==KeyEvent.KEYCODE_DPAD_LEFT){screen(Navigation.Screen.CHANNELS);consumed.add(code);return true;}
+        if(code>=183&&code<=185){consumed.add(code);return true;}
+        if(code==KeyEvent.KEYCODE_DPAD_LEFT&&!hbb.interactive()){screen(Navigation.Screen.CHANNELS);consumed.add(code);return true;}
+        if(code==KeyEvent.KEYCODE_DPAD_CENTER&&hbb.onHook()){hbb.blue();consumed.add(code);return true;}
         if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER){if(index>=0)show(channels.get(index).label(),true);consumed.add(code);return true;}
         return super.dispatchKeyEvent(e);
     }
