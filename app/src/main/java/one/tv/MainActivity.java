@@ -105,10 +105,18 @@ public final class MainActivity extends Activity {
     private void show(String t,boolean temp){if(nav.screen!=Navigation.Screen.LIVE)return;main.removeCallbacks(hideHud);hud.setText(t);hud.setVisibility(View.VISIBLE);if(temp)main.postDelayed(hideHud,3000);}
     private void back(){if(nav.screen==Navigation.Screen.LIVE&&hbb.interactive()){hbb.key(KeyEvent.KEYCODE_BACK);return;}switch(nav.back(SystemClock.elapsedRealtime())){case WARN_EXIT:Toast.makeText(this,"Pulsa atrás de nuevo para salir",Toast.LENGTH_SHORT).show();break;case EXIT:finish();break;default:render();}}
     @Override public void onBackPressed(){back();}
-    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(code==KeyEvent.KEYCODE_PROG_BLUE){Log.i(TAG,"BLUE to tuner "+e.getAction());if(tv!=null)tv.dispatchKeyEvent(e);consumed.add(code);return true;}if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;if(e.getAction()!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(e);
+    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;if(e.getAction()!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(e);
         if(code==KeyEvent.KEYCODE_BACK){if(e.getRepeatCount()==0)back();consumed.add(code);return true;}
         if(nav.screen!=Navigation.Screen.LIVE)return super.dispatchKeyEvent(e);
         if(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_CHANNEL_DOWN){select(index+(code==KeyEvent.KEYCODE_CHANNEL_UP?1:-1));consumed.add(code);return true;}
+        if(code==KeyEvent.KEYCODE_PROG_BLUE){
+            if(consumed.contains(code))return true;
+            if(e.getRepeatCount()==0 && hbb.blue()){
+                consumed.add(code);
+                return true;
+            }
+            return super.dispatchKeyEvent(e);
+        }
         if(hbb.key(code)){consumed.add(code);return true;}
         if(code>=183&&code<=185){consumed.add(code);return true;}
         if(code==KeyEvent.KEYCODE_DPAD_LEFT&&!hbb.interactive()){screen(Navigation.Screen.CHANNELS);consumed.add(code);return true;}

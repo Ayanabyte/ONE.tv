@@ -27,9 +27,7 @@ final class NativeHbb {
     private Phase phase=Phase.IDLE;
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
-    private boolean fitted;
-    private int blueAttempts;
-    private long blueAt;
+    private static final int PAGE_WIDTH = 1280, PAGE_HEIGHT = 720;
     private long channel=-1;
     private int serviceId,sessionId=-1,bindAttempts,waitAttempts;
     private String lastState="",lastUrl="";
@@ -40,7 +38,7 @@ final class NativeHbb {
         try {
             String state=String.valueOf(call(engine,"getState"));
             if(!state.equals(lastState)){Log.i(TAG,"state="+state+" channel="+channel);lastState=state;}
-            fit();url=pageUrl();
+            url=pageUrl();
             if(url!=null&&!url.equals(lastUrl)){
                 Log.i(TAG,"url="+url+" interactive="+interactive);
                 boolean wasPortal=isPortal(lastUrl);lastUrl=url;
@@ -51,7 +49,10 @@ final class NativeHbb {
         if(url==null)Log.d(TAG,"url null; capa="+describe(host));
         main.postDelayed(this,800);
     }};
-    NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;visual();}
+    NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;
+        View screen=(View)host.getParent();
+        screen.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit(r-l,b-t));
+        visual();}
     void channel(long id,int service){channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
     void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
     void menu(boolean shown){menu=shown;if(shown)interactive=false;visual();}
@@ -100,7 +101,9 @@ final class NativeHbb {
             View v=(View)w.getDeclaredConstructor(android.content.Context.class).newInstance(activity);
             v.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
             v.setBackgroundColor(0x00000000);
-            host.addView(v);v.setFocusable(true);fit();
+            try { w.getMethod("setInitialScale",int.class).invoke(v,100); }
+            catch(ReflectiveOperationException e){Log.w(TAG,"TCL initial page scale unavailable",e);}
+            host.addView(v);v.setFocusable(true);
             Log.i(TAG,"vendor WebView created by app; children="+host.getChildCount());
         }catch(Exception|LinkageError e){Log.w(TAG,"vendor WebView creation failed",e);}
     }
@@ -200,7 +203,7 @@ final class NativeHbb {
     }
     private void visual(){
         // Do not remove or set GONE on the browser while changing screens.
-        boolean show=!menu&&interactive&&(phase==Phase.RUNNING||phase==Phase.STARTING);
+        boolean show=!menu&&(video||interactive)&&(phase==Phase.RUNNING||phase==Phase.STARTING);
         host.setAlpha(show?1f:0f);host.setDescendantFocusability(show&&interactive?ViewGroup.FOCUS_AFTER_DESCENDANTS:ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if(!show)host.clearFocus();
     }
@@ -225,33 +228,33 @@ final class NativeHbb {
     }
     private static boolean isPortal(String url){return url!=null&&url.contains("hbbtv.lovestv.es/");}
     boolean onHook(){return lastUrl!=null&&(lastUrl.contains("atresmedia-hook")||lastUrl.contains("lovestv"));}
-    void blue(){
-        if(browser==null)return;
-        try{
-            java.lang.reflect.Method m=browser.getClass().getMethod("pushKeyEventWithName",String.class,boolean.class,int.class,int.class);
-            m.invoke(browser,"hbbtv_tbrowser",false,406,406);
-            m.invoke(browser,"hbbtv_tbrowser",true,406,0);
-            Log.i(TAG,"blue pushed");
-        }catch(Exception|LinkageError e){Log.w(TAG,"blue push failed",e);}
+    boolean blue(){
+        if(menu || (!video && !interactive))return false;
+        if(browser!=null && browserReady){
+            try{
+                Method push=browser.getClass().getMethod("pushKeyEventWithName",String.class,boolean.class,int.class,int.class);
+                push.invoke(browser,"hbbtv_tbrowser",false,406,406);
+                push.invoke(browser,"hbbtv_tbrowser",true,406,0);
+                Log.i(TAG,"Blue sent to HbbTV browser");
+                return true;
+            }catch(ReflectiveOperationException|LinkageError e){Log.w(TAG,"Browser blue unavailable",e);}
+        }
+        return key(KeyEvent.KEYCODE_PROG_BLUE);
     }
-    private void fit(){
-        if(fitted)return;
-        View v=findWebView(host);
-        if(v==null)return;
-        int w=host.getWidth(),h=host.getHeight();
-        if(w<640||h<360||Math.abs((float)w/h-1.7777778f)>=0.05f)return;
-        try{
-            float d=activity.getResources().getDisplayMetrics().density;
-            int pw=Math.round(1280f*d),ph=Math.round(720f*d);
-            ViewGroup.LayoutParams lp=host.getLayoutParams();
-            lp.width=pw;lp.height=ph;
-            if(lp instanceof FrameLayout.LayoutParams)((FrameLayout.LayoutParams)lp).gravity=android.view.Gravity.TOP|android.view.Gravity.START;
+    private void fit(int width,int height){
+        if(width<=0 || height<=0)return;
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)host.getLayoutParams();
+        if(lp.width!=PAGE_WIDTH || lp.height!=PAGE_HEIGHT || lp.gravity!=android.view.Gravity.CENTER){
+            lp.width=PAGE_WIDTH;
+            lp.height=PAGE_HEIGHT;
+            lp.gravity=android.view.Gravity.CENTER;
             host.setLayoutParams(lp);
-            float k=w/(float)pw;
-            host.setPivotX(0);host.setPivotY(0);host.setScaleX(k);host.setScaleY(k);
-            host.post(()->{host.setTranslationX(-host.getLeft());host.setTranslationY(-host.getTop());});
-            fitted=true;Log.i(TAG,"geometry host="+pw+"x"+ph+" k="+k);
-        }catch(Exception|LinkageError e){fitted=true;Log.w(TAG,"geometry failed",e);}
+        }
+        float scale=Math.min(width/(float)PAGE_WIDTH,height/(float)PAGE_HEIGHT);
+        host.setPivotX(PAGE_WIDTH/2f);
+        host.setPivotY(PAGE_HEIGHT/2f);
+        host.setScaleX(scale);
+        host.setScaleY(scale);
     }
     private static Object field(Object o,String name)throws Exception{for(Class<?> c=o.getClass();c!=null;c=c.getSuperclass())try{java.lang.reflect.Field f=c.getDeclaredField(name);f.setAccessible(true);return f.get(o);}catch(NoSuchFieldException ignored){}return null;}
     private String pageUrl(){
