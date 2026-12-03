@@ -101,11 +101,22 @@ final class NativeHbb {
             View v=(View)w.getDeclaredConstructor(android.content.Context.class).newInstance(activity);
             v.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
             v.setBackgroundColor(0x00000000);
-            try { w.getMethod("setInitialScale",int.class).invoke(v,100); }
-            catch(ReflectiveOperationException e){Log.w(TAG,"TCL initial page scale unavailable",e);}
             host.addView(v);v.setFocusable(true);
             Log.i(TAG,"vendor WebView created by app; children="+host.getChildCount());
         }catch(Exception|LinkageError e){Log.w(TAG,"vendor WebView creation failed",e);}
+    }
+    private void configurePageScale(View web){
+        try {
+            Class<?> type=Class.forName("tcl.webkit.WebView");
+            Object settings=type.getMethod("getSettings").invoke(web);
+            Class<?> settingsType=type.getMethod("getSettings").getReturnType();
+            settingsType.getMethod("setUseWideViewPort",boolean.class).invoke(settings,true);
+            settingsType.getMethod("setLoadWithOverviewMode",boolean.class).invoke(settings,true);
+            type.getMethod("setInitialScale",int.class).invoke(web,0);
+            Log.i(TAG,"HbbTV page configured to fit content width");
+        } catch(ReflectiveOperationException|LinkageError e){
+            Log.w(TAG,"HbbTV page scale unavailable",e);
+        }
     }
     /** Do not depend on the vendor callback: the browser instance is the real signal. */
     private void awaitBrowser(){
@@ -130,7 +141,10 @@ final class NativeHbb {
                 Log.i(TAG,"DVB descriptor bound arg0="+s+" service="+serviceId+" realSession="+sessionId);
             }catch(Exception|LinkageError e){Log.w(TAG,"DVB descriptor failed",e);}
         }
-        if(video)start();
+        if(video){
+            if(web!=null)configurePageScale(web);
+            start();
+        }
     }
     private static View findWebView(View v){
         if(v.getClass().getName().startsWith("tcl.webkit.")&&v.getClass().getSimpleName().contains("WebView"))return v;
