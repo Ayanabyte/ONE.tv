@@ -27,7 +27,6 @@ final class NativeHbb {
     private Phase phase=Phase.IDLE;
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
-    private static final int PAGE_WIDTH = 1280, PAGE_HEIGHT = 720;
     private long channel=-1;
     private int serviceId,sessionId=-1,bindAttempts,waitAttempts;
     private String lastState="",lastUrl="";
@@ -50,8 +49,6 @@ final class NativeHbb {
         main.postDelayed(this,800);
     }};
     NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;
-        View screen=(View)host.getParent();
-        screen.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit(r-l,b-t));
         visual();}
     void channel(long id,int service){channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
     void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
@@ -254,21 +251,6 @@ final class NativeHbb {
             }catch(ReflectiveOperationException|LinkageError e){Log.w(TAG,"Browser blue unavailable",e);}
         }
         return key(KeyEvent.KEYCODE_PROG_BLUE);
-    }
-    private void fit(int width,int height){
-        if(width<=0 || height<=0)return;
-        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)host.getLayoutParams();
-        if(lp.width!=PAGE_WIDTH || lp.height!=PAGE_HEIGHT || lp.gravity!=android.view.Gravity.CENTER){
-            lp.width=PAGE_WIDTH;
-            lp.height=PAGE_HEIGHT;
-            lp.gravity=android.view.Gravity.CENTER;
-            host.setLayoutParams(lp);
-        }
-        float scale=Math.min(width/(float)PAGE_WIDTH,height/(float)PAGE_HEIGHT);
-        host.setPivotX(PAGE_WIDTH/2f);
-        host.setPivotY(PAGE_HEIGHT/2f);
-        host.setScaleX(scale);
-        host.setScaleY(scale);
     }
     private static Object field(Object o,String name)throws Exception{for(Class<?> c=o.getClass();c!=null;c=c.getSuperclass())try{java.lang.reflect.Field f=c.getDeclaredField(name);f.setAccessible(true);return f.get(o);}catch(NoSuchFieldException ignored){}return null;}
     private String pageUrl(){
