@@ -15,10 +15,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
-      - name: SDK 37
+      - name: SDK
         run: |
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager 'platforms;android-37' 'build-tools;37.0.0' || sdkmanager --channel=3 'platforms;android-37' 'build-tools;37.0.0'
+          sdkmanager --channel=3 'platforms;android-37' 'build-tools;37.0.0' || true
       - name: Build
         run: |
           chmod +x gradlew
