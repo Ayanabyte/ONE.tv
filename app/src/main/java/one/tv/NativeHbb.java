@@ -109,8 +109,17 @@ final class NativeHbb {
             Class<?> settingsType=type.getMethod("getSettings").getReturnType();
             settingsType.getMethod("setUseWideViewPort",boolean.class).invoke(settings,true);
             settingsType.getMethod("setLoadWithOverviewMode",boolean.class).invoke(settings,true);
-            type.getMethod("setInitialScale",int.class).invoke(web,0);
-            Log.i(TAG,"HbbTV page configured to fit content width");
+            // Use the physical pixel size of the full-screen host for the 720p page.
+            int width=host.getWidth();
+            int height=host.getHeight();
+            if(width<=0 || height<=0){
+                android.util.DisplayMetrics metrics=activity.getResources().getDisplayMetrics();
+                width=metrics.widthPixels;
+                height=metrics.heightPixels;
+            }
+            int percent=Math.max(1,Math.round(100f*Math.min(width/1280f,height/720f)));
+            type.getMethod("setInitialScale",int.class).invoke(web,percent);
+            Log.i(TAG,"HbbTV viewport="+width+"x"+height+" initialScale="+percent+"%");
         } catch(ReflectiveOperationException|LinkageError e){
             Log.w(TAG,"HbbTV page scale unavailable",e);
         }
