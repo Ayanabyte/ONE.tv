@@ -358,7 +358,96 @@ final class NativeHbb {
         String host=android.net.Uri.parse(lastUrl).getHost();
         return atresChannel||(host!=null&&(host.equals("atresmedia.com")||host.endsWith(".atresmedia.com")));
     }
+    // Only the verified 1.45 GREEN ad action, invoked by the physical remote.
+    private static final String GREEN_AD_SCRIPT =
+            "(function(){try{\n" +
+            "if(location.origin!=='https://hbbtv.lovestv.es'||location.pathname.indexOf('/lovestv3-4.0.0/')!==0)return 'not-ad';\n" +
+            "var c=document.getElementById('_vue-hbbtv-player-player'),v=document.getElementById('_vue-hbbtv-player-video');\n" +
+            "if(!c||!v||v.tagName!=='VIDEO'||!/(^|\\s)_vue-hbbtv-player-adBreak(\\s|$)/.test(c.className))return 'not-ad';\n" +
+            "var diag=window.__oneAdDiagnostics||(window.__oneAdDiagnostics={started:Date.now(),lastAttempt:0,advance:[]});\n" +
+            "function tryAdvance(e){\n" +
+            "  if(e.keyCode!==404||e.isTrusted!==true)return;\n" +
+            "  if(location.origin!=='https://hbbtv.lovestv.es'||location.pathname.indexOf('/lovestv3-4.0.0/')!==0)return;\n" +
+            "  var c=document.getElementById('_vue-hbbtv-player-player'),v=document.getElementById('_vue-hbbtv-player-video');\n" +
+            "  if(!c||!v||v.tagName!=='VIDEO'||!/(^|\\s)_vue-hbbtv-player-adBreak(\\s|$)/.test(c.className))return;\n" +
+            "  if(Date.now()-diag.lastAttempt<2500)return;\n" +
+            "  diag.lastAttempt=Date.now();\n" +
+            "  var attempt={age:diag.lastAttempt-diag.started,status:'checking',before:v.currentTime,duration:v.duration};\n" +
+            "  diag.advance.push(attempt);while(diag.advance.length>6)diag.advance.shift();\n" +
+            "  try{\n" +
+            "    var duration=v.duration,target=duration-0.25,ok=false;\n" +
+            "    if(!isFinite(duration)||duration<1||duration>180||v.readyState<1){attempt.status='not-ready';hint('Espera a que cargue el anuncio');return;}\n" +
+            "    for(var r=0;r<v.seekable.length;r++)if(v.seekable.start(r)<=target&&v.seekable.end(r)>=target)ok=true;\n" +
+            "    if(!ok){attempt.status='not-seekable';hint('El vídeo no ofrece avance hasta el final');return;}\n" +
+            "    if(v.currentTime>=target){attempt.status='already-at-end';return;}\n" +
+            "    v.currentTime=target;attempt.target=target;attempt.status='requested';\n" +
+            "    e.preventDefault();e.stopImmediatePropagation();hint('Saltando anuncio…');\n" +
+            "    window.setTimeout(function(){attempt.after300=v.currentTime;attempt.ended300=v.ended;attempt.seeking300=v.seeking;},300);\n" +
+            "    window.setTimeout(function(){attempt.after1800=v.currentTime;attempt.duration1800=v.duration;attempt.ready1800=v.readyState;attempt.adBreak1800=/(^|\\s)_vue-hbbtv-player-adBreak(\\s|$)/.test(c.className);},1800);\n" +
+            "  }catch(error){attempt.status='error';attempt.error=String(error).substring(0,160);hint('No se pudo aplicar el avance');}\n" +
+            "}\n" +
+            "function hint(message){\n" +
+            "  var el=document.getElementById('one-ad-hint');\n" +
+            "  if(!el){el=document.createElement('div');el.id='one-ad-hint';el.style.cssText='position:fixed;top:28px;left:28px;z-index:2147483647;padding:12px 18px;background:rgba(0,0,0,.85);color:white;font:20px sans-serif;border-radius:6px;pointer-events:none;';document.body.appendChild(el);}\n" +
+            "  el.textContent=message;el.style.display='block';\n" +
+            "  if(diag.hintTimer)window.clearTimeout(diag.hintTimer);\n" +
+            "  diag.hintTimer=window.setTimeout(function(){el.style.display='none';},3000);\n" +
+            "}\n" +
+            "\n" +
+            "tryAdvance({keyCode:404,isTrusted:true,preventDefault:function(){},stopImmediatePropagation:function(){}});\n" +
+            "return 'ad-handled';\n" +
+            "}catch(e){return 'ad-error';}})()\n";
+    private static boolean isLovePlaybackPage(String url){
+        return url!=null&&url.startsWith("https://hbbtv.lovestv.es/lovestv3-4.0.0/");
+    }
+    private boolean tryGreenAd(){
+        if(!interactive||atresplayer||browser==null||!isLovePlaybackPage(lastUrl))return false;
+        try{
+            Object common=browser.getClass().getMethod("getCommonWebView",String.class)
+                    .invoke(browser,"hbbtv_tbrowser");
+            Object page=common==null?null:field(common,"mWebView");
+            if(page==null)return false;
+            String url=String.valueOf(page.getClass().getMethod("getUrl").invoke(page));
+            if(!isLovePlaybackPage(url))return false;
+            Method evaluate=null;
+            for(Method m:page.getClass().getMethods()){
+                Class<?>[] types=m.getParameterTypes();
+                if(m.getName().equals("evaluateJavascript")&&types.length==2&&
+                        types[0]==String.class&&types[1].isInterface()){evaluate=m;break;}
+            }
+            if(evaluate==null)return false;
+            Class<?> type=evaluate.getParameterTypes()[1];
+            ClassLoader loader=type.getClassLoader();
+            if(loader==null)loader=getClass().getClassLoader();
+            final long tuned=channel;
+            Object callback=Proxy.newProxyInstance(loader,new Class<?>[]{type},(proxy,method,args)->{
+                if(method.getDeclaringClass()==Object.class)return objectResult(proxy,method,args);
+                String outcome=args!=null&&args.length>0?String.valueOf(args[0]):"unknown";
+                main.post(()->{
+                    if(phase!=Phase.RUNNING||menu||!interactive||atresplayer||channel!=tuned||
+                            !isLovePlaybackPage(lastUrl)||!url.equals(pageUrl()))return;
+                    Log.i(TAG,"LOVEStv GREEN result="+outcome);
+                    if(!outcome.contains("ad-handled")&&!outcome.contains("ad-error")){
+                        if(!nativeKey(KeyEvent.KEYCODE_PROG_GREEN)){
+                            try{
+                                Method push=browser.getClass().getMethod("pushKeyEventWithName",String.class,boolean.class,int.class,int.class);
+                                push.invoke(browser,"hbbtv_tbrowser",false,404,404);
+                                push.invoke(browser,"hbbtv_tbrowser",true,404,0);
+                            }catch(Exception|LinkageError e){Log.w(TAG,"GREEN browser fallback unavailable",e);}
+                        }
+                    }
+                });
+                return null;
+            });
+            evaluate.invoke(page,GREEN_AD_SCRIPT,callback);
+            return true;
+        }catch(Exception|LinkageError e){Log.w(TAG,"GREEN ad action unavailable; native key retained",e);return false;}
+    }
     boolean key(int code){
+        if(phase==Phase.RUNNING&&!menu&&code==KeyEvent.KEYCODE_PROG_GREEN&&tryGreenAd())return true;
+        return nativeKey(code);
+    }
+    private boolean nativeKey(int code){
         if(phase!=Phase.RUNNING||menu||(!video&&!interactive))return false;
         // The red application may replace the hook document or open inside it.
         // Mark the session even when TCL lets Android deliver the red event.
