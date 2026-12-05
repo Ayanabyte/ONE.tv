@@ -28,6 +28,9 @@ final class NativeHbb {
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
     private boolean dumped;
+    private View fittedPage;
+    private int originalWidth,originalHeight;
+    private float originalScaleX,originalScaleY,originalPivotX,originalPivotY;
     private long channel=-1;
     private int serviceId,sessionId=-1,bindAttempts,waitAttempts;
     private String lastState="",lastUrl="";
@@ -46,13 +49,15 @@ final class NativeHbb {
                 else if(wasPortal&&!isPortal(url)){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
             }
         }catch(Exception|LinkageError e){Log.d(TAG,"state query unavailable",e);}
+        try{fitBroadcastPage(url);}
+        catch(Exception|LinkageError e){Log.d(TAG,"browser layout unavailable",e);}
         if(url==null)Log.d(TAG,"url null; capa="+describe(host));
         if(!dumped){dumped=true;View wv=findWebView(host);try{Object sc=wv.getClass().getMethod("getScale").invoke(wv);Object cw=wv.getClass().getMethod("getContentWidth").invoke(wv);Log.i(TAG,"layout host="+host.getWidth()+"x"+host.getHeight()+" web="+wv.getWidth()+"x"+wv.getHeight()+" scale="+sc+" content="+cw);}catch(Exception ex){Log.w(TAG,"metrics failed",ex);}}
         main.postDelayed(this,800);
     }};
     NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;
         visual();}
-    void channel(long id,int service){channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
+    void channel(long id,int service){restorePageLayout();channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
     void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
     void menu(boolean shown){menu=shown;if(shown)interactive=false;visual();}
     boolean interactive(){return interactive&&!menu;}
@@ -144,6 +149,53 @@ final class NativeHbb {
             w.getMethod("registerDvbProtocolAsync",int.class,int.class).invoke(web,s,serviceId);
         }catch(Exception|LinkageError e){Log.w(TAG,"DVB rebind failed",e);}
     }
+    private void fitBroadcastPage(String url)throws Exception{
+        if(url==null||url.isEmpty())return;
+        if(!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")){
+            restorePageLayout();
+            return;
+        }
+        Object common=browser.getClass().getMethod("getCommonWebView",String.class)
+                .invoke(browser,"hbbtv_tbrowser");
+        Object current=common==null?null:field(common,"mWebView");
+        View page=current instanceof View?(View)current:null;
+        if(page==null||!page.isAttachedToWindow())page=findWebView(host);
+        if(page==null||!page.isAttachedToWindow())return;
+        if(page!=fittedPage)restorePageLayout();
+        ViewGroup.LayoutParams params=page.getLayoutParams();
+        if(params==null||host.getWidth()==0||host.getHeight()==0)return;
+
+        // Give the browser the complete 720p layout at device density before Android
+        // composites it over the tuner. Shrinking a clipped 1920px view loses its right edge.
+        float density=page.getResources().getDisplayMetrics().density;
+        int width=Math.round(1280*density),height=Math.round(720*density);
+        float fit=Math.min((float)host.getWidth()/width,(float)host.getHeight()/height);
+        if(fittedPage==null){
+            fittedPage=page;
+            originalWidth=params.width;originalHeight=params.height;
+            originalScaleX=page.getScaleX();originalScaleY=page.getScaleY();
+            originalPivotX=page.getPivotX();originalPivotY=page.getPivotY();
+        }else if(params.width==width&&params.height==height&&page.getScaleX()==fit
+                &&page.getScaleY()==fit&&page.getPivotX()==0&&page.getPivotY()==0)return;
+        page.setPivotX(0);page.setPivotY(0);
+        page.setScaleX(fit);page.setScaleY(fit);
+        if(params.width!=width||params.height!=height){
+            params.width=width;params.height=height;page.setLayoutParams(params);
+        }
+        Log.i(TAG,"layout host="+host.getWidth()+"x"+host.getHeight()+" browser canvas="
+                +width+"x"+height+" density="+density+" fit="+fit+" url="+url);
+    }
+    private void restorePageLayout(){
+        View page=fittedPage;
+        if(page==null)return;
+        fittedPage=null;
+        ViewGroup.LayoutParams params=page.getLayoutParams();
+        if(params!=null){
+            params.width=originalWidth;params.height=originalHeight;page.setLayoutParams(params);
+        }
+        page.setPivotX(originalPivotX);page.setPivotY(originalPivotY);
+        page.setScaleX(originalScaleX);page.setScaleY(originalScaleY);
+    }
     private void configurePortalLayout(){
         // Target the page that reports the portal URL. The host can also contain a spare WebView.
         try{
@@ -151,15 +203,10 @@ final class NativeHbb {
                     .invoke(browser,"hbbtv_tbrowser");
             Object page=common==null?null:field(common,"mWebView");
             if(page==null)page=findWebView(host);
-            int width=host.getWidth(),height=host.getHeight();
-            if(page==null||width<=0||height<=0)return;
+            if(page==null)return;
             String script="javascript:(function(){"
                     +"if(location.origin!=='https://hbbtv.lovestv.es'||location.pathname.indexOf('/lovestv3-4.0.0/')!==0)return;"
                     +"function apply(){"
-                    +"var meta=document.querySelector('meta[name=viewport]');"
-                    +"if(!meta||!document.getElementById('broadcast'))return;"
-                    +"var scale=Math.min("+width+"/1280,"+height+"/720)/(window.devicePixelRatio||1);"
-                    +"meta.setAttribute('content','width=1280,initial-scale='+scale);"
                     +"if(document.getElementById('one-preview-layout'))return;"
                     +"var style=document.createElementNS('http://www.w3.org/1999/xhtml','style');"
                     +"style.id='one-preview-layout';"
@@ -172,7 +219,7 @@ final class NativeHbb {
                     +"if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',apply);else apply();"
                     +"})()";
             page.getClass().getMethod("loadUrl",String.class).invoke(page,script);
-            Log.i(TAG,"portal layout requested host="+width+"x"+height);
+            Log.i(TAG,"portal focus style requested");
         }catch(Exception|LinkageError e){Log.w(TAG,"portal layout unavailable",e);}
     }
     private void prepareCanvas(){
