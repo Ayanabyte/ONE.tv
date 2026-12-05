@@ -27,7 +27,7 @@ final class NativeHbb {
     private Phase phase=Phase.IDLE;
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
-    private boolean dumped,atresplayer,la1;
+    private boolean dumped,atresplayer,la1,ccmaChannel;
     private View fittedPage;
     private int originalWidth,originalHeight;
     private float originalScaleX,originalScaleY,originalPivotX,originalPivotY;
@@ -67,6 +67,7 @@ final class NativeHbb {
         visual();}
     void channel(long id,int service,String name){
         la1=name.trim().matches("(?i)la\\s*1(?:\\b.*)?");
+        ccmaChannel=name.trim().matches("(?i).*(?<![a-z0-9])(?:tv\\s*3|s\\s*x\\s*3|s[uú]per\\s*3)(?:\\s*U?HD)?(?![a-z0-9]).*");
         restorePageLayout();atresplayer=false;channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
     void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
     void menu(boolean shown){menu=shown;if(shown){interactive=false;atresplayer=false;}visual();}
@@ -160,8 +161,8 @@ final class NativeHbb {
         }catch(Exception|LinkageError e){Log.w(TAG,"DVB rebind failed",e);}
     }
     private void fitBroadcastPage(String url)throws Exception{
-        if(!la1&&(url==null||url.isEmpty()))return;
-        int layoutWidth=RtveScalePolicy.layoutWidth(url,la1);
+        if(!la1&&!ccmaChannel&&(url==null||url.isEmpty()))return;
+        int layoutWidth=ccmaChannel?1280:RtveScalePolicy.layoutWidth(url,la1);
         if(layoutWidth==0&&!atresplayer&&!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")){
             restorePageLayout();
             return;
