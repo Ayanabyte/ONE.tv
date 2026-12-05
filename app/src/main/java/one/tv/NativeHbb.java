@@ -42,7 +42,7 @@ final class NativeHbb {
             if(url!=null&&!url.equals(lastUrl)){
                 Log.i(TAG,"url="+url+" interactive="+interactive);
                 boolean wasPortal=isPortal(lastUrl);lastUrl=url;
-                if(!menu&&isPortal(url)){interactive=true;rebind();visual();}
+                if(!menu&&isPortal(url)){interactive=true;rebind();configurePortalLayout();visual();}
                 else if(wasPortal&&!isPortal(url)){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
             }
         }catch(Exception|LinkageError e){Log.d(TAG,"state query unavailable",e);}
@@ -144,6 +144,37 @@ final class NativeHbb {
             w.getMethod("registerDvbProtocolAsync",int.class,int.class).invoke(web,s,serviceId);
         }catch(Exception|LinkageError e){Log.w(TAG,"DVB rebind failed",e);}
     }
+    private void configurePortalLayout(){
+        // Target the page that reports the portal URL. The host can also contain a spare WebView.
+        try{
+            Object common=browser.getClass().getMethod("getCommonWebView",String.class)
+                    .invoke(browser,"hbbtv_tbrowser");
+            Object page=common==null?null:field(common,"mWebView");
+            if(page==null)page=findWebView(host);
+            int width=host.getWidth(),height=host.getHeight();
+            if(page==null||width<=0||height<=0)return;
+            String script="javascript:(function(){"
+                    +"if(location.origin!=='https://hbbtv.lovestv.es'||location.pathname.indexOf('/lovestv3-4.0.0/')!==0)return;"
+                    +"function apply(){"
+                    +"var meta=document.querySelector('meta[name=viewport]');"
+                    +"if(!meta||!document.getElementById('broadcast'))return;"
+                    +"var scale=Math.min("+width+"/1280,"+height+"/720)/(window.devicePixelRatio||1);"
+                    +"meta.setAttribute('content','width=1280,initial-scale='+scale);"
+                    +"if(document.getElementById('one-preview-layout'))return;"
+                    +"var style=document.createElementNS('http://www.w3.org/1999/xhtml','style');"
+                    +"style.id='one-preview-layout';"
+                    +"style.textContent='[class*=_broadcastPlaceholder_]:focus:after{"
+                    +"left:0!important;top:0!important;width:100%!important;height:100%!important;"
+                    +"box-sizing:border-box!important;box-shadow:none!important}"
+                    +"[class*=_broadcastPlaceholder_]:focus{z-index:21}"
+                    +"#broadcast[width=\"430px\"]{border-bottom:0!important}';"
+                    +"document.head.appendChild(style);}"
+                    +"if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',apply);else apply();"
+                    +"})()";
+            page.getClass().getMethod("loadUrl",String.class).invoke(page,script);
+            Log.i(TAG,"portal layout requested host="+width+"x"+height);
+        }catch(Exception|LinkageError e){Log.w(TAG,"portal layout unavailable",e);}
+    }
     private void prepareCanvas(){
         try{
             Object common=browser.getClass().getMethod("getCommonWebView",String.class).invoke(browser,"hbbtv_tbrowser");
@@ -166,7 +197,7 @@ final class NativeHbb {
             settingsType.getMethod("setSupportZoom",boolean.class).invoke(settings,true);
             settingsType.getMethod("setBuiltInZoomControls",boolean.class).invoke(settings,false);
             settingsType.getMethod("setLoadWithOverviewMode",boolean.class).invoke(settings,false);
-            type.getMethod("setInitialScale",int.class).invoke(web,72);
+            type.getMethod("setInitialScale",int.class).invoke(web,75);
             Log.i(TAG,"page scale 75%");
         } catch(ReflectiveOperationException|LinkageError e){Log.w(TAG,"HbbTV page scale unavailable",e);}
     }
