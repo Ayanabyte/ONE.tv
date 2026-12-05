@@ -1,14 +1,14 @@
 # One.tv 0.1.0 — prototipo independiente TDT + HbbTV
 
-Aplicación Android TV para el TCL RT51A / Android 11. No es un fork de Channel+: interfaz Android nativa, una Activity, un TvView persistente, lista de canales del proveedor TIF, sin Compose/Koin/Room/MPV/FFmpeg/OTA. Paquete `one.tv`, proceso propio, ABI armeabi-v7a. El pequeño marcador ABI de código propio permite solicitar un proceso de 32 bits; no implementa HbbTV.
+Aplicación Android TV para el TCL RT51A / Android 11. Interfaz Android nativa, una Activity, un TvView persistente, lista de canales del proveedor TIF, sin Compose/Koin/Room/MPV/FFmpeg/OTA. Paquete `one.tv`, proceso propio, ABI armeabi-v7a. El pequeño marcador ABI de código propio permite solicitar un proceso de 32 bits; no implementa HbbTV.
 
 ## Estado y límites
 
 - Código nuevo, inspirado en la secuencia de integración original: Activity real, vídeo disponible, inicialización de Tbrowser, callback de arranque, seguimiento del sintonizador y teclas del mando.
-- El adaptador intenta acceder a las bibliotecas opcionales ya instaladas por TCL con la identidad propia de One.tv. No incluye credenciales, certificados privados, código de autorización experimental ni el puente nativo de la aplicación anterior. No modifica la TV. Si el fabricante no permite el acceso, la app informa del fallo; la TDT permanece independiente. **LOVEStv no está verificado en el televisor y la compatibilidad no está garantizada.**
-- No se ha compilado aquí: no hay Android SDK ni entorno Gradle disponible. No se entrega un APK.
+- El adaptador utiliza las bibliotecas opcionales del firmware TCL y puentes nativos para el entorno compatible. La aplicación conserva su paquete `one.tv`. La compatibilidad con otros firmwares no está garantizada.
+- Compilar mediante GitHub Actions o Termux. La rama de limpieza es experimental y no se debe fusionar hasta superar las pruebas de aceptación.
 - La lógica de navegación se ha probado con Java (tests/NavigationTest.java). No equivale a una prueba Android ni del mando físico.
-- La app no modifica las páginas de los operadores: el botón verde se transmite como tecla nativa cuando el motor lo acepta; no implementa salto de anuncios ni los adaptadores JavaScript anteriores. Las cookies dependen del soporte nativo del mando.
+- La navegación HbbTV y el escalado se conservan. El botón verde incorpora una acción específica de LOVEStv, pendiente de verificar con una APK compilada de esta revisión.
 - La lista incluye TV DVB-T/T2 del proveedor TCL (no IPTV ni radio). El permiso READ_TV_LISTINGS debe estar disponible en el firmware.
 
 ## Compilar en Termux
@@ -22,7 +22,7 @@ printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 bash gradlew :app:assembleDebug -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2" --no-daemon --max-workers=2
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`. Instalar mediante Bugjaeger solo si BUILD SUCCESSFUL. Convive con Channel+; si ya hay una app `one.tv` con firma diferente, no se podrá actualizar sobre ella. No se desinstala ninguna app automáticamente.
+APK: `app/build/outputs/apk/debug/app-debug.apk`. Instalar mediante Bugjaeger solo si BUILD SUCCESSFUL. Si ya hay una app `one.tv` con firma diferente, no se podrá actualizar sobre ella. No se desinstala ninguna app automáticamente.
 
 ## Prueba de aceptación
 
