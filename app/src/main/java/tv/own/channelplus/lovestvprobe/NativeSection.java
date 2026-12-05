@@ -22,7 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/* JADX INFO: loaded from: classes.dex */
 public final class NativeSection {
     private static final String EXPECTED = "8abcdd1923118e2e97533cc071bafaa22f7c0198ea8768d3f3ea0331cabd9541";
     private static final String HBB_EXPECTED = "d33e4441a269f26abaae2229119506ff1f0d24972191f256e22a83c0e4758c75";
@@ -105,7 +104,7 @@ public final class NativeSection {
     public static void run(final Context context) {
         if (attempted.compareAndSet(false, true)) {
             Report.add(context, "=== Diagnóstico directo del servicio de secciones (1.45) ===");
-            new Thread(new Runnable() { // from class: tv.own.channelplus.lovestvprobe.NativeSection$$ExternalSyntheticLambda0
+            new Thread(new Runnable() {
                 @Override // java.lang.Runnable
                 public final void run() {
                     NativeSectionReplacement.measure(context);
