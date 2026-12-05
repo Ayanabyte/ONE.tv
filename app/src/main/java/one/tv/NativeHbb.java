@@ -27,6 +27,7 @@ final class NativeHbb {
     private Phase phase=Phase.IDLE;
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
+    private boolean dumped;
     private long channel=-1;
     private int serviceId,sessionId=-1,bindAttempts,waitAttempts;
     private String lastState="",lastUrl="";
@@ -41,11 +42,12 @@ final class NativeHbb {
             if(url!=null&&!url.equals(lastUrl)){
                 Log.i(TAG,"url="+url+" interactive="+interactive);
                 boolean wasPortal=isPortal(lastUrl);lastUrl=url;
-                if(!menu&&isPortal(url)){interactive=true;visual();}
+                if(!menu&&isPortal(url)){interactive=true;rebind();visual();}
                 else if(wasPortal&&!isPortal(url)){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
             }
         }catch(Exception|LinkageError e){Log.d(TAG,"state query unavailable",e);}
         if(url==null)Log.d(TAG,"url null; capa="+describe(host));
+        if(!dumped){dumped=true;View wv=findWebView(host);try{Object sc=wv.getClass().getMethod("getScale").invoke(wv);Object cw=wv.getClass().getMethod("getContentWidth").invoke(wv);Log.i(TAG,"layout host="+host.getWidth()+"x"+host.getHeight()+" web="+wv.getWidth()+"x"+wv.getHeight()+" scale="+sc+" content="+cw);}catch(Exception ex){Log.w(TAG,"metrics failed",ex);}}
         main.postDelayed(this,800);
     }};
     NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;
@@ -85,6 +87,7 @@ final class NativeHbb {
             });
             browser.getClass().getMethod("setTbrowserInitEventListener",type).invoke(browser,listener);
             main.postDelayed(timeout,40000);
+            prepareCanvas();
             createVendorView();
             browser.getClass().getMethod("initTbrowser",android.content.Context.class,ViewGroup.class,boolean.class).invoke(browser,activity,host,false);
             main.postDelayed(this::awaitBrowser,150);
@@ -101,28 +104,6 @@ final class NativeHbb {
             host.addView(v);v.setFocusable(true);
             Log.i(TAG,"vendor WebView created by app; children="+host.getChildCount());
         }catch(Exception|LinkageError e){Log.w(TAG,"vendor WebView creation failed",e);}
-    }
-    private void configurePageScale(View web){
-        try {
-            Class<?> type=Class.forName("tcl.webkit.WebView");
-            Object settings=type.getMethod("getSettings").invoke(web);
-            Class<?> settingsType=type.getMethod("getSettings").getReturnType();
-            settingsType.getMethod("setUseWideViewPort",boolean.class).invoke(settings,true);
-            settingsType.getMethod("setLoadWithOverviewMode",boolean.class).invoke(settings,true);
-            // Use the physical pixel size of the full-screen host for the 720p page.
-            int width=host.getWidth();
-            int height=host.getHeight();
-            if(width<=0 || height<=0){
-                android.util.DisplayMetrics metrics=activity.getResources().getDisplayMetrics();
-                width=metrics.widthPixels;
-                height=metrics.heightPixels;
-            }
-            int percent=Math.max(1,Math.round(100f*Math.min(width/1280f,height/720f)));
-            type.getMethod("setInitialScale",int.class).invoke(web,percent);
-            Log.i(TAG,"HbbTV viewport="+width+"x"+height+" initialScale="+percent+"%");
-        } catch(ReflectiveOperationException|LinkageError e){
-            Log.w(TAG,"HbbTV page scale unavailable",e);
-        }
     }
     /** Do not depend on the vendor callback: the browser instance is the real signal. */
     private void awaitBrowser(){
@@ -147,10 +128,47 @@ final class NativeHbb {
                 Log.i(TAG,"DVB descriptor bound arg0="+s+" service="+serviceId+" realSession="+sessionId);
             }catch(Exception|LinkageError e){Log.w(TAG,"DVB descriptor failed",e);}
         }
+        Log.i(TAG,"bindDvb check video="+video+" web="+(web!=null)+" phase="+phase+" browserReady="+browserReady);
         if(video){
             if(web!=null)configurePageScale(web);
             start();
         }
+    }
+    private void rebind(){
+        View web=findWebView(host);
+        if(web==null||serviceId<=0)return;
+        final int s=(sessionId<0)?serviceId:sessionId;
+        try{
+            Class<?> w=Class.forName("tcl.webkit.WebView");
+            w.getMethod("setDvbEntryDescriptor",int.class,int.class).invoke(web,s,serviceId);
+            w.getMethod("registerDvbProtocolAsync",int.class,int.class).invoke(web,s,serviceId);
+        }catch(Exception|LinkageError e){Log.w(TAG,"DVB rebind failed",e);}
+    }
+    private void prepareCanvas(){
+        try{
+            Object common=browser.getClass().getMethod("getCommonWebView",String.class).invoke(browser,"hbbtv_tbrowser");
+            if(common==null){Log.w(TAG,"commonWebView null");return;}
+            int w=host.getWidth(),h=host.getHeight();
+            if(w<=0||h<=0){android.util.DisplayMetrics m=activity.getResources().getDisplayMetrics();w=m.widthPixels;h=m.heightPixels;}
+            java.lang.reflect.Field fw=common.getClass().getDeclaredField("mDefaultWidth");fw.setAccessible(true);fw.setInt(common,w);
+            java.lang.reflect.Field fh=common.getClass().getDeclaredField("mDefaultHeight");fh.setAccessible(true);fh.setInt(common,h);
+            java.lang.reflect.Field fg=common.getClass().getDeclaredField("mFrameParamsGravity");fg.setAccessible(true);fg.setInt(common,51);
+            Log.i(TAG,"canvas "+w+"x"+h);
+            if(field(common,"mWebView")==null){java.lang.reflect.Method init=common.getClass().getDeclaredMethod("initWebView");init.setAccessible(true);init.invoke(common);Log.i(TAG,"initWebView invoked");}
+        }catch(Exception|LinkageError e){Log.w(TAG,"canvas prepare failed",e);}
+    }
+    private void configurePageScale(View web){
+        try {
+            Class<?> type=Class.forName("tcl.webkit.WebView");
+            Object settings=type.getMethod("getSettings").invoke(web);
+            Class<?> settingsType=type.getMethod("getSettings").getReturnType();
+            settingsType.getMethod("setUseWideViewPort",boolean.class).invoke(settings,true);
+            settingsType.getMethod("setSupportZoom",boolean.class).invoke(settings,true);
+            settingsType.getMethod("setBuiltInZoomControls",boolean.class).invoke(settings,false);
+            settingsType.getMethod("setLoadWithOverviewMode",boolean.class).invoke(settings,false);
+            type.getMethod("setInitialScale",int.class).invoke(web,72);
+            Log.i(TAG,"page scale 75%");
+        } catch(ReflectiveOperationException|LinkageError e){Log.w(TAG,"HbbTV page scale unavailable",e);}
     }
     private static View findWebView(View v){
         if(v.getClass().getName().startsWith("tcl.webkit.")&&v.getClass().getSimpleName().contains("WebView"))return v;
