@@ -27,7 +27,7 @@ final class NativeHbb {
     private Phase phase=Phase.IDLE;
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
-    private boolean dumped,atresplayer,la1,ccmaChannel;
+    private boolean dumped,atresplayer,la1,ccmaChannel,atresChannel;
     private View fittedPage;
     private int originalWidth,originalHeight;
     private float originalScaleX,originalScaleY,originalPivotX,originalPivotY;
@@ -66,6 +66,7 @@ final class NativeHbb {
     NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;
         visual();}
     void channel(long id,int service,String name){
+        atresChannel=name.trim().matches("(?i)(?:antena\\s*3|la\\s*sexta|neox|nova|mega|atreseries)(?:\\s*(?:U?HD|TV))?");
         la1=name.trim().matches("(?i)la\\s*1(?:\\b.*)?");
         ccmaChannel=name.trim().matches("(?i).*(?<![a-z0-9])(?:tv\\s*3|s\\s*x\\s*3|s[uú]per\\s*3)(?:\\s*U?HD)?(?![a-z0-9]).*");
         restorePageLayout();atresplayer=false;channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
@@ -349,6 +350,14 @@ final class NativeHbb {
             return false;
         }
     }
+    boolean atresBroadcast(){
+        if(atresplayer)return false;
+        // A broadcaster hook may itself be hosted under the LOVEStv domain.
+        if(lastUrl.contains("atresmedia-hook"))return true;
+        if(isPortal(lastUrl))return false;
+        String host=android.net.Uri.parse(lastUrl).getHost();
+        return atresChannel||(host!=null&&(host.equals("atresmedia.com")||host.endsWith(".atresmedia.com")));
+    }
     boolean key(int code){
         if(phase!=Phase.RUNNING||menu||(!video&&!interactive))return false;
         // The red application may replace the hook document or open inside it.
@@ -357,7 +366,9 @@ final class NativeHbb {
                 ||lastUrl.contains("atresmedia.com")||isAtresplayerUrl(lastUrl))){
             atresplayer=true;interactive=true;visual();
         }
-        if(atresplayer){
+        // The broadcast privacy prompt can appear before RED starts atresplayer.
+        // Deliver navigation to the browser on passive Atresmedia pages as well.
+        if(atresplayer||(atresBroadcast()&&(interactive||code!=KeyEvent.KEYCODE_DPAD_LEFT))){
             int navigation=browserNavigationKey(code);
             if(navigation!=0&&sendAtresplayerKey(navigation))return true;
         }
