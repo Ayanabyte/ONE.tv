@@ -7,29 +7,29 @@ final class RtveScalePolicy {
     RtveScalePolicy() {
     }
 
-    /* JADX WARN: Code duplicated, block: B:20:0x0052 A[Catch: Exception -> 0x0066, TryCatch #0 {Exception -> 0x0066, blocks: (B:3:0x0003, B:5:0x0012, B:7:0x001e, B:9:0x002a, B:11:0x0030, B:13:0x0037, B:15:0x0041, B:18:0x004a, B:20:0x0052, B:22:0x0058), top: B:28:0x0003 }] */
-    /* JADX WARN: Code duplicated, block: B:22:0x0058 A[Catch: Exception -> 0x0066, TRY_LEAVE, TryCatch #0 {Exception -> 0x0066, blocks: (B:3:0x0003, B:5:0x0012, B:7:0x001e, B:9:0x002a, B:11:0x0030, B:13:0x0037, B:15:0x0041, B:18:0x004a, B:20:0x0052, B:22:0x0058), top: B:28:0x0003 }] */
-    static boolean isPlay(String str) {
+    // The launcher and the red-button bar use 720p. Play uses a Full HD layout.
+    static int layoutWidth(String url, boolean la1) {
+        if (url == null || url.isEmpty()) return la1 ? 1280 : 0;
         try {
-            URI uri = new URI(str);
-            if (("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) && "www.rtve.es".equals(uri.getHost()) && uri.getRawUserInfo() == null) {
-                if (uri.getPort() != -1) {
-                    if ("http".equals(uri.getScheme())) {
-                        if (uri.getPort() == 80) {
-                            if (uri.getPath() == null) {
-                            }
-                        }
-                    } else if (uri.getPort() == 443) {
-                        if (uri.getPath() == null) {
-                        }
-                    }
-                } else if (uri.getPath() == null && uri.getPath().startsWith("/hbbtv/redbutton/play/hbbtv/app/")) {
-                    return true;
-                }
-            }
-        } catch (Exception unused) {
+            URI uri = URI.create(url);
+            String scheme = uri.getScheme();
+            if (la1 && "dvb".equalsIgnoreCase(scheme)) return 1280;
+            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return 0;
+            String host = uri.getHost();
+            if (host == null || uri.getRawUserInfo() != null) return 0;
+            host = host.toLowerCase(java.util.Locale.ROOT);
+            if (!host.equals("rtve.es") && !host.endsWith(".rtve.es") && !la1) return 0;
+            String path = uri.getPath();
+            if (path != null && (path.contains("/redbutton/play/hbbtv/app/")
+                    || path.endsWith("/redbutton/play/hbbtv/app"))) return 1920;
+            return 1280;
+        } catch (IllegalArgumentException ex) {
+            return 0;
         }
-        return false;
+    }
+
+    static boolean isPlay(String url) {
+        return url != null && layoutWidth(url, false) == 1920;
     }
 
     static int percent(int i, boolean z) {

@@ -27,7 +27,7 @@ final class NativeHbb {
     private Phase phase=Phase.IDLE;
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
-    private boolean dumped,atresplayer;
+    private boolean dumped,atresplayer,la1;
     private View fittedPage;
     private int originalWidth,originalHeight;
     private float originalScaleX,originalScaleY,originalPivotX,originalPivotY;
@@ -65,7 +65,9 @@ final class NativeHbb {
     }};
     NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;
         visual();}
-    void channel(long id,int service){restorePageLayout();atresplayer=false;channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
+    void channel(long id,int service,String name){
+        la1=name.trim().matches("(?i)la\\s*1(?:\\b.*)?");
+        restorePageLayout();atresplayer=false;channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
     void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
     void menu(boolean shown){menu=shown;if(shown){interactive=false;atresplayer=false;}visual();}
     boolean interactive(){return interactive&&!menu;}
@@ -158,8 +160,9 @@ final class NativeHbb {
         }catch(Exception|LinkageError e){Log.w(TAG,"DVB rebind failed",e);}
     }
     private void fitBroadcastPage(String url)throws Exception{
-        if(url==null||url.isEmpty())return;
-        if(!atresplayer&&!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")){
+        if(!la1&&(url==null||url.isEmpty()))return;
+        int layoutWidth=RtveScalePolicy.layoutWidth(url,la1);
+        if(layoutWidth==0&&!atresplayer&&!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")){
             restorePageLayout();
             return;
         }
@@ -173,10 +176,11 @@ final class NativeHbb {
         ViewGroup.LayoutParams params=page.getLayoutParams();
         if(params==null||host.getWidth()==0||host.getHeight()==0)return;
 
-        // Give the browser the complete 720p layout at device density before Android
+        // Give the browser the complete broadcaster layout at device density before Android
         // composites it over the tuner. Shrinking a clipped 1920px view loses its right edge.
         float density=page.getResources().getDisplayMetrics().density;
-        int width=Math.round(1280*density),height=Math.round(720*density);
+        if(layoutWidth==0)layoutWidth=1280;
+        int width=Math.round(layoutWidth*density),height=Math.round((layoutWidth*9/16)*density);
         float fit=Math.min((float)host.getWidth()/width,(float)host.getHeight()/height);
         if(fittedPage==null){
             fittedPage=page;
