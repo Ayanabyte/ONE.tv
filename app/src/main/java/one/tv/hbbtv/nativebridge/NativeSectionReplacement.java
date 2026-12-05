@@ -1,4 +1,4 @@
-package tv.own.channelplus.lovestvprobe;
+package one.tv.hbbtv.nativebridge;
 
 import one.tv.Report;
 

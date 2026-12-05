@@ -12,8 +12,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
-import tv.own.channelplus.lovestvprobe.NativeSection;
-import tv.own.channelplus.lovestvprobe.NativeUA;
+import one.tv.hbbtv.nativebridge.NativeSection;
+import one.tv.hbbtv.nativebridge.NativeUA;
 
 /** Optional TCL vendor adapter. Uses only this app's own identity and platform authorization.
  * One instance per visible TV session. Never reinitializes for a channel/list transition. */
