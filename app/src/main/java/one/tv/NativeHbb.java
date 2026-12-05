@@ -27,7 +27,7 @@ final class NativeHbb {
     private Phase phase=Phase.IDLE;
     private Object engine,browser,listener,eventNotify,eventListener;
     private boolean video,menu,interactive,browserReady;
-    private boolean dumped;
+    private boolean dumped,atresplayer;
     private View fittedPage;
     private int originalWidth,originalHeight;
     private float originalScaleX,originalScaleY,originalPivotX,originalPivotY;
@@ -44,9 +44,17 @@ final class NativeHbb {
             url=pageUrl();
             if(url!=null&&!url.equals(lastUrl)){
                 Log.i(TAG,"url="+url+" interactive="+interactive);
-                boolean wasPortal=isPortal(lastUrl);lastUrl=url;
+                boolean wasPortal=isPortal(lastUrl);
+                String previous=lastUrl;lastUrl=url;
+                if(atresplayer&&(isPortal(url)||url.contains("atresmedia-hook"))&&
+                        !documentUrl(previous).equals(documentUrl(url))){
+                    atresplayer=false;interactive=false;visual();
+                }
+                if(!menu&&isAtresplayerUrl(url)){
+                    atresplayer=true;interactive=true;visual();
+                }
                 if(!menu&&isPortal(url)){interactive=true;rebind();configurePortalLayout();visual();}
-                else if(wasPortal&&!isPortal(url)){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
+                else if(wasPortal&&!isPortal(url)&&!atresplayer){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
             }
         }catch(Exception|LinkageError e){Log.d(TAG,"state query unavailable",e);}
         try{fitBroadcastPage(url);}
@@ -57,9 +65,9 @@ final class NativeHbb {
     }};
     NativeHbb(Activity activity,FrameLayout host){this.activity=activity;this.host=host;
         visual();}
-    void channel(long id,int service){restorePageLayout();channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
+    void channel(long id,int service){restorePageLayout();atresplayer=false;channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
     void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
-    void menu(boolean shown){menu=shown;if(shown)interactive=false;visual();}
+    void menu(boolean shown){menu=shown;if(shown){interactive=false;atresplayer=false;}visual();}
     boolean interactive(){return interactive&&!menu;}
     boolean running(){return phase==Phase.RUNNING;}
     private void initialize(){
@@ -151,7 +159,7 @@ final class NativeHbb {
     }
     private void fitBroadcastPage(String url)throws Exception{
         if(url==null||url.isEmpty())return;
-        if(!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")){
+        if(!atresplayer&&!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")){
             restorePageLayout();
             return;
         }
@@ -304,14 +312,59 @@ final class NativeHbb {
         Class<?> t=Class.forName("com.tcl.tvmanager.vo.TCLKeyMap$EnTCLKeyMap");
         for(int i=0;i<codes.length;i++)try{Object v=t.getField("EN_TCL_KEY_"+names[i]).get(null);keys.put(codes[i],((Number)t.getMethod("getValue").invoke(v)).intValue());}catch(ReflectiveOperationException e){Log.w(TAG,"Missing key "+names[i]);}
     }
+    private static String documentUrl(String url){
+        int hash=url.indexOf('#');
+        return hash<0?url:url.substring(0,hash);
+    }
+    private static boolean isAtresplayerUrl(String url){
+        String host=android.net.Uri.parse(url).getHost();
+        return host!=null&&(host.equals("atresplayer.com")||host.endsWith(".atresplayer.com"))
+                &&!url.contains("atresmedia-hook");
+    }
+    private static int browserNavigationKey(int key){
+        switch(key){
+            case KeyEvent.KEYCODE_DPAD_LEFT:return 37;
+            case KeyEvent.KEYCODE_DPAD_UP:return 38;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:return 39;
+            case KeyEvent.KEYCODE_DPAD_DOWN:return 40;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:return 13;
+            default:return 0;
+        }
+    }
+    private boolean sendAtresplayerKey(int key){
+        try{
+            Method push=browser.getClass().getMethod("pushKeyEventWithName",String.class,boolean.class,int.class,int.class);
+            Object down=push.invoke(browser,"hbbtv_tbrowser",false,key,key);
+            push.invoke(browser,"hbbtv_tbrowser",true,key,0);
+            Log.i(TAG,"atresplayer browser key="+key+" down="+down);
+            return !Boolean.FALSE.equals(down);
+        }catch(ReflectiveOperationException|LinkageError e){
+            Log.w(TAG,"atresplayer browser key unavailable",e);
+            return false;
+        }
+    }
     boolean key(int code){
         if(phase!=Phase.RUNNING||menu||(!video&&!interactive))return false;
+        // The red application may replace the hook document or open inside it.
+        // Mark the session even when TCL lets Android deliver the red event.
+        if(code==KeyEvent.KEYCODE_PROG_RED&&(lastUrl.contains("atresmedia-hook")
+                ||lastUrl.contains("atresmedia.com")||isAtresplayerUrl(lastUrl))){
+            atresplayer=true;interactive=true;visual();
+        }
+        if(atresplayer){
+            int navigation=browserNavigationKey(code);
+            if(navigation!=0&&sendAtresplayerKey(navigation))return true;
+        }
         boolean colour=code>=183&&code<=186;
         if(!colour&&!interactive)return false;
         Integer value=keys.get(code);if(value==null&&code==186)value=115;if(value==null)return false;
         try{boolean handled=Boolean.TRUE.equals(engine.getClass().getMethod("handleKey",int.class,int.class).invoke(engine,value,0));
             Log.i(TAG,"key="+code+" handled="+handled+" channel="+channel);
             if(colour&&handled)interactive=true;
+            if(code==KeyEvent.KEYCODE_BACK&&atresplayer&&(!handled||lastUrl.contains("atresmedia-hook"))){
+                atresplayer=false;interactive=false;
+            }
             if(code==KeyEvent.KEYCODE_BACK&&!handled){interactive=false;Log.i(TAG,"BACK rejected; keep runtime and return to app");}
             visual();
             return handled;
@@ -321,6 +374,10 @@ final class NativeHbb {
         // Do not remove or set GONE on the browser while changing screens.
         boolean show=!menu&&(video||interactive)&&(phase==Phase.RUNNING||phase==Phase.STARTING);
         host.setAlpha(show?1f:0f);host.setDescendantFocusability(show&&interactive?ViewGroup.FOCUS_AFTER_DESCENDANTS:ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if(show&&interactive&&atresplayer){
+            View page=fittedPage!=null?fittedPage:findWebView(host);
+            if(page!=null&&!page.hasFocus())page.requestFocus();
+        }
         if(!show)host.clearFocus();
     }
     private void fail(String why,Throwable e){Log.e(TAG,why,e);phase=Phase.FAILED;interactive=false;main.removeCallbacksAndMessages(null);visual();}
@@ -343,7 +400,7 @@ final class NativeHbb {
         if(v instanceof ViewGroup&&depth<4){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)collect(g.getChildAt(i),sb,depth+1);}
     }
     private static boolean isPortal(String url){return url!=null&&url.contains("hbbtv.lovestv.es/");}
-    boolean onHook(){return lastUrl!=null&&(lastUrl.contains("atresmedia-hook")||lastUrl.contains("lovestv"));}
+    boolean onHook(){return !atresplayer&&lastUrl!=null&&(lastUrl.contains("atresmedia-hook")||lastUrl.contains("lovestv"));}
     boolean blue(){
         if(menu || (!video && !interactive))return false;
         if(browser!=null && browserReady){
