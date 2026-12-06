@@ -361,13 +361,13 @@ final class NativeHbb {
     // Only the verified 1.45 GREEN ad action, invoked by the physical remote.
     private static final String GREEN_AD_SCRIPT =
             "(function(){try{\n" +
-            "if(location.origin!=='https://hbbtv.lovestv.es'||location.pathname.indexOf('/lovestv3-4.0.0/')!==0)return 'not-ad';\n" +
+            "if(location.origin!=='https://hbbtv.lovestv.es'||!(/^[/]lovestv3-4[.]0[.][01][/]/.test(location.pathname)))return 'not-ad';\n" +
             "var c=document.getElementById('_vue-hbbtv-player-player'),v=document.getElementById('_vue-hbbtv-player-video');\n" +
             "if(!c||!v||v.tagName!=='VIDEO'||!/(^|\\s)_vue-hbbtv-player-adBreak(\\s|$)/.test(c.className))return 'not-ad';\n" +
             "var diag=window.__oneAdDiagnostics||(window.__oneAdDiagnostics={started:Date.now(),lastAttempt:0,advance:[]});\n" +
             "function tryAdvance(e){\n" +
             "  if(e.keyCode!==404||e.isTrusted!==true)return;\n" +
-            "  if(location.origin!=='https://hbbtv.lovestv.es'||location.pathname.indexOf('/lovestv3-4.0.0/')!==0)return;\n" +
+            "  if(location.origin!=='https://hbbtv.lovestv.es'||!(/^[/]lovestv3-4[.]0[.][01][/]/.test(location.pathname)))return;\n" +
             "  var c=document.getElementById('_vue-hbbtv-player-player'),v=document.getElementById('_vue-hbbtv-player-video');\n" +
             "  if(!c||!v||v.tagName!=='VIDEO'||!/(^|\\s)_vue-hbbtv-player-adBreak(\\s|$)/.test(c.className))return;\n" +
             "  if(Date.now()-diag.lastAttempt<2500)return;\n" +
@@ -398,7 +398,7 @@ final class NativeHbb {
             "return 'ad-handled';\n" +
             "}catch(e){return 'ad-error';}})()\n";
     private static boolean isLovePlaybackPage(String url){
-        return url!=null&&url.startsWith("https://hbbtv.lovestv.es/lovestv3-4.0.0/");
+        return url!=null&&(url.startsWith("https://hbbtv.lovestv.es/lovestv3-4.0.0/")||url.startsWith("https://hbbtv.lovestv.es/lovestv3-4.0.1/"));
     }
     private boolean tryGreenAd(){
         if(!interactive||atresplayer||browser==null||!isLovePlaybackPage(lastUrl))return false;
