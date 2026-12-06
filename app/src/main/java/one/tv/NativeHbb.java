@@ -226,7 +226,7 @@ final class NativeHbb {
                     +"if(!document.head||document.getElementById('one-hook-half'))return;"
                     +"var css='',h=location.hostname,p=location.pathname;"
                     +"if(h==='hbbtv.lovestv.es'&&p==='/atresmedia-hook-4.0.2/index.html')"
-                    +"css='._provider_1oc6r_29{transform:translateY(-50%) scale(.5)!important;transform-origin:left center!important}';"
+                    +"css='._provider_1oc6r_29{top:50vh!important;transform:translateY(-50%) scale(.6)!important;transform-origin:left center!important}';"
                     +"else if(h==='hbbtvloves.mediaset.es'&&p==='/pro1/index.xhtml')"
                     +"css='#hook-item-lovestv,#hook-item-startover{transform:scale(.5)!important;transform-origin:left top!important}#hook-item-startover{transform:translateY(-34px) scale(.5)!important}';"
                     +"else if(h==='hbbtv.rtve.es'&&p==='/hbbtv/redbutton/launcher/app/v2.10.2/index.html')"
