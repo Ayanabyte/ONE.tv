@@ -33,7 +33,9 @@ final class NativeHbb {
     private float originalScaleX,originalScaleY,originalPivotX,originalPivotY;
     private long channel=-1;
     private int serviceId,sessionId=-1,bindAttempts,waitAttempts;
-    private String lastState="",lastUrl="";
+    private String lastState="",lastUrl="",previousTuneUrl="";
+    private long tuneStarted;
+    private boolean waitingForPage;
     private final Runnable timeout=()->{if(phase==Phase.STARTING)fail("Tbrowser callback timeout",null);};
     private final Runnable poll=new Runnable(){public void run(){
         if(phase!=Phase.RUNNING){main.postDelayed(this,800);return;}
@@ -42,6 +44,15 @@ final class NativeHbb {
             String state=String.valueOf(call(engine,"getState"));
             if(!state.equals(lastState)){Log.i(TAG,"state="+state+" channel="+channel);lastState=state;}
             url=pageUrl();
+            if(waitingForPage){
+                if(url==null||url.isEmpty()||url.equals(previousTuneUrl)){
+                    if(android.os.SystemClock.elapsedRealtime()-tuneStarted<5000||url==null||url.isEmpty()){
+                        main.postDelayed(this,800);return;
+                    }
+                }
+                waitingForPage=false;
+                Log.i(TAG,"new tune page ready channel="+channel+" url="+url);
+            }
             if(url!=null&&!url.equals(lastUrl)){
                 Log.i(TAG,"url="+url+" interactive="+interactive);
                 boolean wasPortal=isPortal(lastUrl);
@@ -57,9 +68,9 @@ final class NativeHbb {
                 else if(wasPortal&&!isPortal(url)&&!atresplayer){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
             }
         }catch(Exception|LinkageError e){Log.d(TAG,"state query unavailable",e);}
-        if(!menu)fitHookBanner(url);
         try{fitBroadcastPage(url);}
         catch(Exception|LinkageError e){Log.d(TAG,"browser layout unavailable",e);}
+        if(!menu)fitHookBanner(url);
         if(url==null)Log.d(TAG,"url null; capa="+describe(host));
         if(!dumped){dumped=true;View wv=findWebView(host);try{Object sc=wv.getClass().getMethod("getScale").invoke(wv);Object cw=wv.getClass().getMethod("getContentWidth").invoke(wv);Log.i(TAG,"layout host="+host.getWidth()+"x"+host.getHeight()+" web="+wv.getWidth()+"x"+wv.getHeight()+" scale="+sc+" content="+cw);}catch(Exception ex){Log.w(TAG,"metrics failed",ex);}}
         main.postDelayed(this,800);
@@ -70,6 +81,7 @@ final class NativeHbb {
         atresChannel=name.trim().matches("(?i)(?:antena\\s*3|la\\s*sexta|neox|nova|mega|atreseries)(?:\\s*(?:U?HD|TV))?");
         la1=name.trim().matches("(?i)la\\s*1(?:\\b.*)?");
         ccmaChannel=name.trim().matches("(?i).*(?<![a-z0-9])(?:tv\\s*3|s\\s*x\\s*3|s[uú]per\\s*3)(?:\\s*U?HD)?(?![a-z0-9]).*");
+        previousTuneUrl=lastUrl;waitingForPage=phase==Phase.RUNNING;tuneStarted=android.os.SystemClock.elapsedRealtime();
         restorePageLayout();atresplayer=false;channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
     void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
     void menu(boolean shown){menu=shown;if(shown){interactive=false;atresplayer=false;}visual();}
@@ -165,7 +177,7 @@ final class NativeHbb {
     private void fitBroadcastPage(String url)throws Exception{
         if(!la1&&!ccmaChannel&&(url==null||url.isEmpty()))return;
         int layoutWidth=ccmaChannel?1280:RtveScalePolicy.layoutWidth(url,la1);
-        if(layoutWidth==0&&!atresplayer&&!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")){
+        if(layoutWidth==0&&!atresplayer&&!isPortal(url)&&!url.contains("atresmedia-hook")&&!url.contains("lovestv")&&!url.contains("prelauncher.hbbtv.mediaset.es/")){
             restorePageLayout();
             return;
         }
@@ -223,15 +235,15 @@ final class NativeHbb {
             Object page=common==null?null:field(common,"mWebView");
             if(page==null)return;
             String script="javascript:(function(){"
-                    +"if(!document.head||document.getElementById('one-hook-half'))return;"
-                    +"var css='',h=location.hostname,p=location.pathname;"
+                    +"if(!document.head)return;"
+                    +"var css='',h=location.hostname,p=location.pathname,k=innerWidth/1280;if(!k||k<.4||k>2)return;"
                     +"if(h==='hbbtv.lovestv.es'&&p==='/atresmedia-hook-4.0.2/index.html')"
-                    +"css='._provider_1oc6r_29{top:50vh!important;transform:translateY(-50%) scale(.6)!important;transform-origin:left center!important}';"
+                    +"css='._provider_1oc6r_29{top:50vh!important;transform:translateY(-50%) scale('+(.6*k)+')!important;transform-origin:left center!important}';"
                     +"else if(h==='hbbtvloves.mediaset.es'&&p==='/pro1/index.xhtml')"
-                    +"css='#hook-item-lovestv,#hook-item-startover{transform:scale(.5)!important;transform-origin:left top!important}#hook-item-startover{transform:translateY(-34px) scale(.5)!important}';"
+                    +"css='#hook-item-lovestv,#hook-item-startover{transform:scale('+(.5*k)+')!important;transform-origin:left top!important}#hook-item-startover{transform:translateY('+(-68*(1-.5*k))+'px) scale('+(.5*k)+')!important}';"
                     +"else if(h==='hbbtv.rtve.es'&&p==='/hbbtv/redbutton/launcher/app/v2.10.2/index.html')"
-                    +"css='.wrapper.be_off #sidewayBox .footer{transform:scale(.5)!important;transform-origin:left top!important}';"
-                    +"if(!css)return;var st=document.createElementNS('http://www.w3.org/1999/xhtml','style');"
+                    +"css='.wrapper.be_off #sidewayBox .footer{transform:scale('+(.5*k)+')!important;transform-origin:left top!important}';"
+                    +"if(!css)return;var st=document.getElementById('one-hook-half');if(st){if(st.textContent!==css)st.textContent=css;return;}st=document.createElementNS('http://www.w3.org/1999/xhtml','style');"
                     +"st.id='one-hook-half';st.textContent=css;document.head.appendChild(st);"
                     +"})()";
             page.getClass().getMethod("loadUrl",String.class).invoke(page,script);
