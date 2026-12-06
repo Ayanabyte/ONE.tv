@@ -15,7 +15,6 @@ import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/* JADX INFO: loaded from: classes.dex */
 final class ExperimentalAuthorization {
     private static final String STOCK_APK_SHA = "d84372dcd33f56177beb43ff58aeee1121bf930100a7d82f25e38019b3dc83b5";
     private static final String STOCK_STRING_SHA = "1d0d3d9d21ab97f528cffbe55678b075317bc0e473f970321dcb463763b1a43b";
@@ -28,7 +27,7 @@ final class ExperimentalAuthorization {
     }
 
     static void begin(final Context context, final Completion completion) {
-        new Thread(new Runnable() { // from class: tv.own.channelplus.lovestvprobe.ExperimentalAuthorization$$ExternalSyntheticLambda0
+        new Thread(new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
                 ExperimentalAuthorization.lambda$0(context, completion);
