@@ -57,6 +57,7 @@ final class NativeHbb {
                 else if(wasPortal&&!isPortal(url)&&!atresplayer){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
             }
         }catch(Exception|LinkageError e){Log.d(TAG,"state query unavailable",e);}
+        if(!menu)fitHookBanner(url);
         try{fitBroadcastPage(url);}
         catch(Exception|LinkageError e){Log.d(TAG,"browser layout unavailable",e);}
         if(url==null)Log.d(TAG,"url null; capa="+describe(host));
@@ -209,6 +210,32 @@ final class NativeHbb {
         }
         page.setPivotX(originalPivotX);page.setPivotY(originalPivotY);
         page.setScaleX(originalScaleX);page.setScaleY(originalScaleY);
+    }
+    // Scale only the identified broadcast launchers, never the portal or consent UI.
+    private void fitHookBanner(String url){
+        if(url==null||browser==null)return;
+        if(!url.startsWith("https://hbbtv.lovestv.es/atresmedia-hook-4.0.2/")
+                &&!url.startsWith("https://hbbtvloves.mediaset.es/pro1/index.xhtml")
+                &&!url.startsWith("http://hbbtv.rtve.es/hbbtv/redbutton/launcher/app/v2.10.2/"))return;
+        try{
+            Object common=browser.getClass().getMethod("getCommonWebView",String.class)
+                    .invoke(browser,"hbbtv_tbrowser");
+            Object page=common==null?null:field(common,"mWebView");
+            if(page==null)return;
+            String script="javascript:(function(){"
+                    +"if(!document.head||document.getElementById('one-hook-half'))return;"
+                    +"var css='',h=location.hostname,p=location.pathname;"
+                    +"if(h==='hbbtv.lovestv.es'&&p==='/atresmedia-hook-4.0.2/index.html')"
+                    +"css='._provider_1oc6r_29{transform:translateY(-50%) scale(.5)!important;transform-origin:left center!important}';"
+                    +"else if(h==='hbbtvloves.mediaset.es'&&p==='/pro1/index.xhtml')"
+                    +"css='#hook-item-lovestv,#hook-item-startover{transform:scale(.5)!important;transform-origin:left top!important}#hook-item-startover{transform:translateY(-34px) scale(.5)!important}';"
+                    +"else if(h==='hbbtv.rtve.es'&&p==='/hbbtv/redbutton/launcher/app/v2.10.2/index.html')"
+                    +"css='.wrapper.be_off #sidewayBox .footer{transform:scale(.5)!important;transform-origin:left top!important}';"
+                    +"if(!css)return;var st=document.createElementNS('http://www.w3.org/1999/xhtml','style');"
+                    +"st.id='one-hook-half';st.textContent=css;document.head.appendChild(st);"
+                    +"})()";
+            page.getClass().getMethod("loadUrl",String.class).invoke(page,script);
+        }catch(Exception|LinkageError e){Log.d(TAG,"hook scale unavailable",e);}
     }
     private void configurePortalLayout(){
         // Target the page that reports the portal URL. The host can also contain a spare WebView.
