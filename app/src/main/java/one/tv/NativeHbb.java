@@ -486,8 +486,25 @@ final class NativeHbb {
         if(phase==Phase.RUNNING&&!menu&&code==KeyEvent.KEYCODE_PROG_GREEN&&tryGreenAd())return true;
         return nativeKey(code);
     }
+    private boolean isDmaxPage(){
+        String url=pageUrl();
+        if(url==null)return false;
+        android.net.Uri uri=android.net.Uri.parse(url);
+        String scheme=uri.getScheme(),host=uri.getHost(),path=uri.getPath();
+        return ("http".equalsIgnoreCase(scheme)||"https".equalsIgnoreCase(scheme))
+                &&"es.container.enhanced.live".equalsIgnoreCase(host)
+                &&path!=null&&(path.equals("/dmax")||path.startsWith("/dmax/"));
+    }
     private boolean nativeKey(int code){
         if(phase!=Phase.RUNNING||menu||(!video&&!interactive))return false;
+        if(!waitingForPage&&isDmaxPage()){
+            int navigation=browserNavigationKey(code);
+            if(navigation!=0){
+                boolean handled=sendAtresplayerKey(navigation);
+                Log.i(TAG,"DMAX navigation key="+code+" delivered="+handled);
+                if(handled)return true;
+            }
+        }
         // The red application may replace the hook document or open inside it.
         // Mark the session even when TCL lets Android deliver the red event.
         if(code==KeyEvent.KEYCODE_PROG_RED&&(lastUrl.contains("atresmedia-hook")
