@@ -64,13 +64,12 @@ final class NativeHbb {
                 if(!menu&&isAtresplayerUrl(url)){
                     atresplayer=true;interactive=true;visual();
                 }
-                if(!menu&&isPortal(url)){interactive=true;rebind();configurePortalLayout();visual();}
+                if(!menu&&isPortal(url)){interactive=true;rebind();visual();}
                 else if(wasPortal&&!isPortal(url)&&!atresplayer){interactive=false;visual();Log.i(TAG,"portal exited; runtime retained");}
             }
         }catch(Exception|LinkageError e){Log.d(TAG,"state query unavailable",e);}
-        try{fitBroadcastPage(url);}
-        catch(Exception|LinkageError e){Log.d(TAG,"browser layout unavailable",e);}
-        if(!menu)fitHookBanner(url);
+        // Native-scale test: retain TCL browser geometry.
+        // Native-scale test: retain broadcaster hook CSS.
         if(url==null)Log.d(TAG,"url null; capa="+describe(host));
         if(!dumped){dumped=true;View wv=findWebView(host);try{Object sc=wv.getClass().getMethod("getScale").invoke(wv);Object cw=wv.getClass().getMethod("getContentWidth").invoke(wv);Log.i(TAG,"layout host="+host.getWidth()+"x"+host.getHeight()+" web="+wv.getWidth()+"x"+wv.getHeight()+" scale="+sc+" content="+cw);}catch(Exception ex){Log.w(TAG,"metrics failed",ex);}}
         main.postDelayed(this,800);
@@ -160,7 +159,7 @@ final class NativeHbb {
         }
         Log.i(TAG,"bindDvb check video="+video+" web="+(web!=null)+" phase="+phase+" browserReady="+browserReady);
         if(video){
-            if(web!=null)configurePageScale(web);
+            // Native-scale test: retain vendor page zoom settings.
             start();
         }
     }
@@ -279,12 +278,11 @@ final class NativeHbb {
         try{
             Object common=browser.getClass().getMethod("getCommonWebView",String.class).invoke(browser,"hbbtv_tbrowser");
             if(common==null){Log.w(TAG,"commonWebView null");return;}
-            int w=host.getWidth(),h=host.getHeight();
-            if(w<=0||h<=0){android.util.DisplayMetrics m=activity.getResources().getDisplayMetrics();w=m.widthPixels;h=m.heightPixels;}
+            int w=1280,h=720;
             java.lang.reflect.Field fw=common.getClass().getDeclaredField("mDefaultWidth");fw.setAccessible(true);fw.setInt(common,w);
             java.lang.reflect.Field fh=common.getClass().getDeclaredField("mDefaultHeight");fh.setAccessible(true);fh.setInt(common,h);
-            java.lang.reflect.Field fg=common.getClass().getDeclaredField("mFrameParamsGravity");fg.setAccessible(true);fg.setInt(common,51);
-            Log.i(TAG,"canvas "+w+"x"+h);
+            java.lang.reflect.Field fg=common.getClass().getDeclaredField("mFrameParamsGravity");fg.setAccessible(true);fg.setInt(common,17);
+            Log.i(TAG,"TCL_NATIVE_TEST canvas "+w+"x"+h+" gravity=17; vendor scaling");
             if(field(common,"mWebView")==null){java.lang.reflect.Method init=common.getClass().getDeclaredMethod("initWebView");init.setAccessible(true);init.invoke(common);Log.i(TAG,"initWebView invoked");}
         }catch(Exception|LinkageError e){Log.w(TAG,"canvas prepare failed",e);}
     }
@@ -302,7 +300,9 @@ final class NativeHbb {
         } catch(ReflectiveOperationException|LinkageError e){Log.w(TAG,"HbbTV page scale unavailable",e);}
     }
     private static View findWebView(View v){
-        if(v.getClass().getName().startsWith("tcl.webkit.")&&v.getClass().getSimpleName().contains("WebView"))return v;
+        for(Class<?> c=v.getClass();c!=null;c=c.getSuperclass()){
+            if("tcl.webkit.WebView".equals(c.getName()))return v;
+        }
         if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){View f=findWebView(g.getChildAt(i));if(f!=null)return f;}}
         return null;
     }
