@@ -116,8 +116,8 @@ final class NativeHbb {
             });
             browser.getClass().getMethod("setTbrowserInitEventListener",type).invoke(browser,listener);
             main.postDelayed(timeout,40000);
-            prepareCanvas();
-            createVendorView();
+            // Let TCL initialize its context and create its own browser view.
+            Log.i(TAG,"TCL_NATIVE_TEST vendor-managed initialization");
             browser.getClass().getMethod("initTbrowser",android.content.Context.class,ViewGroup.class,boolean.class).invoke(browser,activity,host,false);
             main.postDelayed(this::awaitBrowser,150);
         }catch(Exception|LinkageError e){fail("TCL native engine unavailable or unauthorized",e);}
