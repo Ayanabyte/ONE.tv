@@ -37,6 +37,8 @@ public final class MainActivity extends Activity {
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
     private HomeUi home;
+    private View preview;
+    private boolean previewTuning;
     final ArrayList<Program> programs=new ArrayList<>();
     private boolean initial=true;
     private NativeHbb hbb;
@@ -79,11 +81,11 @@ public final class MainActivity extends Activity {
     private Button button(String text,Runnable action){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(18);b.setOnClickListener(v->action.run());return b;}
     private void screen(Navigation.Screen s){nav.show(s);render();}
     private void render(){
-        overlay.removeAllViews();boolean live=nav.screen==Navigation.Screen.LIVE;
+        preview=null;tv.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));overlay.removeAllViews();boolean live=nav.screen==Navigation.Screen.LIVE;
         hbb.menu(!live);overlay.setVisibility(live?View.GONE:View.VISIBLE);
-        if(live){tv.setStreamVolume(1f);root.requestFocus();return;}
-        tv.setStreamVolume(0f);
-        hud.setVisibility(View.GONE);if(nav.screen==Navigation.Screen.HOME||nav.screen==Navigation.Screen.SETTINGS){overlay.setBackgroundColor(Color.BLACK);home.render(overlay,nav.screen==Navigation.Screen.SETTINGS);return;}overlay.setBackgroundColor(nav.screen==Navigation.Screen.CHANNELS?0xEE101418:0xFF101418);
+        if(live){tv.setVisibility(View.VISIBLE);tv.setStreamVolume(1f);root.requestFocus();return;}
+        tv.setStreamVolume(0f);tv.setVisibility(View.INVISIBLE);
+        hud.setVisibility(View.GONE);if(nav.screen==Navigation.Screen.HOME||nav.screen==Navigation.Screen.SETTINGS){overlay.setBackgroundColor(nav.screen==Navigation.Screen.HOME?Color.TRANSPARENT:Color.BLACK);home.render(overlay,nav.screen==Navigation.Screen.SETTINGS);return;}overlay.setBackgroundColor(nav.screen==Navigation.Screen.CHANNELS?0xEE101418:0xFF101418);
         LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(28),dp(20),dp(28),dp(20));overlay.addView(page,new FrameLayout.LayoutParams(-1,-1));
         TextView title=label("One.tv",30);title.setTextColor(0xFF8EDAFF);page.addView(title);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);page.addView(header,new LinearLayout.LayoutParams(-1,-2));
@@ -95,16 +97,16 @@ public final class MainActivity extends Activity {
         ListView list=new ListView(this);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);list.setDividerHeight(dp(1));
         ArrayList<String> names=new ArrayList<>();for(Channels.Channel c:channels)names.add(c.label());
         list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_activated_1,names){@Override public View getView(int pos,View view,ViewGroup parent){TextView row=(TextView)super.getView(pos,view,parent);row.setTextColor(Color.WHITE);row.setTextSize(20);row.setMinHeight(dp(48));return row;}});
-        page.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((parent,v,pos,id)->select(pos));list.requestFocus();list.setSelection(Math.max(0,index));
+        page.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((parent,v,pos,id)->select(pos));list.setOnItemLongClickListener((parent,v,pos,id)->{toggleFavorite(channels.get(pos).id);Toast.makeText(this,isFavorite(channels.get(pos).id)?"Añadido a favoritos":"Eliminado de favoritos",Toast.LENGTH_SHORT).show();return true;});list.requestFocus();list.setSelection(Math.max(0,index));
     }
-    private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){tv.setStreamVolume(1f);show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);remember(c.id);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
+    private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;if(!previewTuning){nav.selected();render();}else nav.hasChannel=true;if(same){if(!previewTuning)remember(channels.get(index).id);tv.setStreamVolume(previewTuning?0f:1f);show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);if(!previewTuning)remember(c.id);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
             @Override public void onVideoAvailable(String input){if(!current(input))return;videoReady=true;hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
             @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;videoReady=false;hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
             @Override public void onConnectionFailed(String input){if(current(input)){videoReady=false;hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
             @Override public void onDisconnected(String input){if(current(input)){videoReady=false;hbb.video(false,-1);show("Sintonizador desconectado",false);}}
         });
-        try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);show("Error de sintonización",false);}
+        try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(previewTuning?0f:1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);show("Error de sintonización",false);}
     }
     private void show(String t,boolean temp){if(nav.screen!=Navigation.Screen.LIVE)return;main.removeCallbacks(hideHud);hud.setText(t);hud.setVisibility(View.VISIBLE);if(temp)main.postDelayed(hideHud,3000);}
     private void back(){if(nav.screen==Navigation.Screen.HOME){if(home.editing){home.editing=false;openHome();return;}int mode=home.p.getInt("back",0);if(mode==1){new android.app.AlertDialog.Builder(this).setMessage("¿Cerrar One.tv?").setPositiveButton("Salir",(d,w)->finish()).setNegativeButton("Cancelar",null).show();return;}if(mode==2){finish();return;}if(mode==3&&lastChannel()!=null){playChannel(lastChannel().id);return;}}if(nav.screen==Navigation.Screen.LIVE&&hbb.interactive()&&!hbb.atresBroadcast()&&hbb.key(KeyEvent.KEYCODE_BACK))return;switch(nav.back(SystemClock.elapsedRealtime())){case WARN_EXIT:Toast.makeText(this,"Pulsa Atrás de nuevo para cerrar One.tv",Toast.LENGTH_SHORT).show();break;case EXIT:finish();break;default:render();}}
@@ -121,7 +123,7 @@ public final class MainActivity extends Activity {
             else if(nav.screen==Navigation.Screen.LIVE&&e.getEventTime()-e.getDownTime()>=1000)
                 screen(Navigation.Screen.CHANNELS);
             consumed.add(code);return true;}
-        if(nav.screen!=Navigation.Screen.LIVE)return super.dispatchKeyEvent(e);
+        if(nav.screen!=Navigation.Screen.LIVE){if(nav.screen==Navigation.Screen.HOME&&code==KeyEvent.KEYCODE_DPAD_UP&&home.header!=null&&home.header.getVisibility()!=View.VISIBLE&&home.p.getInt("navigation",2)==2)home.header.setVisibility(View.VISIBLE);return super.dispatchKeyEvent(e);}
         if(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_CHANNEL_DOWN){select(index+(code==KeyEvent.KEYCODE_CHANNEL_UP?1:-1));consumed.add(code);return true;}
         if(hbb.key(code)){consumed.add(code);return true;}
         if(code>=183&&code<=185)return super.dispatchKeyEvent(e);
@@ -130,6 +132,9 @@ public final class MainActivity extends Activity {
         if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER){if(index>=0)show(channels.get(index).label(),true);consumed.add(code);return true;}
         return super.dispatchKeyEvent(e);
     }
+    void clearPreview(){preview=null;if(nav.screen!=Navigation.Screen.LIVE){tv.setVisibility(View.INVISIBLE);tv.setStreamVolume(0f);}}
+    void showPreview(View target,long id){preview=target;target.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->positionPreview());target.post(()->{if(preview!=target||nav.screen!=Navigation.Screen.HOME)return;positionPreview();for(int i=0;i<channels.size();i++)if(channels.get(i).id==id){previewTuning=true;try{select(i);}finally{previewTuning=false;}break;}});}
+    void positionPreview(){if(preview==null||nav.screen!=Navigation.Screen.HOME)return;android.graphics.Rect visible=new android.graphics.Rect();if(!preview.getGlobalVisibleRect(visible)||visible.height()<preview.getHeight()||preview.getWidth()==0){tv.setVisibility(View.INVISIBLE);return;}int[] a=new int[2],b=new int[2];preview.getLocationOnScreen(a);root.getLocationOnScreen(b);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(preview.getWidth(),preview.getHeight(),Gravity.TOP|Gravity.LEFT);lp.leftMargin=a[0]-b[0];lp.topMargin=a[1]-b[1];tv.setLayoutParams(lp);tv.setVisibility(View.VISIBLE);tv.setStreamVolume(0f);}
     void openHome(){screen(Navigation.Screen.HOME);}
     void openSettings(){screen(Navigation.Screen.SETTINGS);}
     void openChannels(){screen(Navigation.Screen.CHANNELS);}
