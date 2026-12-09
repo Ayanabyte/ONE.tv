@@ -42,6 +42,8 @@ public final class MainActivity extends Activity {
     private ArrayList<Channels.Channel> channels=new ArrayList<>();
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
+    private int homeTab=0;
+    private final String[] homeTabs={"Live TV","EPG","Música","Series","Películas"};
     private NativeHbb hbb;
     private TextView hud;
     private int index=-1;
@@ -63,7 +65,7 @@ public final class MainActivity extends Activity {
         hud=label("",20);hud.setPadding(dp(24),dp(12),dp(24),dp(12));hud.setBackgroundColor(0xDD141A20);
         root.addView(hud,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));hud.setVisibility(View.GONE);
         overlay=new FrameLayout(this);root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
-        setContentView(root);render();
+        setContentView(root);root.post(()->{if(!destroyed)render();});
         if(checkSelfPermission(READ)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{READ},31);else load();
         Log.i(TAG,"UI ready; one TvView for Activity lifetime; pid="+android.os.Process.myPid());
     }
@@ -87,7 +89,7 @@ public final class MainActivity extends Activity {
         float height=getResources().getDisplayMetrics().heightPixels;
         return Math.max(0.75f,Math.min(1.25f,Math.min(width/1920f,height/1080f)));
     }
-    private int ui(float n){return Math.round(n*uiScale());}
+    private int ui(float n){int w=root==null?0:root.getWidth();int h=root==null?0:root.getHeight();if(w<=0||h<=0){w=getResources().getDisplayMetrics().widthPixels;h=getResources().getDisplayMetrics().heightPixels;}return Math.max(1,Math.round(n*Math.min(w/1920f,h/1080f)));}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView label(String t,float size){
         TextView v=new TextView(this);
@@ -140,26 +142,13 @@ public final class MainActivity extends Activity {
     private void render(){
         overlay.removeAllViews();boolean live=nav.screen==Navigation.Screen.LIVE;
         hbb.menu(!live);overlay.setVisibility(live?View.GONE:View.VISIBLE);
-        if(live){root.requestFocus();return;}
+        if(live){tv.setVisibility(View.VISIBLE);tv.setStreamVolume(1f);root.requestFocus();return;}
+        tv.setVisibility(View.INVISIBLE);tv.setStreamVolume(0f);
         hud.setVisibility(View.GONE);overlay.setBackgroundColor(Color.BLACK);
+        if(nav.screen==Navigation.Screen.HOME){renderNewHome();return;}
         LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(ui(56),ui(34),ui(56),ui(34));overlay.addView(page,new FrameLayout.LayoutParams(-1,-1));
         page.addView(header(),new LinearLayout.LayoutParams(-1,ui(58)));
         addGap(page,1,42);
-        if(nav.screen==Navigation.Screen.HOME){
-            TextView eyebrow=label("TELEVISIÓN EN DIRECTO",16);eyebrow.setTextColor(0xFF9BAAB1);page.addView(eyebrow);
-            addGap(page,1,10);
-            TextView title=label("Live TV",38);title.setTextColor(Color.WHITE);page.addView(title);
-            addGap(page,1,12);
-            TextView description=label("TDT · IPTV · Televisión en directo",20);description.setTextColor(0xFFB8C2C7);page.addView(description);
-            addGap(page,1,36);
-            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(ui(30),ui(22),ui(30),ui(22));card.setBackground(shape(PANEL,14));
-            TextView cardTitle=label(index>=0?"Continuar viendo":"Televisión digital terrestre",24);cardTitle.setTextColor(CYAN);card.addView(cardTitle);
-            addGap(card,1,10);
-            TextView cardText=label(index>=0?channels.get(index).label():"Selecciona un canal para comenzar",22);cardText.setTextColor(Color.WHITE);card.addView(cardText);
-            LinearLayout.LayoutParams cardParams=new LinearLayout.LayoutParams(ui(690),ui(150));page.addView(card,cardParams);
-            addGap(page,1,26);
-            TextView open=button(index>=0?"Volver al canal":"Abrir Live TV",()->screen(Navigation.Screen.CHANNELS));page.addView(open,new LinearLayout.LayoutParams(ui(220),ui(54)));open.requestFocus();return;
-        }
         if(nav.screen==Navigation.Screen.SETTINGS){
             TextView title=label("Ajustes",38);page.addView(title);
             addGap(page,1,12);
@@ -175,6 +164,54 @@ public final class MainActivity extends Activity {
         list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names){@Override public View getView(int pos,View view,ViewGroup parent){
             TextView row=(TextView)super.getView(pos,view,parent);row.setTextColor(Color.WHITE);row.setTextSize(TypedValue.COMPLEX_UNIT_PX,ui(22));row.setGravity(Gravity.CENTER_VERTICAL);row.setIncludeFontPadding(false);row.setPadding(ui(24),0,ui(24),0);row.setMinHeight(ui(64));row.setBackground(focusBackground());return row;}});
         page.addView(list,new LinearLayout.LayoutParams(ui(820),0,1));list.setOnItemClickListener((parent,v,pos,id)->select(pos));list.requestFocus();list.setSelection(Math.max(0,index));
+    }
+    private void renderNewHome(){
+        // A new, deliberately small Home: explicit measured widths, no vendor widgets,
+        // no image requests and no preview surface until the navigation is verified.
+        LinearLayout page=new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);page.setBackgroundColor(Color.BLACK);
+        page.setPadding(ui(56),ui(36),ui(56),ui(36));
+        overlay.addView(page,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);
+        page.addView(bar,new LinearLayout.LayoutParams(-1,ui(76)));
+        TextView logo=label("One.tv",48);logo.setGravity(Gravity.CENTER_VERTICAL);
+        android.text.SpannableString brand=new android.text.SpannableString("One.tv");
+        brand.setSpan(new android.text.style.ForegroundColorSpan(0xff00c8ef),3,6,0);
+        logo.setText(brand);logo.setTypeface(null,android.graphics.Typeface.BOLD);
+        bar.addView(logo,new LinearLayout.LayoutParams(ui(240),-1));
+        final TextView[] tabs=new TextView[homeTabs.length];
+        final View[] lines=new View[homeTabs.length];
+        FrameLayout content=new FrameLayout(this);content.setBackgroundColor(Color.BLACK);
+        Runnable update=()->{
+            for(int j=0;j<tabs.length;j++){tabs[j].setTextColor(j==homeTab?Color.WHITE:0xffbdbdbd);lines[j].setBackgroundColor(j==homeTab?0xff00c8ef:Color.TRANSPARENT);}
+            content.removeAllViews();
+            if(homeTab==0){
+                LinearLayout group=new LinearLayout(this);group.setOrientation(LinearLayout.VERTICAL);
+                content.addView(group,new FrameLayout.LayoutParams(-1,-2));
+                TextView heading=label("Televisión en directo",36);heading.setTypeface(null,android.graphics.Typeface.BOLD);group.addView(heading);
+                addGap(group,1,24);
+                TextView open=button("Ver canales",()->screen(Navigation.Screen.CHANNELS));
+                group.addView(open,new LinearLayout.LayoutParams(ui(260),ui(64)));
+            }else{
+                TextView title=label(homeTabs[homeTab],36);content.addView(title);
+            }
+        };
+        int[] widths={180,125,155,145,185};
+        for(int i=0;i<homeTabs.length;i++){
+            final int n=i;LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setGravity(Gravity.CENTER_HORIZONTAL);
+            TextView t=label(homeTabs[i],32);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setFocusable(true);t.setClickable(true);t.setId(View.generateViewId());
+            t.setBackgroundColor(Color.BLACK);tabs[i]=t;
+            item.addView(t,new LinearLayout.LayoutParams(-1,ui(60)));
+            View line=new View(this);lines[i]=line;item.addView(line,new LinearLayout.LayoutParams(ui(i==0?76:56),ui(3)));
+            bar.addView(item,new LinearLayout.LayoutParams(ui(widths[i]),-1));
+            t.setOnFocusChangeListener((v,focused)->{if(focused&&homeTab!=n){homeTab=n;update.run();}});
+            t.setOnClickListener(v->{homeTab=n;update.run();});
+        }
+        View spacer=new View(this);bar.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
+        TextView gear=button("⚙",()->screen(Navigation.Screen.SETTINGS));gear.setTextSize(TypedValue.COMPLEX_UNIT_PX,ui(32));bar.addView(gear,new LinearLayout.LayoutParams(ui(76),ui(60)));
+        for(int i=0;i<tabs.length;i++){if(i>0)tabs[i].setNextFocusLeftId(tabs[i-1].getId());if(i+1<tabs.length)tabs[i].setNextFocusRightId(tabs[i+1].getId());}
+        gear.setId(View.generateViewId());tabs[tabs.length-1].setNextFocusRightId(gear.getId());gear.setNextFocusLeftId(tabs[tabs.length-1].getId());
+        addGap(page,1,64);page.addView(content,new LinearLayout.LayoutParams(-1,0,1));update.run();tabs[homeTab].requestFocus();
     }
     private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
@@ -210,6 +247,6 @@ public final class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
     @Override protected void onPause(){super.onPause();if(tv!=null)tv.setStreamVolume(0f);}
-    @Override protected void onResume(){super.onResume();if(tv!=null)tv.setStreamVolume(1f);}
+    @Override protected void onResume(){super.onResume();if(tv!=null)tv.setStreamVolume(nav.screen==Navigation.Screen.LIVE?1f:0f);}
     @Override protected void onDestroy(){destroyed=true;generation++;main.removeCallbacksAndMessages(null);io.shutdownNow();if(hbb!=null)hbb.close();if(tv!=null)tv.reset();super.onDestroy();}
 }
