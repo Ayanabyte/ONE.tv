@@ -3,6 +3,9 @@ package one.tv;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.media.tv.TvContract;
 import android.media.tv.TvView;
 import android.os.Bundle;
@@ -10,12 +13,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -29,6 +32,9 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final String READ="android.permission.READ_TV_LISTINGS", TAG="OneTdt";
+    private static final int CYAN=0xFF8EDAFF;
+    private static final int PANEL=0xFF101418;
+    private static final int PANEL_2=0xFF171D22;
     private final Navigation nav=new Navigation();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
@@ -71,27 +77,104 @@ public final class MainActivity extends Activity {
         main.post(()->{if(destroyed)return;long old=index>=0&&index<channels.size()?channels.get(index).id:-1;channels=data;index=-1;for(int i=0;i<channels.size();i++)if(channels.get(i).id==old){index=i;break;}loading=false;loadError=message;Log.i(TAG,"channels="+channels.size());if(nav.screen!=Navigation.Screen.LIVE)render();});
     });}
     private int sessionId(){try{Object v=tv.getClass().getMethod("getSessionId").invoke(tv);return v instanceof Number?((Number)v).intValue():-1;}catch(Exception e){return -1;}}
+    /*
+     * The TV reports density 320, while the visual design is specified in
+     * physical 1920x1080 pixels.  Using dp/sp here doubled the controls on
+     * the TCL.  The home UI therefore uses a small design-unit scaler.
+     */
+    private float uiScale(){
+        float width=getResources().getDisplayMetrics().widthPixels;
+        float height=getResources().getDisplayMetrics().heightPixels;
+        return Math.max(0.75f,Math.min(1.25f,Math.min(width/1920f,height/1080f)));
+    }
+    private int ui(float n){return Math.round(n*uiScale());}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private TextView label(String t,int size){TextView v=new TextView(this);v.setText(t);v.setTextColor(Color.WHITE);v.setTextSize(size);return v;}
-    private Button button(String text,Runnable action){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(18);b.setOnClickListener(v->action.run());return b;}
+    private TextView label(String t,float size){
+        TextView v=new TextView(this);
+        v.setText(t);v.setTextColor(Color.WHITE);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_PX,ui(size));
+        v.setIncludeFontPadding(false);
+        return v;
+    }
+    private GradientDrawable shape(int color,float radius){
+        GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(ui(radius));return d;
+    }
+    private StateListDrawable focusBackground(){
+        StateListDrawable states=new StateListDrawable();
+        GradientDrawable focused=shape(0xFF20333B,10);focused.setStroke(ui(2),CYAN);
+        states.addState(new int[]{android.R.attr.state_focused},focused);
+        states.addState(new int[]{},shape(PANEL_2,10));
+        return states;
+    }
+    private TextView button(String text,Runnable action){
+        TextView b=label(text,20);b.setGravity(Gravity.CENTER);b.setFocusable(true);b.setClickable(true);
+        b.setMinHeight(ui(54));b.setPadding(ui(22),0,ui(22),0);b.setBackground(focusBackground());
+        b.setOnClickListener(v->action.run());return b;
+    }
+    private void addGap(LinearLayout parent,float width,float height){
+        View gap=new View(this);parent.addView(gap,new LinearLayout.LayoutParams(ui(width),ui(height)));
+    }
+    private LinearLayout navItem(String title,boolean active,Runnable action){
+        LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView item=label(title,20);item.setGravity(Gravity.CENTER);item.setFocusable(true);item.setClickable(true);
+        item.setPadding(ui(18),0,ui(18),0);item.setOnClickListener(v->action.run());
+        GradientDrawable normal=shape(Color.TRANSPARENT,8);GradientDrawable focused=shape(0xFF18252B,8);focused.setStroke(ui(1),0xFF496C78);
+        StateListDrawable state=new StateListDrawable();state.addState(new int[]{android.R.attr.state_focused},focused);state.addState(new int[]{},normal);item.setBackground(state);
+        wrap.addView(item,new LinearLayout.LayoutParams(-2,ui(46)));
+        View line=new View(this);line.setBackgroundColor(active?CYAN:Color.TRANSPARENT);
+        wrap.addView(line,new LinearLayout.LayoutParams(-1,ui(active?3:2)));
+        return wrap;
+    }
+    private LinearLayout header(){
+        LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView logo=label("One.tv",34);logo.setTextColor(CYAN);header.addView(logo,new LinearLayout.LayoutParams(ui(170),ui(54)));
+        LinearLayout navRow=new LinearLayout(this);navRow.setOrientation(LinearLayout.HORIZONTAL);navRow.setGravity(Gravity.CENTER_VERTICAL);
+        navRow.addView(navItem("Live TV",nav.screen==Navigation.Screen.CHANNELS||nav.screen==Navigation.Screen.LIVE,()->screen(Navigation.Screen.CHANNELS)));
+        addGap(navRow,10,1);
+        navRow.addView(navItem("Ajustes",nav.screen==Navigation.Screen.SETTINGS,()->screen(Navigation.Screen.SETTINGS)));
+        LinearLayout.LayoutParams navParams=new LinearLayout.LayoutParams(-2,ui(54));navParams.gravity=Gravity.CENTER_VERTICAL;
+        header.addView(navRow,navParams);
+        return header;
+    }
     private void screen(Navigation.Screen s){nav.show(s);render();}
     private void render(){
         overlay.removeAllViews();boolean live=nav.screen==Navigation.Screen.LIVE;
         hbb.menu(!live);overlay.setVisibility(live?View.GONE:View.VISIBLE);
         if(live){root.requestFocus();return;}
-        hud.setVisibility(View.GONE);overlay.setBackgroundColor(nav.screen==Navigation.Screen.CHANNELS?0xEE101418:0xFF101418);
-        LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(28),dp(20),dp(28),dp(20));overlay.addView(page,new FrameLayout.LayoutParams(-1,-1));
-        TextView title=label("One.tv",30);title.setTextColor(0xFF8EDAFF);page.addView(title);
-        LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);page.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        Button liveButton=button("TV en directo",()->screen(Navigation.Screen.CHANNELS));header.addView(liveButton);
-        Button settings=button("⚙ Configuración",()->screen(Navigation.Screen.SETTINGS));header.addView(settings);
-        if(nav.screen==Navigation.Screen.HOME){page.addView(label("Televisión digital terrestre",22));if(index>=0)page.addView(button("Volver al canal: "+channels.get(index).name,()->screen(Navigation.Screen.LIVE)));liveButton.requestFocus();return;}
-        if(nav.screen==Navigation.Screen.SETTINGS){page.addView(label("TDT · Android TV\nMotor HbbTV: "+(hbb.running()?"iniciado":"no iniciado")+"\nProceso: "+(android.os.Process.is64Bit()?"64":"32")+" bits",18));page.addView(button("Actualizar canales",()->{screen(Navigation.Screen.CHANNELS);load();}));settings.requestFocus();return;}
-        if(channels.isEmpty()){page.addView(label(loading?"Cargando canales…":loadError.isEmpty()?"No hay canales TDT disponibles. Sintonízalos en el televisor.":loadError,20));Button reload=button("Actualizar",this::load);page.addView(reload);reload.requestFocus();return;}
-        ListView list=new ListView(this);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);list.setDividerHeight(dp(1));
+        hud.setVisibility(View.GONE);overlay.setBackgroundColor(Color.BLACK);
+        LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(ui(56),ui(34),ui(56),ui(34));overlay.addView(page,new FrameLayout.LayoutParams(-1,-1));
+        page.addView(header(),new LinearLayout.LayoutParams(-1,ui(58)));
+        addGap(page,1,42);
+        if(nav.screen==Navigation.Screen.HOME){
+            TextView eyebrow=label("TELEVISIÓN EN DIRECTO",16);eyebrow.setTextColor(0xFF9BAAB1);page.addView(eyebrow);
+            addGap(page,1,10);
+            TextView title=label("Live TV",38);title.setTextColor(Color.WHITE);page.addView(title);
+            addGap(page,1,12);
+            TextView description=label("TDT · IPTV · Televisión en directo",20);description.setTextColor(0xFFB8C2C7);page.addView(description);
+            addGap(page,1,36);
+            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setGravity(Gravity.CENTER_VERTICAL);card.setPadding(ui(30),ui(22),ui(30),ui(22));card.setBackground(shape(PANEL,14));
+            TextView cardTitle=label(index>=0?"Continuar viendo":"Televisión digital terrestre",24);cardTitle.setTextColor(CYAN);card.addView(cardTitle);
+            addGap(card,1,10);
+            TextView cardText=label(index>=0?channels.get(index).label():"Selecciona un canal para comenzar",22);cardText.setTextColor(Color.WHITE);card.addView(cardText);
+            LinearLayout.LayoutParams cardParams=new LinearLayout.LayoutParams(ui(690),ui(150));page.addView(card,cardParams);
+            addGap(page,1,26);
+            TextView open=button(index>=0?"Volver al canal":"Abrir Live TV",()->screen(Navigation.Screen.CHANNELS));page.addView(open,new LinearLayout.LayoutParams(ui(220),ui(54)));open.requestFocus();return;
+        }
+        if(nav.screen==Navigation.Screen.SETTINGS){
+            TextView title=label("Ajustes",38);page.addView(title);
+            addGap(page,1,12);
+            TextView info=label("TDT · Android TV\nMotor HbbTV: "+(hbb.running()?"iniciado":"no iniciado")+"\nProceso: "+(android.os.Process.is64Bit()?"64":"32")+" bits",20);info.setTextColor(0xFFB8C2C7);page.addView(info);
+            addGap(page,1,26);
+            TextView update=button("Actualizar canales",()->{screen(Navigation.Screen.CHANNELS);load();});page.addView(update,new LinearLayout.LayoutParams(ui(260),ui(54)));update.requestFocus();return;
+        }
+        TextView title=label("Live TV",34);page.addView(title);
+        addGap(page,1,16);
+        if(channels.isEmpty()){page.addView(label(loading?"Cargando canales…":loadError.isEmpty()?"No hay canales TDT disponibles. Sintonízalos en el televisor.":loadError,22));addGap(page,1,20);TextView reload=button("Actualizar",this::load);page.addView(reload,new LinearLayout.LayoutParams(ui(190),ui(54)));reload.requestFocus();return;}
+        ListView list=new ListView(this);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);list.setDivider(new ColorDrawable(0xFF242A2E));list.setDividerHeight(ui(1));list.setSelector(new ColorDrawable(Color.TRANSPARENT));list.setPadding(0,ui(4),0,0);list.setClipToPadding(false);
         ArrayList<String> names=new ArrayList<>();for(Channels.Channel c:channels)names.add(c.label());
-        list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_activated_1,names){@Override public View getView(int pos,View view,ViewGroup parent){TextView row=(TextView)super.getView(pos,view,parent);row.setTextColor(Color.WHITE);row.setTextSize(20);row.setMinHeight(dp(48));return row;}});
-        page.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((parent,v,pos,id)->select(pos));list.requestFocus();list.setSelection(Math.max(0,index));
+        list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names){@Override public View getView(int pos,View view,ViewGroup parent){
+            TextView row=(TextView)super.getView(pos,view,parent);row.setTextColor(Color.WHITE);row.setTextSize(TypedValue.COMPLEX_UNIT_PX,ui(22));row.setGravity(Gravity.CENTER_VERTICAL);row.setIncludeFontPadding(false);row.setPadding(ui(24),0,ui(24),0);row.setMinHeight(ui(64));row.setBackground(focusBackground());return row;}});
+        page.addView(list,new LinearLayout.LayoutParams(ui(820),0,1));list.setOnItemClickListener((parent,v,pos,id)->select(pos));list.requestFocus();list.setSelection(Math.max(0,index));
     }
     private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
