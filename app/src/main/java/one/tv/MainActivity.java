@@ -172,13 +172,10 @@ public final class MainActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);page.setBackgroundColor(Color.BLACK);
         page.setPadding(ui(56),ui(36),ui(56),ui(36));
         overlay.addView(page,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout top=new FrameLayout(this);
+        page.addView(top,new LinearLayout.LayoutParams(-1,ui(76)));
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);
-        page.addView(bar,new LinearLayout.LayoutParams(-1,ui(76)));
-        TextView logo=label("One.tv",48);logo.setGravity(Gravity.CENTER_VERTICAL);
-        android.text.SpannableString brand=new android.text.SpannableString("One.tv");
-        brand.setSpan(new android.text.style.ForegroundColorSpan(0xff00c8ef),3,6,0);
-        logo.setText(brand);logo.setTypeface(null,android.graphics.Typeface.BOLD);
-        bar.addView(logo,new LinearLayout.LayoutParams(ui(240),-1));
+        top.addView(bar,new FrameLayout.LayoutParams(-2,-1,Gravity.CENTER));
         final TextView[] tabs=new TextView[homeTabs.length];
         final View[] lines=new View[homeTabs.length];
         FrameLayout content=new FrameLayout(this);content.setBackgroundColor(Color.BLACK);
@@ -207,11 +204,29 @@ public final class MainActivity extends Activity {
             t.setOnFocusChangeListener((v,focused)->{if(focused&&homeTab!=n){homeTab=n;update.run();}});
             t.setOnClickListener(v->{homeTab=n;update.run();});
         }
-        View spacer=new View(this);bar.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
-        TextView gear=button("⚙",()->screen(Navigation.Screen.SETTINGS));gear.setTextSize(TypedValue.COMPLEX_UNIT_PX,ui(32));bar.addView(gear,new LinearLayout.LayoutParams(ui(76),ui(60)));
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(actions,new FrameLayout.LayoutParams(-2,-1,Gravity.RIGHT|Gravity.CENTER_VERTICAL));
+        View search=homeIcon(true);search.setContentDescription("Buscar");search.setOnClickListener(v->{});actions.addView(search,new LinearLayout.LayoutParams(ui(64),ui(60)));
+        View gear=homeIcon(false);gear.setContentDescription("Ajustes");gear.setOnClickListener(v->screen(Navigation.Screen.SETTINGS));actions.addView(gear,new LinearLayout.LayoutParams(ui(64),ui(60)));
         for(int i=0;i<tabs.length;i++){if(i>0)tabs[i].setNextFocusLeftId(tabs[i-1].getId());if(i+1<tabs.length)tabs[i].setNextFocusRightId(tabs[i+1].getId());}
-        gear.setId(View.generateViewId());tabs[tabs.length-1].setNextFocusRightId(gear.getId());gear.setNextFocusLeftId(tabs[tabs.length-1].getId());
+        search.setId(View.generateViewId());gear.setId(View.generateViewId());
+        tabs[tabs.length-1].setNextFocusRightId(search.getId());search.setNextFocusLeftId(tabs[tabs.length-1].getId());search.setNextFocusRightId(gear.getId());gear.setNextFocusLeftId(search.getId());
         addGap(page,1,64);page.addView(content,new LinearLayout.LayoutParams(-1,0,1));update.run();tabs[homeTab].requestFocus();
+    }
+    private View homeIcon(boolean search){
+        View icon=new View(this){
+            final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(android.graphics.Canvas c){
+                super.onDraw(c);c.save();c.translate(getWidth()/2f,getHeight()/2f);float u=ui(32)/24f;c.scale(u,u);
+                p.setColor(isFocused()?0xff00c8ef:Color.WHITE);p.setStrokeWidth(1.7f);p.setStyle(android.graphics.Paint.Style.STROKE);p.setStrokeCap(android.graphics.Paint.Cap.ROUND);p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                if(search){c.drawCircle(-2,-2,7,p);c.drawLine(3,3,10,10,p);}else{
+                    android.graphics.Path path=new android.graphics.Path();
+                    for(int i=0;i<48;i++){double angle=i*Math.PI/24;float r=(i%6==0||i%6==5)?8.4f:10.7f;float x=(float)Math.cos(angle)*r,y=(float)Math.sin(angle)*r;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}
+                    path.close();c.drawPath(path,p);c.drawCircle(0,0,3.8f,p);
+                }c.restore();
+            }
+        };
+        icon.setFocusable(true);icon.setClickable(true);icon.setOnFocusChangeListener((v,f)->v.invalidate());return icon;
     }
     private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
