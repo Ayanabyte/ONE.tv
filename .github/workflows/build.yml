@@ -26,3 +26,12 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Build mobile preview
+        run: |
+          ./gradlew :app:assembleDebug -PmobilePreview=true --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk OneTV-Mobile-Preview.apk
+      - uses: actions/upload-artifact@v5
+        with:
+          name: OneTV-Mobile-Preview
+          path: OneTV-Mobile-Preview.apk
