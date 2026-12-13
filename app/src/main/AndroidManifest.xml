@@ -12,7 +12,7 @@
         <package android:name="com.tcl.tv"/>
         <intent><action android:name="android.media.tv.TvInputService"/></intent>
     </queries>
-    <application android:label="One.tv" android:allowBackup="false" android:usesCleartextTraffic="true"
+    <application android:label="${oneAppLabel}" android:allowBackup="false" android:usesCleartextTraffic="true"
         android:icon="@drawable/one_icon" android:banner="@drawable/one_banner"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
         <uses-library android:name="com.tcl.hbbtv.HbbtvServer" android:required="false" />

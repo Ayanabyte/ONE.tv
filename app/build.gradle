@@ -5,7 +5,8 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 0 } }
     buildToolsVersion = '37.0.0'
     defaultConfig {
-        applicationId = mobilePreview ? 'one.tv.preview' : 'one.tv'
+        applicationId = mobilePreview ? 'one.tv.redesign.preview' : 'one.tv'
+        manifestPlaceholders = [oneAppLabel: mobilePreview ? 'One.tv Diseño' : 'One.tv']
         minSdk = 30
         targetSdk = 30
         versionCode = 101
