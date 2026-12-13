@@ -49,6 +49,8 @@ public final class MainActivity extends Activity {
     private boolean destroyed,loading,videoReady;
     private String loadError="";
     private boolean homeSettings;
+    private boolean preview;
+    private void demoChannels(){channels.clear();String[] names={"La 1","La 2","Antena 3","Cuatro","Telecinco","laSexta","Clan","24h","Teledeporte","TV3","SX3","Esport3","DMAX","Neox","Nova","Mega"};for(int i=0;i<names.length;i++)channels.add(new Channels.Channel(i+1,"preview",String.valueOf(i+1),names[i],0));}
     private String libraryTab="";
     private android.content.SharedPreferences hp(){return getSharedPreferences("home_ui",MODE_PRIVATE);}
     private boolean flag(String k,boolean d){return hp().getBoolean(k,d);}
@@ -106,25 +108,25 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        preview=getPackageName().endsWith(".preview");if(preview)demoChannels();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
         root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);root.setFocusableInTouchMode(true);
-        tv=new TvView(this);tv.setFocusable(false);tv.setFocusableInTouchMode(false);
-        root.addView(tv,new FrameLayout.LayoutParams(-1,-1));
+        if(!preview){tv=new TvView(this);tv.setFocusable(false);tv.setFocusableInTouchMode(false);root.addView(tv,new FrameLayout.LayoutParams(-1,-1));}
         browserHost=new FrameLayout(this);browserHost.setBackgroundColor(Color.TRANSPARENT);
         root.addView(browserHost,new FrameLayout.LayoutParams(-1,-1));
-        hbb=new NativeHbb(this,browserHost);
+        if(!preview)hbb=new NativeHbb(this,browserHost);
         hud=label("",20);hud.setPadding(dp(24),dp(12),dp(24),dp(12));hud.setBackgroundColor(0xDD141A20);
         root.addView(hud,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));hud.setVisibility(View.GONE);
         overlay=new FrameLayout(this);root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);String start=pref("startup","Inicio");if("TV".equals(start)&&flag("tab.TV",true))nav.show(Navigation.Screen.CHANNELS);else if(!"Inicio".equals(start)&&flag("tab."+start,true))libraryTab=start;render();
-        if(checkSelfPermission(READ)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{READ},31);else load();
+        if(!preview){if(checkSelfPermission(READ)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{READ},31);else load();}
         Log.i(TAG,"UI ready; one TvView for Activity lifetime; pid="+android.os.Process.myPid());
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();}
     private void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894);}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] grants){super.onRequestPermissionsResult(r,p,grants);if(r==31){if(checkSelfPermission(READ)==PackageManager.PERMISSION_GRANTED)load();else{loadError="Permiso de acceso a canales no concedido.";render();}}}
-    private void load(){if(loading||destroyed)return;loading=true;loadError="";render();io.execute(()->{
+    private void load(){if(preview){demoChannels();render();return;}if(loading||destroyed)return;loading=true;loadError="";render();io.execute(()->{
         ArrayList<Channels.Channel> result;String error="";
         try{result=Channels.load(this);}catch(RuntimeException e){result=new ArrayList<>();error="No se pudo leer TDT: "+e.getClass().getSimpleName();Log.e(TAG,"TDT query failed",e);}
         final ArrayList<Channels.Channel> data=result;final String message=error;
@@ -139,7 +141,7 @@ public final class MainActivity extends Activity {
     private float uiScale(){
         float width=getResources().getDisplayMetrics().widthPixels;
         float height=getResources().getDisplayMetrics().heightPixels;
-        return Math.max(0.75f,Math.min(1.25f,Math.min(width/1920f,height/1080f)))*Float.parseFloat(pref("scale","100 %").split(" ")[0])/100f;
+        return Math.max(preview?0.25f:0.75f,Math.min(1.25f,Math.min(width/1920f,height/1080f)))*Float.parseFloat(pref("scale","100 %").split(" ")[0])/100f;
     }
     private int ui(float n){return Math.round(n*uiScale());}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -202,11 +204,11 @@ public final class MainActivity extends Activity {
     private void screen(Navigation.Screen s){libraryTab="";homeSettings=false;nav.show(s);render();}
     private void render(){
         overlay.removeAllViews();boolean live=nav.screen==Navigation.Screen.LIVE;
-        hbb.menu(!live);overlay.setVisibility(live?View.GONE:View.VISIBLE);
+        if(hbb!=null)hbb.menu(!live);overlay.setVisibility(live?View.GONE:View.VISIBLE);
         if(live){root.requestFocus();return;}
         hud.setVisibility(View.GONE);overlay.setBackgroundColor(Color.BLACK);
         LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(ui(56),ui(34),ui(56),ui(34));overlay.addView(page,new FrameLayout.LayoutParams(-1,-1));
-        page.addView(header(),new LinearLayout.LayoutParams(-1,ui(58)));
+        page.addView(header(),new LinearLayout.LayoutParams(-1,ui(58)));if(preview){TextView demo=label("VISTA PREVIA · Datos de ejemplo · Sin reproducción",16);demo.setTextColor(accent());page.addView(demo);}
         addGap(page,1,42);
         if(nav.screen==Navigation.Screen.HOME){
             if(!libraryTab.isEmpty()){page.addView(label(libraryTab,38));addGap(page,1,20);page.addView(label("Contenido próximamente",22));return;}
@@ -229,7 +231,7 @@ public final class MainActivity extends Activity {
             if(homeSettings){homeOptions(page);return;}
             TextView title=label("Ajustes",38);page.addView(title);
             addGap(page,1,12);
-            TextView info=label("TDT · Android TV\nMotor HbbTV: "+(hbb.running()?"iniciado":"no iniciado")+"\nProceso: "+(android.os.Process.is64Bit()?"64":"32")+" bits",20);info.setTextColor(0xFFB8C2C7);page.addView(info);
+            TextView info=label("TDT · Android TV\nMotor HbbTV: "+(preview?"no disponible (vista previa)":hbb.running()?"iniciado":"no iniciado")+"\nProceso: "+(android.os.Process.is64Bit()?"64":"32")+" bits",20);info.setTextColor(0xFFB8C2C7);page.addView(info);
             addGap(page,1,26);
             TextView settingsHome=button("Pantalla de inicio (Home)",()->{homeSettings=true;render();});page.addView(settingsHome,new LinearLayout.LayoutParams(ui(420),ui(54)));addGap(page,1,12);
             TextView update=button("Actualizar canales",()->{screen(Navigation.Screen.CHANNELS);load();});page.addView(update,new LinearLayout.LayoutParams(ui(260),ui(54)));update.requestFocus();return;
@@ -243,7 +245,7 @@ public final class MainActivity extends Activity {
             TextView row=(TextView)super.getView(pos,view,parent);row.setTextColor(Color.WHITE);row.setTextSize(TypedValue.COMPLEX_UNIT_PX,ui(22));row.setGravity(Gravity.CENTER_VERTICAL);row.setIncludeFontPadding(false);row.setPadding(ui(24),0,ui(24),0);row.setMinHeight(ui(64));row.setBackground(focusBackground());return row;}});
         page.addView(list,new LinearLayout.LayoutParams(ui(820),0,1));list.setOnItemClickListener((parent,v,pos,id)->select(pos));list.requestFocus();list.setSelection(Math.max(0,index));
     }
-    private void select(int next){if(channels.isEmpty())return;int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
+    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
             @Override public void onVideoAvailable(String input){if(!current(input))return;videoReady=true;hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
             @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;videoReady=false;hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
