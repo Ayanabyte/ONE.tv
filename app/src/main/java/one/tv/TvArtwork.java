@@ -11,7 +11,7 @@ import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
 final class TvArtwork {
-    enum Icon { SEARCH, GEAR, BACK, MENU, TILES, TYPE, POWER, TV, CHEVRON, PLAY }
+    enum Icon { SEARCH, GEAR, BACK, MENU, TILES, TYPE, POWER, TV, SOURCES, CHEVRON, PLAY }
 
     static Drawable icon(Icon icon, int color, int size) {
         return new Drawing(size) {
@@ -67,6 +67,12 @@ final class TvArtwork {
                         canvas.drawRoundRect(2, 3, 22, 17, 2, 2, paint);
                         line(canvas, 12, 17, 12, 21);
                         line(canvas, 7, 21, 17, 21);
+                        break;
+                    case SOURCES:
+                        canvas.drawRoundRect(3, 4, 21, 10, 2, 2, paint);
+                        canvas.drawRoundRect(3, 14, 21, 20, 2, 2, paint);
+                        line(canvas, 7, 7, 8, 7);
+                        line(canvas, 7, 17, 8, 17);
                         break;
                     case CHEVRON:
                         line(canvas, 9, 5, 16, 12, 9, 19);

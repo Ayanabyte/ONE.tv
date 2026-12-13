@@ -1,6 +1,8 @@
 package one.tv;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -8,6 +10,8 @@ import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
 import android.media.AudioManager;
 import android.media.tv.TvContract;
+import android.media.tv.TvInputInfo;
+import android.media.tv.TvInputManager;
 import android.media.tv.TvView;
 import android.net.Uri;
 import android.os.Bundle;
@@ -34,16 +38,21 @@ import android.widget.Toast;
 import android.widget.VideoView;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
+    private static final int SCAN_RADIO = 76;
     private static final String READ="android.permission.READ_TV_LISTINGS", TAG="OneTdt";
     private final Navigation nav=new Navigation();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private final ExecutorService epgIo = Executors.newSingleThreadExecutor();
     private final HashSet<Integer> consumed=new HashSet<>();
-    private ArrayList<Channels.Channel> channels=new ArrayList<>();
+    private List<Channels.Channel> terrestrial = List.of();
+    private List<Channels.Channel> channels = List.of();
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
     private NativeHbb hbb;
@@ -53,6 +62,7 @@ public final class MainActivity extends Activity {
     private boolean destroyed,loading,videoReady;
     private String loadError="";
     private TvSettingsView settingsView;
+    private SourceCatalog sourceCatalog;
     private ImageButton settingsButton;
     private boolean returningFromSettings;
     private Navigation.Screen settingsOrigin;
@@ -60,7 +70,20 @@ public final class MainActivity extends Activity {
     private boolean resumed, applicationOpened;
     private VideoView intro;
     private final Runnable introTimeout = this::finishIntro;
-    private void demoChannels(){channels.clear();String[] names={"La 1","La 2","Antena 3","Cuatro","Telecinco","laSexta","Clan","24h","Teledeporte","TV3","SX3","Esport3","DMAX","Neox","Nova","Mega"};for(int i=0;i<names.length;i++)channels.add(new Channels.Channel(i+1,"preview",String.valueOf(i+1),names[i],0));}
+    private void demoChannels() {
+        String[] names = {"La 1", "La 2", "Antena 3", "Cuatro", "Telecinco", "laSexta", "Clan", "24h",
+                "Teledeporte", "TV3", "SX3", "Esport3", "DMAX", "Neox", "Nova", "Mega"};
+        ArrayList<Channels.Channel> sample = new ArrayList<>();
+        for (int i = 0; i < names.length; i++) {
+            sample.add(new Channels.Channel(i + 1, "preview", String.valueOf(i + 1), names[i], 0,
+                    i < 10 ? Channels.Standard.DVB_T : Channels.Standard.DVB_T2, Channels.Service.TV));
+        }
+        sample.add(new Channels.Channel(100, "preview", "101", "Radio Nacional", 0,
+                Channels.Standard.DVB_T, Channels.Service.RADIO));
+        sample.add(new Channels.Channel(101, "preview", "102", "Radio Clásica", 0,
+                Channels.Standard.DVB_T2, Channels.Service.RADIO));
+        updateChannels(sample);
+    }
     private String libraryTab="";
     private android.content.SharedPreferences hp(){return getSharedPreferences("home_ui",MODE_PRIVATE);}
     private boolean flag(String k,boolean d){return hp().getBoolean(k,d);}
@@ -75,6 +98,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        sourceCatalog = new SourceCatalog(this);
         preview = getPackageName().endsWith(".preview");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -159,13 +183,64 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();}
     private void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894);}
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] grants){super.onRequestPermissionsResult(r,p,grants);if(r==31){if(checkSelfPermission(READ)==PackageManager.PERMISSION_GRANTED)load();else{loadError="Permiso de acceso a canales no concedido.";render();}}}
-    private void load(){if(preview){demoChannels();render();return;}if(loading||destroyed)return;loading=true;loadError="";render();io.execute(()->{
-        ArrayList<Channels.Channel> result;String error="";
-        try{result=Channels.load(this);}catch(RuntimeException e){result=new ArrayList<>();error="No se pudo leer TDT: "+e.getClass().getSimpleName();Log.e(TAG,"TDT query failed",e);}
-        final ArrayList<Channels.Channel> data=result;final String message=error;
-        main.post(()->{if(destroyed)return;long old=index>=0&&index<channels.size()?channels.get(index).id:-1;channels=data;index=-1;for(int i=0;i<channels.size();i++)if(channels.get(i).id==old){index=i;break;}loading=false;loadError=message;Log.i(TAG,"channels="+channels.size());if(nav.screen!=Navigation.Screen.LIVE)render();});
-    });}
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] grants){super.onRequestPermissionsResult(r,p,grants);if(r==31){if(checkSelfPermission(READ)==PackageManager.PERMISSION_GRANTED)load();else{loadError="Permiso de acceso a canales no concedido.";refreshTerrestrialSettings();render();}}}
+    private void load() {
+        if (preview) {
+            demoChannels();
+            refreshTerrestrialSettings();
+            render();
+            return;
+        }
+        if (loading || destroyed) return;
+        if (checkSelfPermission(READ) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{READ}, 31);
+            return;
+        }
+        loading = true;
+        loadError = "";
+        refreshTerrestrialSettings();
+        render();
+        io.execute(() -> {
+            List<Channels.Channel> data;
+            String error;
+            try {
+                data = Channels.load(this);
+                error = "";
+            } catch (RuntimeException failure) {
+                data = List.of();
+                error = "No se pudo leer TDT";
+                Log.e(TAG, "TDT query failed", failure);
+            }
+            List<Channels.Channel> result = data;
+            String message = error;
+            main.post(() -> {
+                if (destroyed) return;
+                updateChannels(result);
+                loading = false;
+                loadError = message;
+                refreshTerrestrialSettings();
+                Log.i(TAG, "TV channels=" + channels.size());
+                if (nav.screen != Navigation.Screen.LIVE) render();
+            });
+        });
+    }
+
+    private void updateChannels(List<Channels.Channel> result) {
+        long previous = index >= 0 && index < channels.size() ? channels.get(index).id : -1;
+        terrestrial = result;
+        channels = new ArrayList<>();
+        index = -1;
+        for (Channels.Channel channel : result) {
+            if (channel.service != Channels.Service.TV) continue;
+            if (channel.id == previous) index = channels.size();
+            channels.add(channel);
+        }
+    }
+
+    private void refreshTerrestrialSettings() {
+        if (settingsView != null) settingsView.updateTerrestrial(terrestrial, loading, loadError);
+    }
+
     private int sessionId(){try{Object v=tv.getClass().getMethod("getSessionId").invoke(tv);return v instanceof Number?((Number)v).intValue():-1;}catch(Exception e){return -1;}}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView label(String t,float size){
@@ -433,6 +508,77 @@ public final class MainActivity extends Activity {
         returningFromSettings = false;
     }
 
+    private void scanTerrestrialRadio() {
+        if (preview) {
+            load();
+            return;
+        }
+        TvInputManager manager = getSystemService(TvInputManager.class);
+        if (manager != null) {
+            for (TvInputInfo input : manager.getTvInputList()) {
+                if (!input.getId().startsWith(Channels.TCL)) continue;
+                Intent setup = input.createSetupIntent();
+                if (setup == null) continue;
+                try {
+                    startActivityForResult(setup, SCAN_RADIO);
+                    return;
+                } catch (ActivityNotFoundException | SecurityException ignored) {
+                    // This firmware may reserve channel setup for its own TV application.
+                }
+            }
+        }
+        Toast.makeText(this, "El televisor no abre la sintonización desde One.tv. Se actualizarán las radios ya sintonizadas.",
+                Toast.LENGTH_LONG).show();
+        load();
+    }
+
+    private void assignGuide(SourceCatalog.Kind kind, Consumer<EpgMatcher.Result> finish) {
+        Channels.Service service = kind == SourceCatalog.Kind.EPG_RADIO
+                ? Channels.Service.RADIO : Channels.Service.TV;
+        List<String> names = new ArrayList<>();
+        for (Channels.Channel channel : terrestrial) {
+            if (channel.service == service) names.add(channel.name);
+        }
+        List<EpgMatcher.Guide> guides = new ArrayList<>();
+        for (SourceCatalog.Entry entry : sourceCatalog.list(kind)) {
+            guides.add(new EpgMatcher.Guide(entry.name(), () -> sourceCatalog.openGuide(entry)));
+        }
+        epgIo.execute(() -> {
+            EpgMatcher.Result result = EpgMatcher.assign(names, guides);
+            main.post(() -> {
+                if (!destroyed) finish.accept(result);
+            });
+        });
+    }
+
+    private void pickSourceDocument(SourceCatalog.Kind kind) {
+        try {
+            startActivityForResult(kind.picker(), kind.requestCode);
+        } catch (ActivityNotFoundException failure) {
+            Toast.makeText(this, "El selector de archivos no está disponible en este dispositivo",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SCAN_RADIO) {
+            if (applicationOpened) load();
+            return;
+        }
+        SourceCatalog.Kind kind = SourceCatalog.Kind.forRequest(requestCode);
+        if (kind == null || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            if (!sourceCatalog.addDocument(kind, data.getData())) {
+                Toast.makeText(this, "Esta fuente ya está guardada", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (settingsView != null) settingsView.refreshSources(kind);
+        } catch (IllegalArgumentException | SecurityException failure) {
+            Toast.makeText(this, "No se pudo guardar el acceso a la fuente", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void render() {
         if (nav.screen == Navigation.Screen.SETTINGS && settingsView != null) return;
         overlay.removeAllViews();
@@ -447,11 +593,10 @@ public final class MainActivity extends Activity {
         hud.setVisibility(View.GONE);
         overlay.setBackgroundColor(TvTheme.BACKGROUND);
         if (nav.screen == Navigation.Screen.SETTINGS) {
-            settingsView = new TvSettingsView(this, hp(), this::closeSettings, () -> {
-                screen(Navigation.Screen.CHANNELS);
-                load();
-            });
+            settingsView = new TvSettingsView(this, hp(), this::closeSettings, this::load,
+                    sourceCatalog, this::pickSourceDocument, this::scanTerrestrialRadio, this::assignGuide);
             overlay.addView(settingsView, new FrameLayout.LayoutParams(-1, -1));
+            refreshTerrestrialSettings();
             return;
         }
 
@@ -479,7 +624,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (settingsView != null) {
-            if (!settingsView.showCategories()) closeSettings();
+            if (!settingsView.backPanel()) closeSettings();
             return;
         }
         if (nav.screen == Navigation.Screen.HOME && !libraryTab.isEmpty()) {
@@ -514,8 +659,8 @@ public final class MainActivity extends Activity {
                 screen(Navigation.Screen.CHANNELS);
             consumed.add(code);return true;}
         if (settingsView != null && e.getRepeatCount() == 0) {
-            boolean handled = code == KeyEvent.KEYCODE_DPAD_LEFT && settingsView.showCategories()
-                    || code == KeyEvent.KEYCODE_DPAD_RIGHT && settingsView.openFocusedCategory();
+            boolean handled = code == KeyEvent.KEYCODE_DPAD_LEFT && settingsView.backPanel()
+                    || code == KeyEvent.KEYCODE_DPAD_RIGHT && settingsView.openFocusedPanel();
             if (handled) {
                 consumed.add(code);
                 return true;
@@ -569,6 +714,7 @@ public final class MainActivity extends Activity {
         releaseIntro();
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
+        epgIo.shutdownNow();
         if (hbb != null) hbb.close();
         if (tv != null) tv.reset();
         super.onDestroy();
