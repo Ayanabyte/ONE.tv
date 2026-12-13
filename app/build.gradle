@@ -1,18 +1,19 @@
 plugins { id 'com.android.application' }
+def mobilePreview = providers.gradleProperty('mobilePreview').orNull == 'true'
 android {
     namespace = 'one.tv'
     compileSdk { version = release(37) { minorApiLevel = 0 } }
     buildToolsVersion = '37.0.0'
     defaultConfig {
-        applicationId = 'one.tv'
+        applicationId = mobilePreview ? 'one.tv.preview' : 'one.tv'
         minSdk = 30
         targetSdk = 30
         versionCode = 101
         versionName = '0.1.1'
-        ndk { abiFilters 'armeabi-v7a' }
+        if (!mobilePreview) { ndk { abiFilters 'armeabi-v7a' } }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging { jniLibs { useLegacyPackaging = true; if (mobilePreview) excludes += ['**/*.so'] } }
     buildTypes { debug { minifyEnabled = false } }
 }
 
