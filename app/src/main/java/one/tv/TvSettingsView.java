@@ -4,16 +4,18 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -222,6 +224,7 @@ final class TvSettingsView extends LinearLayout {
                 choice("Tamaño del destacado", "banner", "Compacto", "Compacto", "Grande", "Sin banner");
                 break;
             case APPEARANCE:
+                launcherIcon();
                 choice("Acento", "accent", "Celeste", "Celeste", "Blanco");
                 choice("Escala de texto", "scale", "100 %", "80 %", "90 %", "100 %", "110 %", "120 %");
                 choice("Tamaño de tarjetas", "cards", "Mediano", "Pequeño", "Mediano", "Grande");
@@ -300,6 +303,33 @@ final class TvSettingsView extends LinearLayout {
         });
     }
 
+    private void launcherIcon() {
+        String title = "Icono del launcher";
+        LauncherIcon current = LauncherIcon.current(getContext());
+        int position = rows.size();
+        row(title, current.label, RowControl.LINK, () -> {
+            beginOptions(title);
+            for (LauncherIcon icon : LauncherIcon.values()) {
+                LinearLayout item = row(icon.label, icon == current ? "Seleccionado" : "", RowControl.TEXT, () -> {
+                    try {
+                        icon.select(getContext());
+                        renderSection(position);
+                    } catch (RuntimeException failure) {
+                        Log.w("OneLauncher", "No se pudo cambiar el icono", failure);
+                        Toast.makeText(getContext(), "No se pudo cambiar el icono", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                ImageView preview = new ImageView(getContext());
+                preview.setImageResource(icon.drawable);
+                preview.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LayoutParams layout = new LayoutParams(theme.px(58), theme.px(58));
+                layout.rightMargin = theme.px(17);
+                item.addView(preview, 0, layout);
+            }
+            finishOptions(current.ordinal());
+        });
+    }
+
     private void confirmReset() {
         int position = rows.size() - 1;
         beginOptions("¿Restablecer Inicio?");
@@ -311,7 +341,7 @@ final class TvSettingsView extends LinearLayout {
         finishOptions(0);
     }
 
-    private void row(String title, String value, RowControl control, Runnable action) {
+    private LinearLayout row(String title, String value, RowControl control, Runnable action) {
         int position = rows.size();
         LinearLayout row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -360,6 +390,7 @@ final class TvSettingsView extends LinearLayout {
         dividerParams.setMargins(theme.px(23), 0, theme.px(23), theme.px(10));
         options.addView(divider, dividerParams);
         rows.add(row);
+        return row;
     }
 
     private void finishOptions(int focusIndex) {

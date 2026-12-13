@@ -6,8 +6,10 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
+import android.media.AudioManager;
 import android.media.tv.TvContract;
 import android.media.tv.TvView;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -27,7 +29,9 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
+import android.widget.TextClock;
 import android.widget.Toast;
+import android.widget.VideoView;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
@@ -53,6 +57,9 @@ public final class MainActivity extends Activity {
     private boolean returningFromSettings;
     private Navigation.Screen settingsOrigin;
     private boolean preview;
+    private boolean resumed, applicationOpened;
+    private VideoView intro;
+    private final Runnable introTimeout = this::finishIntro;
     private void demoChannels(){channels.clear();String[] names={"La 1","La 2","Antena 3","Cuatro","Telecinco","laSexta","Clan","24h","Teledeporte","TV3","SX3","Esport3","DMAX","Neox","Nova","Mega"};for(int i=0;i<names.length;i++)channels.add(new Channels.Channel(i+1,"preview",String.valueOf(i+1),names[i],0));}
     private String libraryTab="";
     private android.content.SharedPreferences hp(){return getSharedPreferences("home_ui",MODE_PRIVATE);}
@@ -66,22 +73,89 @@ public final class MainActivity extends Activity {
     }
     private final Runnable hideHud=()->{if(hud!=null)hud.setVisibility(View.GONE);};
 
-    @Override public void onCreate(Bundle state){
+    @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        preview=getPackageName().endsWith(".preview");if(preview)demoChannels();
+        preview = getPackageName().endsWith(".preview");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
-        root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);root.setFocusableInTouchMode(true);
-        if(!preview){tv=new TvView(this);tv.setFocusable(false);tv.setFocusableInTouchMode(false);root.addView(tv,new FrameLayout.LayoutParams(-1,-1));}
-        browserHost=new FrameLayout(this);browserHost.setBackgroundColor(Color.TRANSPARENT);
-        root.addView(browserHost,new FrameLayout.LayoutParams(-1,-1));
-        if(!preview)hbb=new NativeHbb(this,browserHost);
-        hud=label("",20);hud.setPadding(dp(24),dp(12),dp(24),dp(12));hud.setBackgroundColor(0xDD141A20);
-        root.addView(hud,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));hud.setVisibility(View.GONE);
-        overlay=new FrameLayout(this);root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
-        setContentView(root);String start=pref("startup","Inicio");if("TV".equals(start)&&flag("tab.TV",true))nav.show(Navigation.Screen.CHANNELS);else if(!"Inicio".equals(start)&&flag("tab."+start,true))libraryTab=start;render();
-        if(!preview){if(checkSelfPermission(READ)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{READ},31);else load();}
-        Log.i(TAG,"UI ready; one TvView for Activity lifetime; pid="+android.os.Process.myPid());
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        root.setFocusableInTouchMode(true);
+        setContentView(root);
+    }
+
+    private void startIntro() {
+        intro = new VideoView(this);
+        intro.setAudioFocusRequest(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+        intro.setFocusable(false);
+        intro.setOnCompletionListener(player -> finishIntro());
+        intro.setOnErrorListener((player, what, extra) -> {
+            Log.w(TAG, "Intro playback failed: " + what + "/" + extra);
+            finishIntro();
+            return true;
+        });
+        root.addView(intro, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        intro.setVideoURI(Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.one_intro));
+        if (intro != null) resumeIntro();
+    }
+
+    private void resumeIntro() {
+        main.postDelayed(introTimeout, 15_000);
+        intro.start();
+    }
+
+    private void releaseIntro() {
+        main.removeCallbacks(introTimeout);
+        if (intro == null) return;
+        VideoView video = intro;
+        intro = null;
+        video.setOnCompletionListener(null);
+        video.setOnErrorListener(null);
+        video.stopPlayback();
+        root.removeView(video);
+    }
+
+    private void finishIntro() {
+        if (intro == null) return;
+        releaseIntro();
+        if (resumed) openApplication();
+    }
+
+    private void openApplication() {
+        if (applicationOpened) return;
+        applicationOpened = true;
+        if (preview) {
+            demoChannels();
+        } else {
+            tv = new TvView(this);
+            tv.setFocusable(false);
+            tv.setFocusableInTouchMode(false);
+            root.addView(tv, new FrameLayout.LayoutParams(-1, -1));
+        }
+        browserHost = new FrameLayout(this);
+        browserHost.setBackgroundColor(Color.TRANSPARENT);
+        root.addView(browserHost, new FrameLayout.LayoutParams(-1, -1));
+        if (!preview) hbb = new NativeHbb(this, browserHost);
+        hud = label("", 20);
+        hud.setPadding(dp(24), dp(12), dp(24), dp(12));
+        hud.setBackgroundColor(0xDD141A20);
+        root.addView(hud, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        hud.setVisibility(View.GONE);
+        overlay = new FrameLayout(this);
+        root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+
+        String start = pref("startup", "Inicio");
+        if ("TV".equals(start) && flag("tab.TV", true)) {
+            nav.show(Navigation.Screen.CHANNELS);
+        } else if (!"Inicio".equals(start) && flag("tab." + start, true)) {
+            libraryTab = start;
+        }
+        render();
+        if (!preview) {
+            if (checkSelfPermission(READ) == PackageManager.PERMISSION_GRANTED) load();
+            else requestPermissions(new String[]{READ}, 31);
+        }
+        Log.i(TAG, "UI ready; pid=" + android.os.Process.myPid());
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();}
     private void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894);}
@@ -184,9 +258,16 @@ public final class MainActivity extends Activity {
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         if (flag("clock", false)) {
-            TextView clock = theme.text(new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                    .format(new java.util.Date()), 23, TvTheme.MUTED, false);
-            controls.addView(clock);
+            TextClock clock = new TextClock(this);
+            clock.setFormat12Hour("HH:mm");
+            clock.setFormat24Hour("HH:mm");
+            clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.px(36));
+            clock.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            clock.setTextColor(TvTheme.TEXT);
+            clock.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams clockLayout = new LinearLayout.LayoutParams(-2, -2);
+            clockLayout.rightMargin = theme.px(12);
+            controls.addView(clock, clockLayout);
         }
         ImageButton search = iconButton(theme, TvArtwork.Icon.SEARCH, "Buscar", () -> {});
         controls.addView(search, new LinearLayout.LayoutParams(theme.px(61), theme.px(61)));
@@ -393,6 +474,10 @@ public final class MainActivity extends Activity {
     }
     private void show(String t,boolean temp){if(nav.screen!=Navigation.Screen.LIVE)return;main.removeCallbacks(hideHud);hud.setText(t);hud.setVisibility(View.VISIBLE);if(temp)main.postDelayed(hideHud,3000);}
     private void back() {
+        if (intro != null) {
+            finishIntro();
+            return;
+        }
         if (settingsView != null) {
             if (!settingsView.showCategories()) closeSettings();
             return;
@@ -445,7 +530,47 @@ public final class MainActivity extends Activity {
         if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER){if(index>=0)show(channels.get(index).label(),true);consumed.add(code);return true;}
         return super.dispatchKeyEvent(e);
     }
-    @Override protected void onPause(){super.onPause();if(tv!=null)tv.setStreamVolume(0f);}
-    @Override protected void onResume(){super.onResume();if(tv!=null)tv.setStreamVolume(1f);}
-    @Override protected void onDestroy(){destroyed=true;generation++;main.removeCallbacksAndMessages(null);io.shutdownNow();if(hbb!=null)hbb.close();if(tv!=null)tv.reset();super.onDestroy();}
+    @Override protected void onPause() {
+        super.onPause();
+        resumed = false;
+        if (intro != null) {
+            main.removeCallbacks(introTimeout);
+            intro.pause();
+        }
+        if (tv != null) tv.setStreamVolume(0f);
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        releaseIntro();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (intro != null) {
+            resumeIntro();
+        } else if (!applicationOpened) {
+            var launchPreferences = getSharedPreferences("app_launch", MODE_PRIVATE);
+            if (launchPreferences.getBoolean("intro_started", false)) {
+                openApplication();
+            } else {
+                // Remember the first launch even if the viewer skips the clip or leaves the app.
+                launchPreferences.edit().putBoolean("intro_started", true).apply();
+                startIntro();
+            }
+        }
+        if (tv != null) tv.setStreamVolume(1f);
+    }
+
+    @Override protected void onDestroy() {
+        destroyed = true;
+        generation++;
+        releaseIntro();
+        main.removeCallbacksAndMessages(null);
+        io.shutdownNow();
+        if (hbb != null) hbb.close();
+        if (tv != null) tv.reset();
+        super.onDestroy();
+    }
 }
