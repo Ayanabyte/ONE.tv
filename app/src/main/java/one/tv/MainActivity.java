@@ -10,8 +10,6 @@ import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
 import android.media.AudioManager;
 import android.media.tv.TvContract;
-import android.media.tv.TvInputInfo;
-import android.media.tv.TvInputManager;
 import android.media.tv.TvView;
 import android.net.Uri;
 import android.os.Bundle;
@@ -44,7 +42,6 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
-    private static final int SCAN_RADIO = 76;
     private static final String READ="android.permission.READ_TV_LISTINGS", TAG="OneTdt";
     private final Navigation nav=new Navigation();
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -63,6 +60,7 @@ public final class MainActivity extends Activity {
     private String loadError="";
     private TvSettingsView settingsView;
     private SourceCatalog sourceCatalog;
+    private TdtSelection tdtSelection;
     private ImageButton settingsButton;
     private boolean returningFromSettings;
     private Navigation.Screen settingsOrigin;
@@ -99,6 +97,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         sourceCatalog = new SourceCatalog(this);
+        tdtSelection = new TdtSelection(this);
         preview = getPackageName().endsWith(".preview");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -207,7 +206,7 @@ public final class MainActivity extends Activity {
                 data = Channels.load(this);
                 error = "";
             } catch (RuntimeException failure) {
-                data = List.of();
+                data = null;
                 error = "No se pudo leer TDT";
                 Log.e(TAG, "TDT query failed", failure);
             }
@@ -215,7 +214,7 @@ public final class MainActivity extends Activity {
             String message = error;
             main.post(() -> {
                 if (destroyed) return;
-                updateChannels(result);
+                if (result != null) updateChannels(result);
                 loading = false;
                 loadError = message;
                 refreshTerrestrialSettings();
@@ -231,10 +230,15 @@ public final class MainActivity extends Activity {
         channels = new ArrayList<>();
         index = -1;
         for (Channels.Channel channel : result) {
-            if (channel.service != Channels.Service.TV) continue;
+            if (channel.service != Channels.Service.TV || !tdtSelection.includes(channel)) continue;
             if (channel.id == previous) index = channels.size();
             channels.add(channel);
         }
+    }
+
+    private void toggleTerrestrialChannel(Channels.Channel channel) {
+        tdtSelection.toggle(channel);
+        updateChannels(terrestrial);
     }
 
     private void refreshTerrestrialSettings() {
@@ -453,8 +457,12 @@ public final class MainActivity extends Activity {
         page.addView(theme.text("TV en directo", 56, TvTheme.TEXT, true));
         theme.gap(page, 21);
         if (channels.isEmpty()) {
-            String status = loading ? "Cargando canales…" : loadError.isEmpty()
-                    ? "No hay canales TDT disponibles. Sintonízalos en el televisor." : loadError;
+            boolean hasTerrestrialTv = terrestrial.stream().anyMatch(channel -> channel.service == Channels.Service.TV);
+            String status;
+            if (loading) status = "Cargando canales…";
+            else if (!loadError.isEmpty()) status = loadError;
+            else if (hasTerrestrialTv) status = "Activa los canales en Ajustes → Fuentes → Canales → TDT.";
+            else status = "Todavía no hay canales TDT sintonizados en el televisor.";
             page.addView(theme.text(status, 30, TvTheme.MUTED, false));
             if (!loading) {
                 theme.gap(page, 24);
@@ -508,36 +516,12 @@ public final class MainActivity extends Activity {
         returningFromSettings = false;
     }
 
-    private void scanTerrestrialRadio() {
-        if (preview) {
-            load();
-            return;
-        }
-        TvInputManager manager = getSystemService(TvInputManager.class);
-        if (manager != null) {
-            for (TvInputInfo input : manager.getTvInputList()) {
-                if (!input.getId().startsWith(Channels.TCL)) continue;
-                Intent setup = input.createSetupIntent();
-                if (setup == null) continue;
-                try {
-                    startActivityForResult(setup, SCAN_RADIO);
-                    return;
-                } catch (ActivityNotFoundException | SecurityException ignored) {
-                    // This firmware may reserve channel setup for its own TV application.
-                }
-            }
-        }
-        Toast.makeText(this, "El televisor no abre la sintonización desde One.tv. Se actualizarán las radios ya sintonizadas.",
-                Toast.LENGTH_LONG).show();
-        load();
-    }
-
     private void assignGuide(SourceCatalog.Kind kind, Consumer<EpgMatcher.Result> finish) {
         Channels.Service service = kind == SourceCatalog.Kind.EPG_RADIO
                 ? Channels.Service.RADIO : Channels.Service.TV;
         List<String> names = new ArrayList<>();
         for (Channels.Channel channel : terrestrial) {
-            if (channel.service == service) names.add(channel.name);
+            if (channel.service == service && tdtSelection.includes(channel)) names.add(channel.name);
         }
         List<EpgMatcher.Guide> guides = new ArrayList<>();
         for (SourceCatalog.Entry entry : sourceCatalog.list(kind)) {
@@ -562,10 +546,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == SCAN_RADIO) {
-            if (applicationOpened) load();
-            return;
-        }
         SourceCatalog.Kind kind = SourceCatalog.Kind.forRequest(requestCode);
         if (kind == null || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         try {
@@ -594,7 +574,8 @@ public final class MainActivity extends Activity {
         overlay.setBackgroundColor(TvTheme.BACKGROUND);
         if (nav.screen == Navigation.Screen.SETTINGS) {
             settingsView = new TvSettingsView(this, hp(), this::closeSettings, this::load,
-                    sourceCatalog, this::pickSourceDocument, this::scanTerrestrialRadio, this::assignGuide);
+                    sourceCatalog, this::pickSourceDocument, tdtSelection::includes,
+                    this::toggleTerrestrialChannel, this::assignGuide);
             overlay.addView(settingsView, new FrameLayout.LayoutParams(-1, -1));
             refreshTerrestrialSettings();
             return;
