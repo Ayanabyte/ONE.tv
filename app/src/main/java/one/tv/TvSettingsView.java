@@ -350,7 +350,7 @@ final class TvSettingsView extends LinearLayout {
     private void channelSources() {
         sourcePage = null;
         beginOptions("Canales", this::channelSources);
-        row("TDT", "DVB-T y DVB-T2", RowControl.SUBMENU,
+        row("TDT", "DVB-T2", RowControl.SUBMENU,
                 () -> terrestrialSelection(Channels.Service.TV, 0));
         row("IPTV", "M3U y Xtream Codes", RowControl.SUBMENU,
                 () -> sourceOptions(SourceCatalog.Kind.CHANNELS));
@@ -365,24 +365,15 @@ final class TvSettingsView extends LinearLayout {
         row("Actualizar desde el televisor", status, RowControl.TEXT, reloadChannels);
 
         boolean found = false;
-        for (Channels.Standard standard : Channels.Standard.values()) {
-            List<Channels.Channel> group = new ArrayList<>();
-            for (Channels.Channel channel : terrestrial) {
-                if (channel.standard == standard && channel.service == service) group.add(channel);
-            }
-            if (group.isEmpty()) continue;
+        for (Channels.Channel channel : terrestrial) {
+            if (channel.service != service) continue;
             found = true;
-            theme.gap(options, 15);
-            options.addView(theme.text(standard.label, 25, MUTED, true));
-            theme.gap(options, 8);
-            for (Channels.Channel channel : group) {
-                int position = rows.size();
-                boolean selected = isSelectedTdt.test(channel);
-                row(channel.label(), "", selected ? RowControl.ON : RowControl.OFF, () -> {
-                    toggleTdt.accept(channel);
-                    terrestrialSelection(service, position);
-                });
-            }
+            int position = rows.size();
+            boolean selected = isSelectedTdt.test(channel);
+            row(channel.label(), "", selected ? RowControl.ON : RowControl.OFF, () -> {
+                toggleTdt.accept(channel);
+                terrestrialSelection(service, position);
+            });
         }
         if (!found && !loadingTerrestrial && terrestrialError.isEmpty()) {
             row(radio ? "No hay emisoras guardadas en el televisor" : "No hay canales guardados en el televisor",

@@ -11,22 +11,8 @@ import java.util.Comparator;
 
 final class Channels {
     private static final String TCL = "com.tcl.tvinput/.TDTVInputService";
-    enum Standard {
-        DVB_T("DVB-T (T1)", TvContract.Channels.TYPE_DVB_T),
-        DVB_T2("DVB-T2", TvContract.Channels.TYPE_DVB_T2);
-
-        final String label;
-        final String type;
-
-        Standard(String label, String type) {
-            this.label = label;
-            this.type = type;
-        }
-
-        static Standard forType(String type) {
-            for (Standard standard : values()) if (standard.type.equals(type)) return standard;
-            return null;
-        }
+    static boolean isTerrestrial(String type) {
+        return TvContract.Channels.TYPE_DVB_T.equals(type) || TvContract.Channels.TYPE_DVB_T2.equals(type);
     }
 
     enum Service {
@@ -51,17 +37,14 @@ final class Channels {
         final long id;
         final String input, number, name;
         final int serviceId;
-        final Standard standard;
         final Service service;
 
-        Channel(long id, String input, String number, String name, int serviceId,
-                Standard standard, Service service) {
+        Channel(long id, String input, String number, String name, int serviceId, Service service) {
             this.id = id;
             this.input = input;
             this.number = number == null ? "" : number;
             this.name = name == null ? "Canal" : name;
             this.serviceId = serviceId;
-            this.standard = standard;
             this.service = service;
         }
 
@@ -107,11 +90,10 @@ final class Channels {
                 String input = cursor.getString(6);
                 if (!isTclInput(input)) continue;
                 Service service = Service.forType(cursor.getString(3));
-                Standard standard = Standard.forType(cursor.getString(4));
-                if (service == null || standard == null) continue;
+                if (service == null || !isTerrestrial(cursor.getString(4))) continue;
                 int serviceId = cursor.isNull(5) ? 0 : cursor.getInt(5);
                 channels.add(new Channel(cursor.getLong(0), input, cursor.getString(1),
-                        cursor.getString(2), serviceId, standard, service));
+                        cursor.getString(2), serviceId, service));
             }
         }
     }

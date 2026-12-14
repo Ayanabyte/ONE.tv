@@ -73,13 +73,10 @@ public final class MainActivity extends Activity {
                 "Teledeporte", "TV3", "SX3", "Esport3", "DMAX", "Neox", "Nova", "Mega"};
         ArrayList<Channels.Channel> sample = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
-            sample.add(new Channels.Channel(i + 1, "preview", String.valueOf(i + 1), names[i], 0,
-                    i < 10 ? Channels.Standard.DVB_T : Channels.Standard.DVB_T2, Channels.Service.TV));
+            sample.add(new Channels.Channel(i + 1, "preview", String.valueOf(i + 1), names[i], 0, Channels.Service.TV));
         }
-        sample.add(new Channels.Channel(100, "preview", "101", "Radio Nacional", 0,
-                Channels.Standard.DVB_T, Channels.Service.RADIO));
-        sample.add(new Channels.Channel(101, "preview", "102", "Radio Clásica", 0,
-                Channels.Standard.DVB_T2, Channels.Service.RADIO));
+        sample.add(new Channels.Channel(100, "preview", "101", "Radio Nacional", 0, Channels.Service.RADIO));
+        sample.add(new Channels.Channel(101, "preview", "102", "Radio Clásica", 0, Channels.Service.RADIO));
         updateChannels(sample);
     }
     private String libraryTab="";
