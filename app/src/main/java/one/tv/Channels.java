@@ -7,9 +7,12 @@ import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
 import android.net.Uri;
 import android.util.Log;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 final class Channels {
     private static final String TCL = "com.tcl.tvinput/.TDTVInputService";
@@ -27,9 +30,21 @@ final class Channels {
         TV,
         RADIO;
 
-        static Service forType(String type) {
-            // Match the older TCL reader for DVB channels without a standard service type.
-            return TvContract.Channels.SERVICE_TYPE_AUDIO.equals(type) ? RADIO : TV;
+        private static final Pattern MARKS = Pattern.compile("\\p{M}+");
+        private static final Pattern RADIO_NAMES = Pattern.compile(
+                "^(?:radio(?:\\b|\\d)|rne\\b|r\\s?ne\\b|ser\\b|cadena (?:ser|100)\\b|"
+                        + "cope\\b|onda cero\\b|los\\s?40\\b|rac\\s?[15]\\b|kiss fm\\b|europa fm\\b|"
+                        + "rock fm\\b|melodia fm\\b|dial\\b|esradio\\b)");
+        private static final Pattern TV_MARKER = Pattern.compile("\\btv\\b");
+
+        static Service forChannel(String name, String type) {
+            if (TvContract.Channels.SERVICE_TYPE_AUDIO.equals(type)) return RADIO;
+            if (name == null) return TV;
+            // Keep the StayOn fallback for tuners that label radio as audio/video.
+            String normalized = MARKS.matcher(Normalizer.normalize(name, Normalizer.Form.NFD))
+                    .replaceAll("").trim().toLowerCase(Locale.ROOT);
+            boolean radio = !TV_MARKER.matcher(normalized).find() && RADIO_NAMES.matcher(normalized).find();
+            return radio ? RADIO : TV;
         }
     }
 
@@ -95,8 +110,9 @@ final class Channels {
                     String input = scopedInput != null ? scopedInput : cursor.getString(TUNER_COLUMNS.length);
                     if (!isTclInput(input) || !isTerrestrial(cursor.getString(4))) continue;
                     int serviceId = cursor.isNull(5) ? 0 : cursor.getInt(5);
-                    channels.add(new Channel(cursor.getLong(0), input, cursor.getString(1),
-                            cursor.getString(2), serviceId, Service.forType(cursor.getString(3))));
+                    String name = cursor.getString(2);
+                    Service service = Service.forChannel(name, cursor.getString(3));
+                    channels.add(new Channel(cursor.getLong(0), input, cursor.getString(1), name, serviceId, service));
                 }
             }
         }
