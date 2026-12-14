@@ -38,7 +38,7 @@ final class NativeHbb {
     private boolean waitingForPage;
     private final Runnable timeout=()->{if(phase==Phase.STARTING)fail("Tbrowser callback timeout",null);};
     private final Runnable poll=new Runnable(){public void run(){
-        if(phase!=Phase.RUNNING){main.postDelayed(this,800);return;}
+        if(phase!=Phase.RUNNING||menu||(!video&&!interactive))return;
         String url=null;
         try {
             String state=String.valueOf(call(engine,"getState"));
@@ -83,8 +83,23 @@ final class NativeHbb {
         ccmaChannel=name.trim().matches("(?i).*(?<![a-z0-9])(?:tv\\s*3|s\\s*x\\s*3|s[uú]per\\s*3)(?:\\s*U?HD)?(?![a-z0-9]).*");
         previousTuneUrl=lastUrl;waitingForPage=phase==Phase.RUNNING;tuneStarted=android.os.SystemClock.elapsedRealtime();
         restorePageLayout();atresplayer=false;channel=id;serviceId=service;video=false;interactive=false;lastState="";lastUrl="";visual();Log.i(TAG,"channel="+id+" service="+service+" phase="+phase+" same runtime");}
-    void video(boolean ready,int session){video=ready;sessionId=ready?session:-1;visual();if(ready&&phase==Phase.IDLE)initialize();else if(ready&&phase==Phase.STARTING&&browserReady)bindDvb();}
-    void menu(boolean shown){menu=shown;if(shown){interactive=false;atresplayer=false;}visual();}
+    void video(boolean ready,int session){
+        video=ready;sessionId=ready?session:-1;visual();
+        if(ready&&!menu&&phase==Phase.IDLE)initialize();
+        else if(ready&&!menu&&phase==Phase.STARTING&&browser!=null){
+            main.removeCallbacks(timeout);main.postDelayed(timeout,40000);
+            if(browserReady)bindDvb();
+        }else updatePolling();
+    }
+    void menu(boolean shown){
+        if(menu==shown)return;
+        menu=shown;if(shown){interactive=false;atresplayer=false;main.removeCallbacks(timeout);}
+        visual();updatePolling();
+    }
+    private void updatePolling(){
+        main.removeCallbacks(poll);
+        if(phase==Phase.RUNNING&&!menu&&(video||interactive))main.post(poll);
+    }
     boolean interactive(){return interactive&&!menu;}
     boolean running(){return phase==Phase.RUNNING;}
     private void initialize(){
@@ -92,6 +107,7 @@ final class NativeHbb {
         phase=Phase.STARTING;visual();
         ExperimentalAuthorization.begin(activity, ok->main.post(()->{
             if(phase!=Phase.STARTING)return;
+            if(menu||!video){phase=Phase.IDLE;return;}
             if(!ok){fail("Registro TVSDK rechazado",null);return;}
             startEngine();
         }));
@@ -144,7 +160,7 @@ final class NativeHbb {
     }
     /** Bind the tuned tuner session and service to the vendor browser before the engine starts. */
     private void bindDvb(){
-        if(phase!=Phase.STARTING)return;
+        if(phase!=Phase.STARTING||menu)return;
         View web=findWebView(host);
         if(web==null||serviceId<=0){
             if(++bindAttempts<20){main.postDelayed(this::bindDvb,150);return;}
@@ -339,7 +355,7 @@ final class NativeHbb {
     private void start(){
         if(phase!=Phase.STARTING||!video||!browserReady)return;
         try{Object result=call(engine,"start");if(Boolean.FALSE.equals(result)||(result instanceof Number&&((Number)result).intValue()<0))throw new IllegalStateException("start rejected: "+result);
-            phase=Phase.RUNNING;main.removeCallbacks(timeout);visual();Log.i(TAG,"HbbtvServer.start="+result+"; broadcast rendering not yet verified");poll.run();
+            phase=Phase.RUNNING;main.removeCallbacks(timeout);visual();Log.i(TAG,"HbbtvServer.start="+result+"; broadcast rendering not yet verified");updatePolling();
         }catch(Exception|LinkageError e){fail("TCL engine start failed",e);}
     }
     private void registerEvents(){

@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
     private TextView hud;
     private int index=-1;
     private long generation;
-    private boolean destroyed,loading,videoReady;
+    private boolean destroyed, loading, tuning;
     private String loadError="";
     private TvSettingsView settingsView;
     private SourceCatalog sourceCatalog;
@@ -557,6 +557,7 @@ public final class MainActivity extends Activity {
         settingsView = null;
         boolean live = nav.screen == Navigation.Screen.LIVE;
         if (hbb != null) hbb.menu(!live);
+        if (!live) stopPlayback();
         overlay.setVisibility(live ? View.GONE : View.VISIBLE);
         if (live) {
             root.requestFocus();
@@ -581,15 +582,36 @@ public final class MainActivity extends Activity {
         if (nav.screen == Navigation.Screen.HOME) home(theme, page); else channelList(theme, page);
         if (returningFromSettings) settingsButton.requestFocus();
     }
-    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&nav.hasChannel;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;videoReady=false;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
+    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
-            @Override public void onVideoAvailable(String input){if(!current(input))return;videoReady=true;hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
-            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;videoReady=false;hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
-            @Override public void onConnectionFailed(String input){if(current(input)){videoReady=false;hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
-            @Override public void onDisconnected(String input){if(current(input)){videoReady=false;hbb.video(false,-1);show("Sintonizador desconectado",false);}}
+            @Override public void onVideoAvailable(String input){if(!current(input))return;hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
+            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
+            @Override public void onConnectionFailed(String input){if(current(input)){hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
+            @Override public void onDisconnected(String input){if(current(input)){hbb.video(false,-1);show("Sintonizador desconectado",false);}}
         });
-        try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);show("Error de sintonización",false);}
+        try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);stopPlayback();show("Error de sintonización",false);}
     }
+
+    private void stopPlayback() {
+        if (!tuning) return;
+        tuning = false;
+        generation++;
+        main.removeCallbacks(hideHud);
+        tv.setCallback(null);
+        hbb.video(false, -1);
+        try {
+            tv.setStreamVolume(0f);
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Could not mute TV session", failure);
+        }
+        try {
+            tv.reset();
+            Log.i(TAG, "TV session released");
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Could not reset TV session", failure);
+        }
+    }
+
     private void show(String t,boolean temp){if(nav.screen!=Navigation.Screen.LIVE)return;main.removeCallbacks(hideHud);hud.setText(t);hud.setVisibility(View.VISIBLE);if(temp)main.postDelayed(hideHud,3000);}
     private void back() {
         if (intro != null) {
@@ -655,7 +677,8 @@ public final class MainActivity extends Activity {
             main.removeCallbacks(introTimeout);
             intro.pause();
         }
-        if (tv != null) tv.setStreamVolume(0f);
+        if (hbb != null) hbb.menu(true);
+        stopPlayback();
     }
 
     @Override protected void onStop() {
@@ -678,7 +701,7 @@ public final class MainActivity extends Activity {
                 startIntro();
             }
         }
-        if (tv != null) tv.setStreamVolume(1f);
+        if (nav.screen == Navigation.Screen.LIVE && index >= 0 && !tuning) select(index);
     }
 
     @Override protected void onDestroy() {
@@ -688,8 +711,8 @@ public final class MainActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         epgIo.shutdownNow();
+        stopPlayback();
         if (hbb != null) hbb.close();
-        if (tv != null) tv.reset();
         super.onDestroy();
     }
 }
