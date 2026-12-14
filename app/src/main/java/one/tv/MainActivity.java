@@ -227,15 +227,10 @@ public final class MainActivity extends Activity {
         channels = new ArrayList<>();
         index = -1;
         for (Channels.Channel channel : result) {
-            if (channel.service != Channels.Service.TV || !tdtSelection.includes(channel)) continue;
+            if (tdtSelection.type(channel) != Channels.Service.TV || !tdtSelection.includes(channel)) continue;
             if (channel.id == previous) index = channels.size();
             channels.add(channel);
         }
-    }
-
-    private void toggleTerrestrialChannel(Channels.Channel channel) {
-        tdtSelection.toggle(channel);
-        updateChannels(terrestrial);
     }
 
     private void refreshTerrestrialSettings() {
@@ -454,7 +449,7 @@ public final class MainActivity extends Activity {
         page.addView(theme.text("TV en directo", 56, TvTheme.TEXT, true));
         theme.gap(page, 21);
         if (channels.isEmpty()) {
-            boolean hasTerrestrialTv = terrestrial.stream().anyMatch(channel -> channel.service == Channels.Service.TV);
+            boolean hasTerrestrialTv = terrestrial.stream().anyMatch(channel -> tdtSelection.type(channel) == Channels.Service.TV);
             String status;
             if (loading) status = "Cargando canales…";
             else if (!loadError.isEmpty()) status = loadError;
@@ -518,7 +513,7 @@ public final class MainActivity extends Activity {
                 ? Channels.Service.RADIO : Channels.Service.TV;
         List<String> names = new ArrayList<>();
         for (Channels.Channel channel : terrestrial) {
-            if (channel.service == service && tdtSelection.includes(channel)) names.add(channel.name);
+            if (tdtSelection.type(channel) == service && tdtSelection.includes(channel)) names.add(channel.name);
         }
         List<EpgMatcher.Guide> guides = new ArrayList<>();
         for (SourceCatalog.Entry entry : sourceCatalog.list(kind)) {
@@ -571,8 +566,8 @@ public final class MainActivity extends Activity {
         overlay.setBackgroundColor(TvTheme.BACKGROUND);
         if (nav.screen == Navigation.Screen.SETTINGS) {
             settingsView = new TvSettingsView(this, hp(), this::closeSettings, this::load,
-                    sourceCatalog, this::pickSourceDocument, tdtSelection::includes,
-                    this::toggleTerrestrialChannel, this::assignGuide);
+                    sourceCatalog, this::pickSourceDocument, tdtSelection,
+                    () -> updateChannels(terrestrial), this::assignGuide);
             overlay.addView(settingsView, new FrameLayout.LayoutParams(-1, -1));
             refreshTerrestrialSettings();
             return;

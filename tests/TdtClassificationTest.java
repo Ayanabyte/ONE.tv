@@ -8,7 +8,22 @@ public final class TdtClassificationTest {
         expect("LOS40", "SERVICE_TYPE_OTHER", Channels.Service.RADIO);
         expect("Radio Marca TV", "SERVICE_TYPE_AUDIO_VIDEO", Channels.Service.TV);
         expect("La 1 HD", null, Channels.Service.TV);
+        expectFrequency("ATV 474.25 MHz", "", true);
+        expectFrequency("474000000", "", true);
+        expectFrequency("Frecuencia: 474000", "", true);
+        expectFrequency("474.000", "", true);
+        expectFrequency("474 MHz", "21", true);
+        expectFrequency(null, "522000", true);
+        expectFrequency("24h", "24", false);
+        expectFrequency("7.1", "7", false);
+        expectFrequency("La 1 HD", "474000000", false);
         System.out.println("TDT classification: OK");
+    }
+
+    private static void expectFrequency(String name, String number, boolean expected) {
+        if (Channels.isFrequencyOnly(name, number) != expected) {
+            throw new AssertionError("Unexpected frequency classification: " + name + " / " + number);
+        }
     }
 
     private static void expect(String name, String label, Channels.Service expected) {

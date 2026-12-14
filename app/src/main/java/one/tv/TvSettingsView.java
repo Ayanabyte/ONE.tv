@@ -23,12 +23,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 
 import static one.tv.TvArtwork.Icon.*;
 import static one.tv.TvTheme.*;
@@ -59,8 +60,8 @@ final class TvSettingsView extends LinearLayout {
     private final Runnable reloadChannels;
     private final SourceCatalog sources;
     private final Consumer<SourceCatalog.Kind> pickSource;
-    private final Predicate<Channels.Channel> isSelectedTdt;
-    private final Consumer<Channels.Channel> toggleTdt;
+    private final TdtSelection tdtSelection;
+    private final Runnable applyTdt;
     private final BiConsumer<SourceCatalog.Kind, Consumer<EpgMatcher.Result>> assignGuide;
     private SourceCatalog.Kind sourcePage;
     private List<Channels.Channel> terrestrial = List.of();
@@ -75,6 +76,7 @@ final class TvSettingsView extends LinearLayout {
     private final List<TextView> categories = new ArrayList<>();
     private final List<View> rows = new ArrayList<>();
     private final Set<View> submenuRows = new HashSet<>();
+    private final Map<View, Runnable> alternateSubmenus = new HashMap<>();
     private final ArrayDeque<ParentPanel> parents = new ArrayDeque<>();
     private Runnable renderPanel;
     private Section section = Section.MENU;
@@ -84,7 +86,7 @@ final class TvSettingsView extends LinearLayout {
 
     TvSettingsView(Context context, SharedPreferences preferences, Runnable exit, Runnable reloadChannels,
             SourceCatalog sources, Consumer<SourceCatalog.Kind> pickSource,
-            Predicate<Channels.Channel> isSelectedTdt, Consumer<Channels.Channel> toggleTdt,
+            TdtSelection tdtSelection, Runnable applyTdt,
             BiConsumer<SourceCatalog.Kind, Consumer<EpgMatcher.Result>> assignGuide) {
         super(context);
         this.preferences = preferences;
@@ -92,8 +94,8 @@ final class TvSettingsView extends LinearLayout {
         this.reloadChannels = reloadChannels;
         this.sources = sources;
         this.pickSource = pickSource;
-        this.isSelectedTdt = isSelectedTdt;
-        this.toggleTdt = toggleTdt;
+        this.tdtSelection = tdtSelection;
+        this.applyTdt = applyTdt;
         this.assignGuide = assignGuide;
         theme = new TvTheme(context, CYAN, 1f);
         sidebarWidth = theme.px(505);
@@ -164,6 +166,11 @@ final class TvSettingsView extends LinearLayout {
             return true;
         }
         View focused = detail.findFocus();
+        Runnable alternate = alternateSubmenus.get(focused);
+        if (alternate != null) {
+            enterPanel(focused, rows.indexOf(focused), alternate);
+            return true;
+        }
         return submenuRows.contains(focused) && focused.performClick();
     }
 
@@ -207,6 +214,11 @@ final class TvSettingsView extends LinearLayout {
             if (panel != detail) detailHost.removeView(panel);
         }
         detail.setTranslationX(0);
+    }
+
+    private void enterPanel(View row, int position, Runnable action) {
+        parents.push(new ParentPanel(renderPanel, row.getTag(), position));
+        replacePanel(true, action);
     }
 
     private void replacePanel(boolean forward, Runnable render) {
@@ -286,6 +298,7 @@ final class TvSettingsView extends LinearLayout {
         renderPanel = rebuild;
         refreshTerrestrial = null;
         submenuRows.clear();
+        alternateSubmenus.clear();
         rows.clear();
         detail.removeAllViews();
         detail.scrollTo(0, 0);
@@ -351,36 +364,97 @@ final class TvSettingsView extends LinearLayout {
         sourcePage = null;
         beginOptions("Canales", this::channelSources);
         row("TDT", "DVB-T2", RowControl.SUBMENU,
-                () -> terrestrialSelection(Channels.Service.TV, 0));
+                () -> terrestrialOptions(Channels.Service.TV));
         row("IPTV", "M3U y Xtream Codes", RowControl.SUBMENU,
                 () -> sourceOptions(SourceCatalog.Kind.CHANNELS));
         finishOptions(0);
     }
 
-    private void terrestrialSelection(Channels.Service service, int focusIndex) {
+    private void terrestrialOptions(Channels.Service service) {
         boolean radio = service == Channels.Service.RADIO;
-        beginOptions(radio ? "Radios TDT" : "Canales TDT");
-        refreshTerrestrial = () -> terrestrialSelection(service, 0);
-        String status = loadingTerrestrial ? "Actualizando…" : terrestrialError;
-        row("Actualizar desde el televisor", status, RowControl.TEXT, reloadChannels);
-
-        boolean found = false;
-        for (Channels.Channel channel : terrestrial) {
-            if (channel.service != service) continue;
-            found = true;
-            int position = rows.size();
-            boolean selected = isSelectedTdt.test(channel);
-            row(channel.label(), "", selected ? RowControl.ON : RowControl.OFF, () -> {
-                toggleTdt.accept(channel);
-                terrestrialSelection(service, position);
-            });
-        }
-        if (!found && !loadingTerrestrial && terrestrialError.isEmpty()) {
-            row(radio ? "No hay emisoras guardadas en el televisor" : "No hay canales guardados en el televisor",
-                    "", RowControl.TEXT, null);
-        }
+        beginOptions(radio ? "Radios TDT" : "Canales TDT", () -> terrestrialOptions(service));
+        long selected = terrestrial.stream().filter(channel -> tdtSelection.type(channel) == service)
+                .filter(tdtSelection::includes).count();
+        row(radio ? "Escanear radios TDT" : "Escanear canales TDT", "", RowControl.SUBMENU, () -> scanTerrestrial(service));
+        row("Seleccionados", String.valueOf(selected), RowControl.TEXT, null);
         row(radio ? "Volver a Radio" : "Volver a Canales", "", RowControl.TEXT, this::backPanel);
+        finishOptions(0);
+    }
+
+    private void scanTerrestrial(Channels.Service service) {
+        beginOptions(service == Channels.Service.RADIO ? "Escanear radios TDT" : "Escanear canales TDT");
+        row("Leyendo la lista del televisor…", "", RowControl.TEXT, null);
+        row("Cancelar", "", RowControl.TEXT, this::backPanel);
+        finishOptions(0);
+        refreshTerrestrial = () -> {
+            if (loadingTerrestrial) return;
+            if (!terrestrialError.isEmpty()) {
+                beginOptions("Escaneo TDT");
+                row(terrestrialError, "", RowControl.TEXT, null);
+                row("Reintentar", "", RowControl.TEXT, () -> scanTerrestrial(service));
+                row("Volver", "", RowControl.TEXT, this::backPanel);
+                finishOptions(0);
+            } else {
+                reviewTerrestrial(service, tdtSelection.review(terrestrial, service), 0);
+            }
+        };
+        reloadChannels.run();
+    }
+
+    private void reviewTerrestrial(Channels.Service service, List<TdtSelection.Choice> choices, int focusIndex) {
+        boolean radio = service == Channels.Service.RADIO;
+        beginOptions(radio ? "Elegir emisoras TDT" : "Elegir canales TDT",
+                () -> reviewTerrestrial(service, choices, 0));
+        if (choices.isEmpty()) {
+            row(radio ? "No se encontraron emisoras" : "No se encontraron canales TV", "", RowControl.TEXT, null);
+        } else {
+            long selected = choices.stream().filter(choice -> choice.selected).count();
+            row("Guardar selección", selected + " de " + choices.size(), RowControl.TEXT, () -> {
+                tdtSelection.save(service, choices);
+                applyTdt.run();
+                backPanel();
+            });
+            boolean markAll = selected != choices.size();
+            row(markAll ? "Marcar todos" : "Desmarcar todos", "", RowControl.TEXT, () -> {
+                for (TdtSelection.Choice choice : choices) choice.selected = markAll;
+                reviewTerrestrial(service, choices, 1);
+            });
+            options.addView(theme.text("OK marca · Derecha cambia el tipo", 22, MUTED, false));
+            theme.gap(options, 12);
+            for (TdtSelection.Choice choice : choices) {
+                int position = rows.size();
+                String title = choice.channel.label();
+                if (choice.service != service) title += choice.service == Channels.Service.RADIO ? " · Radio" : " · TV";
+                View item = row(title, "", choice.selected ? RowControl.ON : RowControl.OFF, () -> {
+                    choice.selected = !choice.selected;
+                    reviewTerrestrial(service, choices, position);
+                });
+                item.setTag(choice);
+                Runnable changeType = () -> editTerrestrialType(choice);
+                alternateSubmenus.put(item, changeType);
+                item.setOnLongClickListener(view -> {
+                    enterPanel(item, position, changeType);
+                    return true;
+                });
+            }
+        }
+        row("Cancelar", "", RowControl.TEXT, this::backPanel);
         finishOptions(focusIndex);
+    }
+
+    private void editTerrestrialType(TdtSelection.Choice choice) {
+        beginOptions(choice.channel.label());
+        row("TV", choice.service == Channels.Service.TV ? "Seleccionado" : "", RowControl.TEXT,
+                () -> setTerrestrialType(choice, Channels.Service.TV));
+        row("Radio", choice.service == Channels.Service.RADIO ? "Seleccionado" : "", RowControl.TEXT,
+                () -> setTerrestrialType(choice, Channels.Service.RADIO));
+        row("Volver", "", RowControl.TEXT, this::backPanel);
+        finishOptions(choice.service == Channels.Service.TV ? 0 : 1);
+    }
+
+    private void setTerrestrialType(TdtSelection.Choice choice, Channels.Service type) {
+        choice.service = type;
+        backPanel();
     }
 
     private void sourceOptions(SourceCatalog.Kind kind) {
@@ -393,9 +467,9 @@ final class TvSettingsView extends LinearLayout {
                 break;
             case RADIO:
                 refreshTerrestrial = () -> sourceOptions(kind);
-                long total = terrestrial.stream().filter(channel -> channel.service == Channels.Service.RADIO).count();
+                long total = terrestrial.stream().filter(channel -> tdtSelection.type(channel) == Channels.Service.RADIO).count();
                 row("Radios TDT", String.valueOf(total), RowControl.SUBMENU,
-                        () -> terrestrialSelection(Channels.Service.RADIO, 0));
+                        () -> terrestrialOptions(Channels.Service.RADIO));
                 sourceActions(kind, "Añadir lista M3U por URL", "Elegir archivo M3U o PLS");
                 break;
             case EPG:
@@ -676,8 +750,7 @@ final class TvSettingsView extends LinearLayout {
                     open(section);
                     rows.get(position).requestFocus();
                 } else if (control == RowControl.SUBMENU) {
-                    parents.push(new ParentPanel(renderPanel, row.getTag(), position));
-                    replacePanel(true, action);
+                    enterPanel(row, position, action);
                 } else {
                     action.run();
                 }

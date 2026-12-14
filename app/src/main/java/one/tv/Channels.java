@@ -22,6 +22,27 @@ final class Channels {
             TvContract.Channels.COLUMN_TYPE, TvContract.Channels.COLUMN_SERVICE_ID
     };
 
+    private static final Pattern FREQUENCY_LABEL = Pattern.compile(
+            "(?iu)^(?:(?:atv|anal[oó]gic[oa]|frecuencia)\\s*[:–-]?\\s*)?"
+                    + "[0-9]+(?:[.,][0-9]+)?\\s*(?:mhz|khz|hz)$");
+    private static final Pattern FREQUENCY_NUMBER = Pattern.compile(
+            "^(?:[0-9]{6,9}|[4-9][0-9][.,][0-9]+|[1-8][0-9]{2}[.,][0-9]+)$");
+    private static final Pattern FREQUENCY_PREFIX = Pattern.compile(
+            "(?iu)^frecuencia\\s*[:–-]?\\s*[0-9]+(?:[.,][0-9]+)?$");
+    private static final Pattern ANALOG_LABEL = Pattern.compile(
+            "(?iu)^(?:atv|anal[oó]gic[oa])(?:\\s*[:–-]?\\s*[0-9]+(?:[.,][0-9]+)?)?$");
+
+    static boolean isFrequencyOnly(String name, String number) {
+        String label = name == null ? "" : name.trim();
+        if (FREQUENCY_LABEL.matcher(label).matches() || FREQUENCY_PREFIX.matcher(label).matches()
+                || ANALOG_LABEL.matcher(label).matches()) return true;
+        if (FREQUENCY_NUMBER.matcher(label).matches()) return true;
+        boolean unnamed = label.isEmpty() || label.equalsIgnoreCase("Canal") || label.equalsIgnoreCase("Channel");
+        String channelNumber = number == null ? "" : number.trim();
+        return unnamed && (FREQUENCY_LABEL.matcher(channelNumber).matches()
+                || FREQUENCY_NUMBER.matcher(channelNumber).matches());
+    }
+
     static boolean isTerrestrial(String type) {
         return TvContract.Channels.TYPE_DVB_T.equals(type) || TvContract.Channels.TYPE_DVB_T2.equals(type);
     }
@@ -111,8 +132,10 @@ final class Channels {
                     if (!isTclInput(input) || !isTerrestrial(cursor.getString(4))) continue;
                     int serviceId = cursor.isNull(5) ? 0 : cursor.getInt(5);
                     String name = cursor.getString(2);
+                    String number = cursor.getString(1);
+                    if (isFrequencyOnly(name, number)) continue;
                     Service service = Service.forChannel(name, cursor.getString(3));
-                    channels.add(new Channel(cursor.getLong(0), input, cursor.getString(1), name, serviceId, service));
+                    channels.add(new Channel(cursor.getLong(0), input, number, name, serviceId, service));
                 }
             }
         }
