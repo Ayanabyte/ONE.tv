@@ -155,7 +155,7 @@ class UpdateActivity:ComponentActivity() {
     private var status by mutableStateOf("")
     private var notes by mutableStateOf("")
     private var button by mutableStateOf("Buscar actualizaciones")
-    private var progress by mutableIntStateOf(-1)
+    private var downloadPercent by mutableIntStateOf(-1)
 
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
@@ -166,9 +166,9 @@ class UpdateActivity:ComponentActivity() {
                 var auto by remember { mutableStateOf(prefs.getBoolean("auto",true)) }
                 Column(Modifier.fillMaxSize().background(Color.Black).padding(Margin,24.dp)){
                     Label("One.tv   ·   Instalada $version",17,Muted)
-                    if(progress>=0){
+                    if(downloadPercent>=0){
                         Box(Modifier.fillMaxWidth().height(5.dp).background(Color.DarkGray)){
-                            Box(Modifier.fillMaxHeight().fillMaxWidth(progress/100f).background(Highlight.current))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(downloadPercent/100f).background(Highlight.current))
                         }
                     }
                     val items=buildList {
@@ -196,7 +196,7 @@ class UpdateActivity:ComponentActivity() {
         if(running?.isActive==true){
             running?.cancel()
             status="Operación cancelada"
-            progress=-1
+            downloadPercent=-1
             button=if(release==null)"Buscar actualizaciones" else if(apk!=null)"Instalar actualización" else "Descargar actualización"
             return
         }
@@ -221,20 +221,20 @@ class UpdateActivity:ComponentActivity() {
                     }
                     local==null -> {
                         
-                        progress=0
+                        downloadPercent=0
                         status="Descargando…"
                         val task=currentCoroutineContext()
                         apk=withContext(Dispatchers.IO){
                             TvUpdates.download(applicationContext,item){ percent ->
                                 runOnUiThread {
-                                    if(task.isActive && progress>=0){
-                                        progress=percent
+                                    if(task.isActive && downloadPercent>=0){
+                                        downloadPercent=percent
                                         status=if(percent==100)"Verificando firma…" else "Descargando   $percent %"
                                     }
                                 }
                             }
                         }
-                        progress=-1
+                        downloadPercent=-1
                         status="One.tv "+item.version+"   ·   Firma verificada"
                         button="Instalar actualización"
                     }
@@ -253,7 +253,7 @@ class UpdateActivity:ComponentActivity() {
             } catch(e:CancellationException){throw e}
             catch(e:Exception){
 
-                progress=-1
+                downloadPercent=-1
                 status=when(e){
                     is android.content.ActivityNotFoundException -> "El televisor no ofrece el instalador o el ajuste de permisos"
                     is IOException -> "No se pudo completar la descarga. Comprueba la red y el espacio disponible."
