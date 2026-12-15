@@ -50,7 +50,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private long generation;
     private boolean destroyed, loading, tuning;
     private String loadError="";
-    private TvSettingsView settingsView;
+    private SettingsHost settingsView;
     private SourceCatalog sourceCatalog;
     private TdtSelection tdtSelection;
     private boolean returningFromSettings;
@@ -330,10 +330,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         hud.setVisibility(View.GONE);
         overlay.setBackgroundColor(TvTheme.BACKGROUND);
         if (nav.screen == Navigation.Screen.SETTINGS) {
-            settingsView = new TvSettingsView(this, hp(), this::closeSettings, this::load,
+            settingsView = new SettingsHost(this, hp(), this::closeSettings, this::load,
                     sourceCatalog, this::pickSourceDocument, tdtSelection,
                     () -> updateChannels(terrestrial), this::assignGuide);
-            overlay.addView(settingsView, new FrameLayout.LayoutParams(-1, -1));
+            overlay.addView(settingsView.view(), new FrameLayout.LayoutParams(-1, -1));
             refreshTerrestrialSettings();
             return;
         }

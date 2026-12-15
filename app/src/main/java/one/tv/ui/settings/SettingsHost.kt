@@ -1,0 +1,299 @@
+package one.tv
+
+import android.content.*
+import android.view.View
+import android.widget.Toast
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.*
+import one.tv.ui.components.*
+import one.tv.ui.theme.*
+import one.tv.SourceCatalog.Kind
+import one.tv.Channels.Service
+import java.util.function.BiConsumer
+import java.util.function.Consumer
+
+internal class SettingsHost(
+    val host:MainActivity,val prefs:SharedPreferences,val exit:Runnable,val reload:Runnable,
+    val sources:SourceCatalog,val pick:Consumer<Kind>,val selection:TdtSelection,val applyTdt:Runnable,
+    val assign:BiConsumer<Kind,Consumer<EpgMatcher.Result>>
+) {
+    private val categories=listOf("Menú superior","Contenido de Inicio","Apariencia","Al encender","Fuentes","Sistema")
+    private val model=PanelState()
+    private var category by mutableIntStateOf(0)
+    private var expanded by mutableStateOf(false)
+    private var form by mutableStateOf<Form?>(null)
+    private val history=ArrayDeque<Pair<()->Unit,Int>>()
+    private var rebuild:()->Unit={section()}
+    private var restore:Int?=null
+    private var scan:Service?=null
+    private var terrestrial=listOf<Channels.Channel>()
+    private var sourcePage:Kind?=null
+    private var epoch=0
+    private val job=SupervisorJob(host.lifecycleScope.coroutineContext[Job])
+    private val scope=CoroutineScope(job+Dispatchers.Main.immediate)
+
+    fun view():View=ComposeView(host).apply {
+        setContent {
+            OneTheme {
+                val panel by model.panel.collectAsStateWithLifecycle()
+                DisposableEffect(Unit){onDispose { job.cancel() }}
+                Row(Modifier.fillMaxSize().background(Color.Black).padding(Margin,26.dp)){
+                    if(!expanded){
+                        val sidebar=remember { Panel("Ajustes",categories.mapIndexed { i,title ->
+                            Option(title,submenu=true){ category=i;openFocusedPanel() }
+                        },category) }
+                        PanelList(sidebar,Modifier.width(262.dp).fillMaxHeight(),onFocus={
+                            if(category!=it){category=it;section()}
+                        })
+                        Spacer(Modifier.width(22.dp))
+                    }
+                    PanelList(panel,Modifier.weight(1f).fillMaxHeight(),expanded,onFocus={model.cursor=it})
+                }
+                form?.let { EditSheet(it){form=null} }
+            }
+        }
+    }
+    init { section() }
+    fun openFocusedPanel():Boolean {
+        if(!expanded){expanded=true;section();return true}
+        val row=model.panel.value.options.getOrNull(model.cursor) ?: return true
+        (row.right ?: row.action?.takeIf { row.submenu })?.invoke()
+        return true
+    }
+    fun backPanel():Boolean {
+        if(!expanded)return false
+        epoch++
+        scan=null
+        sourcePage=null
+        val last=history.removeLastOrNull()
+        if(last==null){expanded=false;section()}
+        else {rebuild=last.first;restore=last.second;rebuild()}
+        return true
+    }
+    private fun page(title:String,options:List<Option>,at:Int=0,message:String=""){
+        model.show(title,options,restore ?: at,message)
+        restore=null
+    }
+    private fun enter(next:()->Unit) {
+        history.addLast(rebuild to model.cursor)
+        epoch++
+        sourcePage=null
+        rebuild=next
+        next()
+    }
+    private fun link(title:String,detail:String="",next:()->Unit)=Option(title,detail,submenu=true){enter(next)}
+    private fun refresh(at:Int=model.cursor){restore=at;rebuild()}
+    private fun toast(msg:String)=Toast.makeText(host,msg,Toast.LENGTH_LONG).show()
+    private fun section(){
+        rebuild={section()}
+        page(categories[category],when(category){
+            0 -> listOf(link("Apartados visibles"){tabs(false)},link("Orden de apartados"){tabs(true)},
+                choice("Alineación","alignment","Centrado","Izquierda"),toggle("Mostrar logo","logo"),toggle("Mostrar reloj","clock",false))
+            1 -> listOf(toggle("Contenido destacado","featured"),toggle("Continuar viendo","continue"),toggle("Canales","channels"),
+                choice("Orden de filas","rowOrder","Destacado primero","Canales primero"),
+                choice("Tamaño del destacado","banner","Compacto","Grande","Sin banner"))
+            2 -> listOf(link("Icono del launcher",LauncherIcon.current(host).label){icons()},
+                choice("Acento","accent","Celeste","Blanco"),
+                choice("Escala de texto","scale","100 %","80 %","90 %","110 %","120 %"),
+                choice("Tamaño de tarjetas","cards","Mediano","Pequeño","Grande"),
+                choice("Tamaño del menú","menuSize","Compacto","Normal"),
+                choice("Indicador del menú","indicator","Línea","Fondo","Texto"),
+                link("Restablecer Inicio"){
+                    page("¿Restablecer Inicio?",listOf(Option("Cancelar"){backPanel()},Option("Restablecer"){
+                        prefs.edit().clear().apply();backPanel()
+                    }))
+                })
+            3 -> listOf(choice("Abrir aplicación en","startup","Inicio","TV","Música","Películas","Series"))
+            4 -> listOf(link("Canales","TDT e IPTV"){
+                    page("Canales",listOf(link("TDT","DVB-T2"){terrestrial(Service.TV)},link("IPTV","M3U y Xtream Codes"){source(Kind.CHANNELS)}))
+                },link("Radio"){source(Kind.RADIO)},link("EPG","TV y radio"){
+                    page("EPG",listOf(link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
+                },link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
+            else -> listOf(Option("Actualizaciones","Versión y novedades",submenu=true){
+                host.startActivity(Intent(host,UpdateActivity::class.java))
+            })
+        })
+    }
+    private fun toggle(title:String,key:String,default:Boolean=true):Option {
+        val checked=prefs.getBoolean(key,default)
+        return Option(title,checked=checked){prefs.edit().putBoolean(key,!checked).apply();refresh()}
+    }
+    private fun choice(title:String,key:String,vararg choices:String):Option {
+        val current=prefs.getString(key,choices.first()).orEmpty()
+        return link(title,current){
+            page(title,choices.map { value->Option(value,if(value==current)"Seleccionado" else ""){
+                prefs.edit().putString(key,value).apply();backPanel()
+            } },choices.indexOf(current))
+        }
+    }
+    private fun tabs(reorder:Boolean){
+        val order=prefs.getString("tabs","TV,Música,Películas,Series").orEmpty().split(",").toMutableList()
+        page(if(reorder)"Orden de apartados" else "Apartados visibles",order.mapIndexed { i,tab->
+            if(!reorder)toggle(tab,"tab.$tab") else Option(tab,if(i==0)"Primero" else "Mover a la izquierda"){
+                if(i>0){
+                    java.util.Collections.swap(order,i,i-1)
+                    prefs.edit().putString("tabs",order.joinToString(",")).apply()
+                    refresh(i-1)
+                }
+            }
+        })
+    }
+    private fun icons(){
+        val current=LauncherIcon.current(host)
+        page("Icono del launcher",LauncherIcon.values().map { icon ->
+            Option(icon.label,if(icon==current)"Seleccionado" else "",icon=icon.drawable){
+                runCatching { icon.select(host) }.onSuccess { backPanel() }.onFailure { toast("No se pudo cambiar el icono") }
+            }
+        },current.ordinal)
+    }
+    fun updateTerrestrial(items:List<Channels.Channel>,loading:Boolean,error:String){
+        terrestrial=items
+        val service=scan ?: return
+        if(loading)return
+        scan=null
+        if(error.isNotBlank()){
+            page("Escaneo TDT",listOf(Option("Reintentar"){startScan(service)},Option("Volver"){backPanel()}),message=error)
+        }else{
+            val choices=selection.review(items,service)
+            rebuild={review(service,choices)}
+            rebuild()
+        }
+    }
+    private fun terrestrial(service:Service){
+        val radio=service==Service.RADIO
+        val count=terrestrial.count { selection.type(it)==service && selection.includes(it) }
+        page(if(radio)"Radios TDT" else "Canales TDT",listOf(
+            link(if(radio)"Escanear radios TDT" else "Escanear canales TDT","$count seleccionados"){startScan(service)},
+            Option("Volver"){backPanel()}))
+    }
+    private fun startScan(service:Service){
+        scan=service
+        page("Escaneo TDT",listOf(Option("Cancelar"){backPanel()}),message="Leyendo la lista del televisor…")
+        reload.run()
+    }
+    private fun review(service:Service,items:List<TdtSelection.Choice>){
+        val count=items.count { it.selected }
+        page(if(service==Service.TV)"Elegir canales TDT" else "Elegir emisoras TDT",buildList {
+            if(items.isNotEmpty()){
+                add(Option("Guardar selección","$count de ${items.size}"){
+                    selection.save(service,items);applyTdt.run();backPanel()
+                })
+                add(Option(if(count==items.size)"Desmarcar todos" else "Marcar todos"){
+                    items.forEach { it.selected=count!=items.size };refresh()
+                })
+            }
+            items.forEach { choice ->
+                val change:()->Unit={ enter {
+                    page(choice.channel.label(),listOf(Service.TV,Service.RADIO).map { type ->
+                        Option(if(type==Service.TV)"TV" else "Radio",checked=type==choice.service){
+                            choice.service=type;backPanel()
+                        }
+                    },if(choice.service==Service.TV)0 else 1)
+                } }
+                add(Option(choice.channel.label(),if(choice.service==service)"" else choice.service.name,
+                    checked=choice.selected,right=change){choice.selected=!choice.selected;refresh()})
+            }
+            add(Option("Cancelar"){backPanel()})
+        },message=if(items.isEmpty())"No se encontraron servicios" else "OK marca · Derecha cambia el tipo")
+    }
+    fun refreshSources(kind:Kind){if(sourcePage==kind)refresh()}
+    private fun network(id:Int)=host.startActivity(Intent(host,Sources::class.java).putExtra("section",id))
+    private fun source(kind:Kind){
+        sourcePage=kind
+        val entries=sources.list(kind)
+        page(if(kind==Kind.CHANNELS)"IPTV" else kind.title,buildList {
+            when(kind){
+                Kind.CHANNELS -> {
+                    add(Option("Listas IPTV","QR, URL o archivo",submenu=true){network(0)})
+                    add(Option("Añadir Xtream Codes"){edit(kind,true)})
+                }
+                Kind.RADIO -> {
+                    add(link("Radios TDT",terrestrial.count { selection.type(it)==Service.RADIO }.toString()){terrestrial(Service.RADIO)})
+                    add(Option("Radio IPTV","QR, URL o archivo",submenu=true){network(1)})
+                }
+                Kind.EPG,Kind.EPG_RADIO -> {
+                    if(kind==Kind.EPG)add(Option("EPG de IPTV","QR, URL o archivo",submenu=true){network(2)})
+                    add(Option("Añadir XMLTV por URL"){edit(kind,false)})
+                    add(Option("Elegir archivo XMLTV"){pick.accept(kind)})
+                    if(entries.isNotEmpty())add(link("Comprobar asignación"){assignments(kind)})
+                }
+                Kind.LIBRARY -> {
+                    add(Option("Elegir carpeta USB o local"){pick.accept(kind)})
+                    add(Option("Añadir NAS por SMB"){edit(kind,false)})
+                }
+            }
+            entries.forEachIndexed { i,item ->
+                val type=when {
+                    kind.isGuide -> "Prioridad "+(i+1)
+                    item.isXtream -> "Xtream Codes"
+                    item.isDocument -> if(kind==Kind.LIBRARY)"Carpeta" else "Archivo"
+                    kind==Kind.LIBRARY -> "SMB"
+                    else -> "URL"
+                }
+                add(link(item.name(),type){details(kind,item)})
+            }
+        })
+    }
+    private fun assignments(kind:Kind){
+        val token=epoch
+        page(kind.title,listOf(Option("Volver"){backPanel()}),message="Comprobando asignaciones…")
+        assign.accept(kind){ result ->
+            if(token==epoch && job.isActive)page(kind.title,buildList {
+                add(Option("Volver"){backPanel()})
+                result.matches().forEach { add(Option(it.channel(),it.guide()?:"Sin guía")) }
+            },message=when{
+                result.unavailable()>0 -> "Fuentes sin leer: "+result.unavailable()
+                result.matches().isEmpty()->"No hay servicios sintonizados"
+                else -> ""
+            })
+        }
+    }
+    private fun details(kind:Kind,item:SourceCatalog.Entry){
+        val entries=sources.list(kind)
+        val index=entries.indexOf(item)
+        page(item.name(),buildList {
+            add(Option("Volver"){backPanel()})
+            if(kind.isGuide){
+                for(dir in listOf(-1,1))if(index+dir in entries.indices){
+                    add(Option(if(dir<0)"Subir prioridad" else "Bajar prioridad"){
+                        sources.moveGuide(kind,item,dir)
+                        val parent=history.removeLast()
+                        history.addLast(parent.first to (parent.second+dir))
+                        refresh()
+                    })
+                }
+            }
+            add(Option("Quitar fuente"){sources.remove(kind,item);backPanel()})
+        })
+    }
+    private fun edit(kind:Kind,xtream:Boolean){
+        val nas=kind==Kind.LIBRARY
+        val labels=if(xtream)listOf("Nombre (opcional)","Servidor HTTP o HTTPS","Usuario","Contraseña")
+            else listOf("Nombre (opcional)",if(nas)"smb://servidor/carpeta" else "URL XMLTV")
+        form=Form(if(xtream)"Xtream Codes" else kind.title,labels,if(xtream)setOf(3) else setOf(1)){ values ->
+            if(xtream && values.drop(1).any { it.isBlank() })"Completa los datos de acceso"
+            else {
+                scope.launch {
+                    try {
+                        val ok=withContext(Dispatchers.IO){
+                            if(xtream){sources.addXtream(values[0],values[1],values[2],values[3]);true}
+                            else sources.addLink(kind,values[0],values[1])
+                        }
+                        if(!ok)toast("La fuente ya está guardada")
+                        refreshSources(kind)
+                    } catch(e:CancellationException){throw e}
+                    catch(e:Exception){toast("Comprueba la dirección y los datos de acceso")}
+                }
+                null
+            }
+        }
+    }
+}
