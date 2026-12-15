@@ -9,8 +9,9 @@ android {
         applicationId = mobilePreview ? 'one.tv.preview' : 'one.tv'
         minSdk = 30
         targetSdk = 30
-        versionCode = 103
-        versionName = '0.2.0'
+        def tvBuild = providers.gradleProperty('tvBuild').orNull
+        versionCode = tvBuild ? 1000 + tvBuild.toInteger() : 103
+        versionName = tvBuild ? "0.2.${tvBuild}" : '0.2.0'
         if (!mobilePreview) { ndk { abiFilters 'armeabi-v7a' } }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

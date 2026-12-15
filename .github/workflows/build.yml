@@ -1,34 +1,90 @@
 name: build
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: onetv-release
+  cancel-in-progress: false
 jobs:
   apk:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build
+      - name: Test and build Android TV
         run: |
           chmod +x gradlew
-          set +e
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace > build.log 2>&1
-          code=$?
-          if [ $code -ne 0 ]; then grep -Ei -A 4 "^e: |error:|failed|exception|what went wrong|caused by|could not" build.log | head -n 80 | sed 's/%/%25/g' | while IFS= read -r l; do echo "::error::$l"; done; fi
-          grep -E "testDebugUnitTest|BUILD SUCCESSFUL" build.log || true
-          exit $code
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease -PtvBuild="$GITHUB_RUN_NUMBER" --no-daemon
+          cp app/build/outputs/apk/release/app-release-unsigned.apk unsigned.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging unsigned.apk > badging.txt
+          grep -F "package: name='one.tv' versionCode='$((1000+GITHUB_RUN_NUMBER))'" badging.txt
       - uses: actions/upload-artifact@v5
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Verify Android TV package and signature
+          name: unsigned-tv
+          path: unsigned.apk
+          retention-days: 1
+  publish:
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: unsigned-tv
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Sign and verify
+        shell: bash
+        env:
+          SIGNING: ${{ secrets.ONETV_SIGNING }}
         run: |
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" | grep "package: name='one.tv' versionCode='103'"
+          set -euo pipefail
+          umask 077
+          if [[ -z "$SIGNING" ]]; then echo "::error::Falta ONETV_SIGNING. Publicación bloqueada."; exit 1; fi
+          key="$RUNNER_TEMP/onetv.p12"
+          trap 'rm -f "$key"' EXIT
+          export PASS="${SIGNING%%:*}"
+          echo "::add-mask::$PASS"
+          printf '%s' "${SIGNING#*:}" | base64 -d > "$key"
+          unset SIGNING
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias onetv --ks-pass env:PASS --key-pass env:PASS --out OneTV.apk aligned.apk
+          "$tools/apksigner" verify --verbose --print-certs OneTV.apk | tee verify.txt
+          awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' verify.txt > signer.txt
+          grep -Eq '^[0-9a-fA-F]{64}$' signer.txt
+          sha256sum OneTV.apk > OneTV.apk.sha256
+      - name: Publish verified Android TV release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          tag="v0.2.$GITHUB_RUN_NUMBER"
+          last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$last" ]]; then
+            gh release download "$last" -p OneTV.apk -D previous
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs previous/OneTV.apk > old.txt
+            awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' old.txt | cmp - signer.txt
+            "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging previous/OneTV.apk > prior.txt
+            old=$(sed -n "s/^package: name='one.tv' versionCode='\([0-9]*\)'.*/\1/p" prior.txt)
+            test "$old" -lt "$((1000+GITHUB_RUN_NUMBER))"
+          fi
+          gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message' > notes.md
+          printf '\nAndroid TV · one.tv · %s\n' "$GITHUB_SHA" >> notes.md
+          gh release create "$tag" OneTV.apk OneTV.apk.sha256 signer.txt --target "$GITHUB_SHA" --title "One.tv Android TV $tag" --notes-file notes.md --latest
+          gh release download "$tag" -p OneTV.apk -D check
+          cmp OneTV.apk check/OneTV.apk
