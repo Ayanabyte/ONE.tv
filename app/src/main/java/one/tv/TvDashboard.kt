@@ -1,6 +1,7 @@
 package one.tv
 
-import android.app.AlertDialog
+import androidx.compose.foundation.text.BasicTextField
+import one.tv.ui.components.Sheet
 import android.content.SharedPreferences
 import android.graphics.Typeface
 import android.view.View
@@ -17,6 +18,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
@@ -25,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.widget.doAfterTextChanged
+
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 
@@ -45,12 +47,14 @@ internal class TvDashboard(
     private fun value(key:String,default:String)=prefs.getString(key,default) ?: default
     private val tabs=listOf("Inicio")+value("tabs","TV,Música,Películas,Series").split(",")
         .filter { it.isNotBlank() && flag("tab."+it) }.distinct()
+    private var searching by mutableStateOf(false)
     private val last=index.takeIf { it in channels.indices }
-    private val accent=if(value("accent","Celeste")=="Blanco") Paper else Color(TvTheme.CYAN)
+    private val accent=if(value("accent","Celeste")=="Blanco") Paper else Accent
 
     fun view():View=ComposeView(host).apply {
         setContent {
             OneTheme {
+                    if(searching) SearchSheet()
                     val initial=remember { FocusRequester() }
                     val body=remember { FocusRequester() }
                     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal=Margin)) {
@@ -73,12 +77,14 @@ internal class TvDashboard(
     @Composable private fun IconButton(icon:TvArtwork.Icon,title:String,mod:Modifier=Modifier,action:()->Unit) {
         Target(mod.size(39.dp).semantics { contentDescription=title },action,true){ _,focused ->
             AndroidView(factory={ ImageView(it) },modifier=Modifier.size(20.dp),update={
-                it.setImageDrawable(TvArtwork.icon(icon,if(focused) android.graphics.Color.BLACK else TvTheme.TEXT,48))
+                it.setImageDrawable(TvArtwork.icon(icon,if(focused) android.graphics.Color.BLACK else Paper.toArgb(),48))
             })
         }
     }
 
     @Composable private fun Header(gear:FocusRequester){
+        val indicator=value("indicator","Línea")
+        val normal=value("menuSize","Compacto")=="Normal"
         val centered=value("alignment","Centrado")=="Centrado"
         Row(Modifier.fillMaxWidth().height(78.dp),verticalAlignment=Alignment.CenterVertically){
             if(flag("logo")){
@@ -94,50 +100,51 @@ internal class TvDashboard(
                     Column(horizontalAlignment=Alignment.CenterHorizontally) {
                         Target(Modifier.height(36.dp).semantics { selected=tab==current },
                             { if(current!=tab) host.dashboardTab(tab) },true){ ink,focused ->
-                            Box(Modifier.padding(horizontal=11.dp)){
-                                Label(tab,16,if(focused||tab==current) ink else Muted,tab==current)
+                            Box(Modifier.background(if(!focused && current==tab && indicator=="Fondo") Surface else Color.Transparent,RoundedCornerShape(6.dp)).padding(11.dp,4.dp)){
+                                Label(tab,if(normal)17 else 16,if(!focused && tab==current && indicator=="Texto")accent else if(focused||tab==current) ink else Muted,tab==current)
                             }
                         }
-                        Box(Modifier.width(26.dp).height(2.dp).background(if(current==tab) accent else Color.Transparent))
+                        Box(Modifier.width(26.dp).height(2.dp).background(if(current==tab && indicator=="Línea") accent else Color.Transparent))
                     }
                 }
             }
             if(flag("clock",false)){
                 AndroidView(factory={ c -> TextClock(c).apply {
                     format24Hour="HH:mm";format12Hour="HH:mm"
-                    setTextColor(TvTheme.TEXT)
+                    setTextColor(Paper.toArgb())
                     setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,host.resources.displayMetrics.widthPixels/48f)
                     typeface=Typeface.DEFAULT_BOLD
                 }})
                 Spacer(Modifier.width(10.dp))
             }
-            IconButton(TvArtwork.Icon.SEARCH,"Buscar canales TDT"){search()}
+            IconButton(TvArtwork.Icon.SEARCH,"Buscar canales TDT"){searching=true}
             IconButton(TvArtwork.Icon.GEAR,"Ajustes",Modifier.focusRequester(gear)){host.dashboardSettings()}
         }
     }
 
-    private fun search(){
-        val edit=EditText(host).apply { hint="Nombre o número"; setSingleLine() }
-        val results=ListView(host)
-        val column=LinearLayout(host).apply {
-            orientation=LinearLayout.VERTICAL
-            addView(edit)
-            addView(results,LinearLayout.LayoutParams(-1,0,1f))
-        }
-        val dialog=AlertDialog.Builder(host).setTitle("Buscar en la TDT").setView(column)
-            .setNegativeButton("Cerrar",null).create()
-        fun filter(query:String){
+    @Composable private fun SearchSheet(){
+        var query by remember { mutableStateOf("") }
+        val request=remember { FocusRequester() }
+        val labels=remember(channels){channels.map { Catalog.norm(it.label()) }}
+        val results=remember(query,labels){
             val q=Catalog.norm(query)
-            val hits=channels.indices.filter { Catalog.norm(channels[it].label()).contains(q) }
-            results.adapter=ArrayAdapter(host,android.R.layout.simple_list_item_1,hits.map { channels[it].label() })
-            results.setOnItemClickListener { _,_,i,_ -> dialog.dismiss();host.dashboardTune(hits[i]) }
-            edit.setOnEditorActionListener { _,_,_ -> results.requestFocus();true }
+            labels.indices.filter { labels[it].contains(q) }
         }
-        edit.doAfterTextChanged { filter(it.toString()) }
-        filter("")
-        dialog.show()
-        dialog.window?.setLayout(host.resources.displayMetrics.widthPixels*2/3,host.resources.displayMetrics.heightPixels*4/5)
-        edit.requestFocus()
+        Sheet("Buscar en la TDT",{searching=false}){
+            Label("Nombre o número",14,Muted)
+            BasicTextField(query,{query=it},Modifier.fillMaxWidth().focusRequester(request)
+                .border(1.dp,accent).padding(10.dp),textStyle=TextStyle(color=Paper,fontSize=18.sp),
+                singleLine=true,cursorBrush=androidx.compose.ui.graphics.SolidColor(Paper))
+            if(results.isEmpty())Label("Sin coincidencias",16,Muted)
+            LazyColumn(Modifier.heightIn(max=232.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                items(results){i->
+                    Target(Modifier.fillMaxWidth().height(40.dp),{searching=false;host.dashboardTune(i)}){
+                        ink,_->Label(channels[i].label(),16,ink)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit){request.requestFocus()}
     }
 
     @Composable private fun Action(title:String,mod:Modifier=Modifier,action:()->Unit){

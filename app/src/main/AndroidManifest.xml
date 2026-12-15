@@ -55,7 +55,7 @@
             </intent-filter>
         </activity-alias>
         <activity android:name=".SourceScreen" android:process="com.tcl.tv" android:exported="false"/>
-        <activity android:name=".StreamActivity" android:screenOrientation="landscape" android:exported="false"/>
+        <activity android:name=".StreamActivity" android:process="com.tcl.tv" android:screenOrientation="landscape" android:exported="false"/>
         <activity android:name=".UpdateActivity" android:process="com.tcl.tv"
             android:screenOrientation="landscape" android:exported="false"/>
         <receiver android:name=".InstallResult" android:exported="false" />

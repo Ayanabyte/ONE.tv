@@ -79,7 +79,7 @@ class StreamActivity : ComponentActivity() {
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
         setContent {
-            MaterialTheme {
+            one.tv.ui.theme.OneTheme {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     if (playing) {
                         BackHandler { playing=false }

@@ -21,7 +21,7 @@ import java.util.function.BiConsumer
 import java.util.function.Consumer
 
 internal class SettingsHost(
-    val host:MainActivity,val prefs:SharedPreferences,val exit:Runnable,val reload:Runnable,
+    val host:androidx.activity.ComponentActivity,val prefs:SharedPreferences,val exit:Runnable,val reload:Runnable,
     val sources:SourceCatalog,val pick:Consumer<Kind>,val selection:TdtSelection,val applyTdt:Runnable,
     val assign:BiConsumer<Kind,Consumer<EpgMatcher.Result>>
 ) {

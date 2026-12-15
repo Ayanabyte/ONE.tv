@@ -328,7 +328,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         hud.setVisibility(View.GONE);
-        overlay.setBackgroundColor(TvTheme.BACKGROUND);
+        overlay.setBackgroundColor(android.graphics.Color.BLACK);
         if (nav.screen == Navigation.Screen.SETTINGS) {
             settingsView = new SettingsHost(this, hp(), this::closeSettings, this::load,
                     sourceCatalog, this::pickSourceDocument, tdtSelection,
