@@ -8,6 +8,9 @@ android {
         applicationId = mobilePreview ? 'one.tv.preview' : 'one.tv'
         minSdk = 30
         targetSdk = 30
+        if (providers.gradleProperty('tvTest').orNull == 'true') {
+            applicationId = 'one.tv.sourcestest'
+        }
         versionCode = 101
         versionName = '0.1.1'
         if (!mobilePreview) { ndk { abiFilters 'armeabi-v7a' } }
