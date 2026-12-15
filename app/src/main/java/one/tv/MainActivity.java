@@ -117,7 +117,7 @@ public final class MainActivity extends Activity {
         browserHost=new FrameLayout(this);browserHost.setBackgroundColor(Color.TRANSPARENT);
         root.addView(browserHost,new FrameLayout.LayoutParams(-1,-1));
         if(!preview)hbb=new NativeHbb(this,browserHost);
-        hud=label("",20);hud.setPadding(dp(24),dp(12),dp(24),dp(12));hud.setBackgroundColor(0xDD141A20);
+        hud=new NowBar(this);
         root.addView(hud,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));hud.setVisibility(View.GONE);
         overlay=new FrameLayout(this);root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
         setContentView(root);String start=pref("startup","Inicio");if("TV".equals(start)&&flag("tab.TV",true))nav.show(Navigation.Screen.CHANNELS);else if(!"Inicio".equals(start)&&flag("tab."+start,true))libraryTab=start;render();
@@ -212,7 +212,7 @@ public final class MainActivity extends Activity {
         page.addView(header(),new LinearLayout.LayoutParams(-1,ui(58)));if(preview){TextView demo=label("VISTA PREVIA · Datos de ejemplo · Sin reproducción",16);demo.setTextColor(accent());page.addView(demo);}
         addGap(page,1,42);
         if(nav.screen==Navigation.Screen.HOME){
-            if(!libraryTab.isEmpty()){page.addView(label(libraryTab,38));addGap(page,1,20);page.addView(label("Contenido próximamente",22));return;}
+            if(!libraryTab.isEmpty()){page.addView(label(libraryTab,38));addGap(page,1,20);TextView launch=button("Música".equals(libraryTab)?"Radio IPTV":"Abrir vídeo local",()->StreamActivity.open(this,libraryTab));page.addView(launch,new LinearLayout.LayoutParams(ui(320),ui(54)));launch.requestFocus();return;}
             boolean first="Canales primero".equals(pref("rowOrder","Destacado primero"));if(first)channelRow(page);
             TextView eyebrow=label("TELEVISIÓN EN DIRECTO",16);eyebrow.setTextColor(0xFF9BAAB1);page.addView(eyebrow);
             addGap(page,1,10);
@@ -238,7 +238,12 @@ public final class MainActivity extends Activity {
             TextView settingsHome=button("Pantalla de inicio (Home)",()->{homeSettings=true;render();});page.addView(settingsHome,new LinearLayout.LayoutParams(ui(420),ui(54)));addGap(page,1,12);
             TextView update=button("Actualizar canales",()->{screen(Navigation.Screen.CHANNELS);load();});page.addView(update,new LinearLayout.LayoutParams(ui(260),ui(54)));update.requestFocus();return;
         }
-        TextView title=label("Live TV",34);page.addView(title);
+        LinearLayout liveHeader=new LinearLayout(this);
+        liveHeader.setGravity(Gravity.CENTER_VERTICAL);
+        liveHeader.addView(label("Live TV",34),new LinearLayout.LayoutParams(0,-2,1));
+        TextView streams=button("IPTV",()->StreamActivity.open(this,"TV"));
+        liveHeader.addView(streams,new LinearLayout.LayoutParams(ui(150),ui(50)));
+        page.addView(liveHeader,new LinearLayout.LayoutParams(ui(820),-2));
         addGap(page,1,16);
         if(channels.isEmpty()){page.addView(label(loading?"Cargando canales…":loadError.isEmpty()?"No hay canales TDT disponibles. Sintonízalos en el televisor.":loadError,22));addGap(page,1,20);TextView reload=button("Actualizar",this::load);page.addView(reload,new LinearLayout.LayoutParams(ui(190),ui(54)));reload.requestFocus();return;}
         ListView list=new ListView(this);list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);list.setDivider(new ColorDrawable(0xFF242A2E));list.setDividerHeight(ui(1));list.setSelector(new ColorDrawable(Color.TRANSPARENT));list.setPadding(0,ui(4),0,0);list.setClipToPadding(false);

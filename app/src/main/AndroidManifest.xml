@@ -32,5 +32,6 @@
             </intent-filter>
         </activity>
         <activity android:name=".Sources" android:exported="false"/>
+        <activity android:name=".StreamActivity" android:screenOrientation="landscape" android:exported="false"/>
     </application>
 </manifest>

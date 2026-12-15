@@ -1,0 +1,259 @@
+package one.tv
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.tv.material3.*
+import kotlinx.coroutines.*
+
+class NowBar(context: Context) : TextView(context) {
+    init {
+        val unit = resources.displayMetrics.density
+        val pad = (12 * unit).toInt()
+        setPadding(2*pad,pad,2*pad,pad)
+        setTextColor(android.graphics.Color.WHITE)
+        textSize = 18f
+        maxLines = 3
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(0xE6101418.toInt())
+        isFocusable = false
+    }
+}
+
+private data class Entry(val source:String, val group:String, val channel:Array<String>, val uri:String) {
+    val name get() = channel[1]
+}
+
+class StreamActivity : ComponentActivity() {
+    companion object {
+        @JvmStatic fun open(host:Activity, section:String) {
+            host.startActivity(Intent(host,StreamActivity::class.java).putExtra("section",section))
+        }
+    }
+
+    private val section by lazy { intent.getStringExtra("section") ?: "TV" }
+    private val local get() = section=="Series" || section=="Películas"
+    private var playing by mutableStateOf(false)
+    private var selected by mutableIntStateOf(0)
+    private var entries by mutableStateOf<List<Entry>>(emptyList())
+    private var resumed by mutableStateOf(false)
+    private var position=0L
+    private var autoPlay=true
+    private var engine:ExoPlayer?=null
+
+    override fun onCreate(state:Bundle?) {
+        super.onCreate(state)
+        setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    if (playing) {
+                        BackHandler { playing=false }
+                        if(resumed) PlayerScreen(entries[selected])
+                    } else Browser()
+                }
+            }
+        }
+    }
+
+    override fun onResume() { super.onResume(); resumed=true }
+    override fun onPause() {
+        resumed=false
+        engine?.let {
+            position=if(it.isCurrentMediaItemLive) 0 else it.currentPosition
+            autoPlay=it.playWhenReady
+            it.pause()
+        }
+        super.onPause()
+    }
+    override fun onStop() {
+        engine?.release()
+        engine=null
+        super.onStop()
+    }
+
+    private fun play(index:Int) {
+        position=0
+        autoPlay=true
+        selected=index
+        playing=true
+    }
+
+    @Composable private fun Browser() {
+        var message by remember { mutableStateOf("Cargando…") }
+        val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri:Uri? ->
+            if(uri!=null) {
+                entries=listOf(Entry("",section,arrayOf("",section,"",""),uri.toString()))
+                play(0)
+            }
+        }
+        LaunchedEffect(section) {
+            if(!local && entries.isEmpty()) {
+                val kind=if(section=="TV") 0 else 1
+                entries=withContext(Dispatchers.IO) {
+                    val db=Catalog.open(applicationContext)
+                    db.order(kind,-1).flatMap { source ->
+                        val group=db.rows("SELECT name FROM sources WHERE id=?",source).firstOrNull()?.get(0).orEmpty()
+                        db.rows("SELECT id,name,alias,logo,url FROM channels WHERE s=? ORDER BY rowid",source)
+                            .map { Entry(source,group,it,it[4]) }
+                    }
+                }
+                message="Añade o activa una lista en Ajustes › Fuentes"
+            }
+        }
+        val focus=remember { FocusRequester() }
+        Column(Modifier.fillMaxSize().padding(40.dp,28.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            Text(if(local) section else if(section=="TV") "Televisión IPTV" else "Radio IPTV",
+                style=MaterialTheme.typography.headlineMedium,color=Color.White)
+            if(local) {
+                Button(onClick={
+                    try { pick.launch(arrayOf("video/*")) }
+                    catch(e:android.content.ActivityNotFoundException){message="Este televisor no tiene selector de archivos"}
+                },modifier=Modifier.focusRequester(focus)) { Text("Abrir vídeo") }
+                if(message!="Cargando…") Text(message,color=Color.White)
+                LaunchedEffect(Unit){focus.requestFocus()}
+            } else if(entries.isEmpty()) Text(message,color=Color.White)
+            else {
+                val list=rememberLazyListState(selected)
+                LazyColumn(state=list,contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(entries) { index,item ->
+                        Button(onClick={play(index)},modifier=Modifier.fillMaxWidth()
+                            .then(if(index==selected) Modifier.focusRequester(focus) else Modifier)) {
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                Text(item.name,Modifier.weight(1f),maxLines=1)
+                                Text(item.group,maxLines=1,modifier=Modifier.widthIn(max=200.dp))
+                            }
+                        }
+                        if(index==selected) LaunchedEffect(index){focus.requestFocus()}
+                    }
+                }
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Composable private fun PlayerScreen(item:Entry) {
+        key(item) {
+            val context=this@StreamActivity
+            val player=remember { ExoPlayer.Builder(context).build() }
+            var status by remember { mutableStateOf("Conectando…") }
+            var visible by remember { mutableStateOf(true) }
+            var program by remember { mutableStateOf("") }
+            var artwork by remember { mutableStateOf<Bitmap?>(null) }
+            var error by remember { mutableStateOf(false) }
+            val focus=remember { FocusRequester() }
+            DisposableEffect(player) {
+                engine=player
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                player.addListener(object: Player.Listener {
+                    override fun onPlaybackStateChanged(state:Int) {
+                        status=when(state) {
+                            Player.STATE_READY -> ""
+                            Player.STATE_BUFFERING -> "Cargando…"
+                            Player.STATE_ENDED -> "Finalizado"
+                            else -> status
+                        }
+                    }
+                    override fun onPlayerError(e:PlaybackException) {
+                        error=true
+                        status="No se pudo reproducir · OK para reintentar"
+                    }
+                })
+                player.setAudioAttributes(AudioAttributes.DEFAULT,true)
+                player.setMediaItem(MediaItem.fromUri(item.uri),position)
+                player.playWhenReady=autoPlay
+                player.prepare()
+                onDispose {
+                    if(engine===player) {
+                        player.release()
+                        engine=null
+                    }
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            LaunchedEffect(item) {
+                if(section=="TV") while(isActive) {
+                    val db=withContext(Dispatchers.IO){Catalog.open(applicationContext)}
+                    val data=withContext(Dispatchers.IO){db.current(item.source,item.channel,System.currentTimeMillis())}
+                    program=data[2]
+                    artwork=withContext(Dispatchers.IO){runCatching { Artwork.get(db,data,"player").get() }.getOrNull()}
+                    delay(60000)
+                }
+            }
+            Box(Modifier.fillMaxSize()) {
+                AndroidView(factory={ ctx ->
+                    PlayerView(ctx).apply {
+                        this.player=player
+                        setShowSubtitleButton(true)
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visible=it==View.VISIBLE })
+                        controllerShowTimeoutMs=4000
+                        requestFocus()
+                    }
+                },modifier=Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
+                    val key=event.nativeKeyEvent
+                    when(key.keyCode) {
+                        KeyEvent.KEYCODE_BACK -> {
+                            if(key.action==KeyEvent.ACTION_UP) playing=false
+                            true
+                        }
+                        KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                            if(key.action==KeyEvent.ACTION_DOWN && entries.size>1) {
+                                val step=if(key.keyCode==KeyEvent.KEYCODE_CHANNEL_UP) 1 else -1
+                                play((selected+entries.size+step)%entries.size)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_DPAD_CENTER -> {
+                            if(error && key.action==KeyEvent.ACTION_DOWN) {
+                                error=false
+                                player.prepare()
+                                player.play()
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                },onReset=null,onRelease={it.player=null},update={})
+                if(visible || status.isNotEmpty() || section=="Música") {
+                    Row(Modifier.fillMaxWidth().align(Alignment.TopStart).background(Color(0xE6101418)),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        artwork?.let { Image(it.asImageBitmap(),null,Modifier.size(110.dp,64.dp)) }
+                        AndroidView(factory={NowBar(it)},modifier=Modifier.weight(1f),
+                            update={it.text=listOf(item.name,program,status).filter(String::isNotBlank).joinToString("   ·   ")})
+                    }
+                }
+            }
+        }
+    }
+}
