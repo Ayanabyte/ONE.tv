@@ -20,7 +20,8 @@ jobs:
           set +e
           ./gradlew :app:assembleDebug --no-daemon --stacktrace > build.log 2>&1
           code=$?
-          if [ $code -ne 0 ]; then tail -n 40 build.log | sed 's/%/%25/g' | while IFS= read -r l; do echo "::error::$l"; done; fi
+          if [ $code -ne 0 ]; then grep -Ei -A 4 "error:|failed|exception|what went wrong|caused by|could not" build.log | head -n 80 | sed 's/%/%25/g' | while IFS= read -r l; do echo "::error::$l"; done; fi
+          grep -E "testDebugUnitTest|BUILD SUCCESSFUL" build.log || true
           exit $code
       - uses: actions/upload-artifact@v5
         with:
