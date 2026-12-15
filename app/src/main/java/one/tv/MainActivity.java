@@ -108,6 +108,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        Catalog.worker.execute(()->Catalog.open(this).refresh());
         preview=getPackageName().endsWith(".preview");if(preview)demoChannels();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -233,6 +234,7 @@ public final class MainActivity extends Activity {
             addGap(page,1,12);
             TextView info=label("TDT · Android TV\nMotor HbbTV: "+(preview?"no disponible (vista previa)":hbb.running()?"iniciado":"no iniciado")+"\nProceso: "+(android.os.Process.is64Bit()?"64":"32")+" bits",20);info.setTextColor(0xFFB8C2C7);page.addView(info);
             addGap(page,1,26);
+            page.addView(button("Fuentes",()->startActivity(new android.content.Intent(this,Sources.class))),new LinearLayout.LayoutParams(ui(420),ui(54)));addGap(page,1,12);
             TextView settingsHome=button("Pantalla de inicio (Home)",()->{homeSettings=true;render();});page.addView(settingsHome,new LinearLayout.LayoutParams(ui(420),ui(54)));addGap(page,1,12);
             TextView update=button("Actualizar canales",()->{screen(Navigation.Screen.CHANNELS);load();});page.addView(update,new LinearLayout.LayoutParams(ui(260),ui(54)));update.requestFocus();return;
         }

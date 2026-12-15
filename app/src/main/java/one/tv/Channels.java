@@ -18,7 +18,8 @@ final class Channels {
         }
         String label(){return number+"   "+name;}
     }
-    static ArrayList<Channel> load(Context context) {
+    static ArrayList<Channel> load(Context context) { return load(context,false); }
+    static ArrayList<Channel> load(Context context,boolean radio) {
         ArrayList<Channel> channels=new ArrayList<>();
         TvInputManager manager=context.getSystemService(TvInputManager.class);
         if(manager==null)return channels;
@@ -30,7 +31,7 @@ final class Channels {
             try(Cursor c=context.getContentResolver().query(TvContract.buildChannelsUriForInput(input.getId()),fields,null,null,null)) {
                 if(c==null)continue;
                 while(c.moveToNext()) {
-                    if(TvContract.Channels.SERVICE_TYPE_AUDIO.equals(c.getString(3)))continue;
+                    if(radio!=TvContract.Channels.SERVICE_TYPE_AUDIO.equals(c.getString(3)))continue;
                     String type=c.getString(4);
                     if(!"TYPE_DVB_T".equals(type)&&!"TYPE_DVB_T2".equals(type))continue;
                     int service=c.isNull(5)?0:c.getInt(5);

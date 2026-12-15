@@ -19,3 +19,5 @@ android {
 
 // Android 11 TCL non-SDK browser compatibility.
 dependencies { implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:4.3' }
+
+dependencies { implementation 'com.google.zxing:core:3.5.3' }
