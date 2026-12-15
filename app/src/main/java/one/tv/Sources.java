@@ -13,7 +13,7 @@ public class Sources extends Activity {
  Catalog db;
  int kind;
  String editing="",pending="";
- Transfer transfer;
+ volatile Transfer transfer;
  AlertDialog qr;
  LinearLayout page;
  Runnable back;
@@ -187,12 +187,12 @@ public class Sources extends Activity {
   ImageView image=new ImageView(this);image.setAdjustViewBounds(true);
   qr=new AlertDialog.Builder(this).setTitle(titles[k]+" · Red privada · 5 min").setView(image).setNegativeButton("Cancelar",null).show();
   AlertDialog dialog=qr;
-  dialog.setOnDismissListener(d->{if(transfer!=null)transfer.close();});
+  dialog.setOnDismissListener(d->{if(dialog==qr&&transfer!=null)transfer.close();});
   image.postDelayed(dialog::dismiss,300000);
   new Thread(()->{
    try{
     Transfer server=new Transfer();android.graphics.Bitmap code=server.code();
-    ui(()->{if(dialog.isShowing()){transfer=server;image.setImageBitmap(code);}else server.close();});
+    runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing()){transfer=server;image.setImageBitmap(code);}else server.close();});
     server.serve(db,k,()->ui(()->{dialog.dismiss();toast("Importación correcta");list();}));
    }catch(Exception e){ui(()->{dialog.dismiss();toast("Comprueba la red local");});}
   }).start();

@@ -1,0 +1,69 @@
+package one.tv;
+
+import static org.junit.Assert.*;
+import java.io.*;
+import java.util.*;
+import java.util.zip.GZIPOutputStream;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=30,application=android.app.Application.class)
+public class CatalogTest {
+ Catalog db;
+ @Before public void init(){db=new Catalog(RuntimeEnvironment.getApplication());}
+ String add(int k,String body)throws Exception{
+  return db.update(k,"","Test","",new ByteArrayInputStream(body.getBytes("UTF-8")));
+ }
+ String guide(String title,String image){
+  return "<tv><channel id='c'><display-name>Tele</display-name></channel><programme channel='c' start='20261215120000 +0000' stop='20261215130000 +0000'><title>"+title+"</title><icon src='"+image+"'/></programme></tv>";
+ }
+ @Test public void mixAndRecover()throws Exception{
+  String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
+  String first=add(2,guide("Día","")),second=add(2,guide("Dia","photo"));
+  String other=add(2,guide("Otro","wrong"));
+  String[] ch={"c","Tele","",""};
+  long now=Catalog.time("20261215123000 +0000");
+  db.prefs.edit().putBoolean("0/"+second,false).putBoolean("2/"+first,false)
+    .putString("2rank2",other+","+second).putString("guide"+tv,first).commit();
+  assertEquals(Arrays.asList(other,second),db.order(2,2));
+  assertEquals("photo",db.current(tv,ch,now)[4]);
+  assertEquals("Otro",db.current("other",ch,nowWithPriority(other,now))[2]);
+  db.prefs.edit().putString("map/"+tv+"/"+first+"/x","c").commit();
+  try{db.update(2,first,"Test","",new ByteArrayInputStream("<tv/>".getBytes()));fail();}catch(IOException expected){}
+  db.db.close();init();
+  assertEquals("Día",db.current(tv,new String[]{"x","X","",""},now)[2]);
+ }
+ long nowWithPriority(String source,long now){
+  db.prefs.edit().putString("guideother",source).commit();return now;
+ }
+ @Test public void mobileUploads()throws Exception{
+  String[] bodies={"#EXTM3U\n#EXTINF:-1,Tele\nhttps://example.org/tv","[playlist]\nFile1=https://example.org/radio",guide("News","")};
+  for(int k=0;k<3;k++){
+   int kind=k;
+   try(Transfer t=new Transfer(java.net.InetAddress.getByName("127.0.0.1"))){
+    Thread thread=new Thread(()->t.serve(db,kind,()->{}));thread.start();
+    try(java.net.Socket client=new java.net.Socket("127.0.0.1",t.server.getLocalPort())){
+     client.setSoTimeout(15000);
+     String data="Test\ndata\n"+bodies[k];
+     client.getOutputStream().write(("POST "+t.path+" HTTP/1.1\r\nX-One: upload\r\nContent-Length: "+data.length()+"\r\n\r\n"+data).getBytes());
+     ByteArrayOutputStream response=new ByteArrayOutputStream();Catalog.copy(client.getInputStream(),response);
+     assertTrue(response.toString().contains("Importada"));
+    }
+    thread.join(2000);assertTrue(t.server.isClosed());
+   }
+  }
+  assertEquals(3,db.rows("SELECT id FROM sources").size());
+ }
+ @Test public void formats()throws Exception{
+  String radio=add(1,"[playlist]\nFile1=https://example.org/a\nTitle1=Radio");
+  assertEquals("Radio",db.rows("SELECT name FROM channels WHERE s=?",radio).get(0)[0]);
+  ByteArrayOutputStream buf=new ByteArrayOutputStream();
+  try(GZIPOutputStream gzip=new GZIPOutputStream(buf)){gzip.write(guide("Test","").getBytes());}
+  db.update(2,"","Test","",new ByteArrayInputStream(buf.toByteArray()));
+  assertEquals(1,db.rows("SELECT * FROM shows").size());
+  try{add(0,"invalid");fail();}catch(IOException expected){}
+ }
+}

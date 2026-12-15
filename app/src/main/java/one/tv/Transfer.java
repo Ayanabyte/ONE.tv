@@ -13,6 +13,7 @@ final class Transfer implements Closeable {
  final String path="/"+UUID.randomUUID();
  volatile Socket active;
  volatile boolean closed;
+ Transfer(InetAddress bind)throws IOException{server=new ServerSocket(0,2,bind);}
  Transfer()throws Exception{
   InetAddress local=null;
   for(NetworkInterface net:Collections.list(NetworkInterface.getNetworkInterfaces()))

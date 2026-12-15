@@ -193,6 +193,7 @@ final class Catalog {
  static String norm(String x){return Normalizer.normalize(x,Normalizer.Form.NFD).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");}
  String match(String list,String[] ch,String source){
   String manual=prefs.getString("map/"+list+"/"+source+"/"+ch[0],"");
+  if(manual.equals("-"))return "";
   if(!manual.isEmpty()||!flag("auto"+list))return manual;
   String result="";
   try(Cursor c=db.rawQuery("SELECT id,name FROM channels WHERE s=?",new String[]{source})){
@@ -242,7 +243,7 @@ final class Catalog {
      }
     }
    }
-   if(f==0&&result[0].isEmpty())break;
+   if(f==0&&result[0].isEmpty())f=2;
   }
   return result;
  }
