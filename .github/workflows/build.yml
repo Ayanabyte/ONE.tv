@@ -28,13 +28,13 @@ jobs:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Build standalone Android TV test
+  retire-tests:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Remove only the reviewed test refs if unchanged
         run: |
-          ./gradlew :app:assembleDebug -PtvTest=true --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk OneTV-Fuentes-TV.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose OneTV-Fuentes-TV.apk
-          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging OneTV-Fuentes-TV.apk | grep "package: name='one.tv.sourcestest'"
-      - uses: actions/upload-artifact@v5
-        with:
-          name: OneTV-Fuentes-TV
-          path: OneTV-Fuentes-TV.apk
+          git push --atomic --force-with-lease=refs/heads/test/home-from-zero:bb2f5efb0bb7e4b4d67a9070408278049114376c --force-with-lease=refs/heads/test/sources-epg:b2c54ab64dfb810571f489535155edbced8fe1cb --force-with-lease=refs/heads/test/tcl-native-scale:356e8ccc5346e362322ec607a61f26e6d221c391 origin :refs/heads/test/home-from-zero :refs/heads/test/sources-epg :refs/heads/test/tcl-native-scale
