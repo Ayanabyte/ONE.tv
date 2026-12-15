@@ -29,10 +29,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 
-private val Paper=Color(0xFFF6F6F7)
-private val Muted=Color(0xFFB6B7BD)
-private val Panel=Color(0xFF171719)
-private val Highlight=staticCompositionLocalOf { Color(0xFF8EDAFF) }
+import one.tv.ui.theme.*
 
 internal class TvDashboard(
     private val host:MainActivity,
@@ -53,15 +50,10 @@ internal class TvDashboard(
 
     fun view():View=ComposeView(host).apply {
         setContent {
-            val scale=value("scale","100 %").substringBefore("%").trim().toFloatOrNull() ?: 100f
-            val metrics=resources.displayMetrics
-            val density=minOf(metrics.widthPixels/960f,metrics.heightPixels/540f)
-            CompositionLocalProvider(LocalDensity provides Density(density,scale.coerceIn(80f,120f)/100f),
-                Highlight provides accent) {
-                MaterialTheme {
+            OneTheme {
                     val initial=remember { FocusRequester() }
                     val body=remember { FocusRequester() }
-                    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal=36.dp)) {
+                    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal=Margin)) {
                         Header(initial)
                         when(current){
                             "Inicio" -> Home(body)
@@ -74,25 +66,7 @@ internal class TvDashboard(
                         if(settingsFocus) initial.requestFocus()
                         else body.requestFocus()
                     }
-                }
             }
-        }
-    }
-
-    @Composable private fun Label(s:String,size:Int,color:Color=Paper,bold:Boolean=false,lines:Int=1){
-        Text(s,color=color,fontSize=size.sp,lineHeight=(size*1.22f).sp,
-            fontWeight=if(bold) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines=lines,overflow=TextOverflow.Ellipsis)
-    }
-
-    @Composable private fun Target(mod:Modifier,action:()->Unit,flat:Boolean=false,content:@Composable (Color,Boolean)->Unit){
-        var focused by remember { mutableStateOf(false) }
-        val zoom by animateFloatAsState(if(focused && !flat) 1.035f else 1f,tween(120),label="focus")
-        val shape=RoundedCornerShape(if(flat) 7.dp else 12.dp)
-        Box(mod.onFocusChanged { focused=it.isFocused }.scale(zoom).clip(shape)
-            .background(if(focused) Paper else if(flat) Color.Transparent else Panel)
-            .clickable(role=Role.Button,onClick=action),contentAlignment=Alignment.Center){
-            content(if(focused) Color.Black else Paper,focused)
         }
     }
 
@@ -265,7 +239,7 @@ internal class TvDashboard(
     @Composable private fun Library(focus:FocusRequester){
         val radio=current=="Música"
         Column(Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(18.dp))
-            .background(Panel).padding(32.dp),verticalArrangement=Arrangement.Center){
+            .background(Surface).padding(32.dp),verticalArrangement=Arrangement.Center){
             Label(current,38,Paper,true)
             Spacer(Modifier.height(18.dp))
             Action(if(radio)"Radio IPTV" else "Abrir vídeo local",Modifier.focusRequester(focus)){

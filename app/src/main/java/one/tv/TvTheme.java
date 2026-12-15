@@ -15,13 +15,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class TvTheme {
-    static final int BACKGROUND = 0xff0b0d12;
-    static final int SURFACE = 0xff171d27;
+    static final int BACKGROUND = 0xff000000;
+    static final int SURFACE = 0xff171719;
     static final int OUTLINE = 0xff262d3a;
     static final int TEXT = 0xfff5f7fb;
     static final int MUTED = 0xffb3bece;
     static final int CYAN = 0xff8edaff;
-    static final int FOCUS = 0xff213344;
+    static final int FOCUS = 0xff303033;
 
     private final Context context;
     private final float textScale;
