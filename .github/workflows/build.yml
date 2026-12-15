@@ -27,14 +27,8 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-
-  retire-tests:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - name: Remove only the reviewed test refs if unchanged
+      - name: Verify Android TV package and signature
         run: |
-          git push --atomic --force-with-lease=refs/heads/test/home-from-zero:bb2f5efb0bb7e4b4d67a9070408278049114376c --force-with-lease=refs/heads/test/sources-epg:b2c54ab64dfb810571f489535155edbced8fe1cb --force-with-lease=refs/heads/test/tcl-native-scale:356e8ccc5346e362322ec607a61f26e6d221c391 origin :refs/heads/test/home-from-zero :refs/heads/test/sources-epg :refs/heads/test/tcl-native-scale
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" | grep "package: name='one.tv' versionCode='102'"
