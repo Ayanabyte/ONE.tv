@@ -47,30 +47,15 @@ public class Sources extends Activity {
  }
  public void onBackPressed(){if(back==null)finish();else back.run();}
  void home(){
-  start("Fuentes",null);
-  for(int i=0;i<3;i++){
-   int k=i;
-   if(i<2)add(i==0?"Televisión TDT":"Radio TDT",()->tdt(k==1));
-   add(titles[i],()->{kind=k;list();});
-  }
- }
- void tdt(boolean radio){
-  start(radio?"Radio TDT":"Televisión TDT",this::home);
-  LinearLayout target=page;
-  work(()->{
-   ArrayList<Channels.Channel> found=Channels.load(this,radio);
-   ui(()->{if(page==target){
-    add("Volver a leer · "+found.size(),()->tdt(radio));
-    for(Channels.Channel c:found)add(c.label(),()->toast(c.label()));
-   }});
-  });
+  kind=getIntent().getIntExtra("section",0);
+  list();
  }
  String name(String id){
   List<String[]> names=db.rows("SELECT name FROM sources WHERE id=?",id);
   return names.isEmpty()?"":names.get(0)[0];
  }
  void list(){
-  start(titles[kind],this::home);
+  start(titles[kind],this::finish);
   add("Añadir mediante QR",this::qr);
   add("Añadir URL",()->input("Nombre","",false,n->url("",n)));
   add("Añadir archivo",()->input("Nombre","",false,n->file("",n)));
