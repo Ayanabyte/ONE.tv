@@ -10,21 +10,22 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import one.tv.system.preferences.OnePreferences
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class,qualifiers="w960dp-h540dp-land")
 class SettingsComposeTest {
     @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
     @Test fun categoriesAndFocus(){
         lateinit var host:SettingsHost
+        val a=ui.activity
         ui.runOnUiThread {
-            val a=ui.activity
             host=SettingsHost(a,OnePreferences.home(a),{}, {},SourceCatalog(a),{},TdtSelection(a),{}, {_,_->})
             a.setContentView(host.view())
         }
-        ui.onNodeWithText("Menú superior").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        ui.onNodeWithText("Contenido de Inicio").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
-        ui.onNodeWithText("Contenido destacado").assertIsFocused()
+        ui.onNode(hasText("Menú superior") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        ui.onNode(hasText("Contenido de Inicio") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        ui.onNode(hasText("Contenido destacado") and hasClickAction()).assertIsFocused()
         ui.runOnIdle { Assert.assertTrue(host.backPanel()) }
-        ui.onNodeWithText("Contenido de Inicio").assertIsFocused()
+        ui.onNode(hasText("Contenido de Inicio") and hasClickAction()).assertIsFocused()
     }
 }
