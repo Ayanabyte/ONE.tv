@@ -53,7 +53,7 @@ final class Transfer implements Closeable {
      if(header.equals("x-one: upload"))valid=true;
     }
     boolean success=false;
-    String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+Sources.titles[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='Sesión cerrada o archivo demasiado grande'}b.disabled=false}</script>";
+    String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+SourceLabels.names[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='Sesión cerrada o archivo demasiado grande'}b.disabled=false}</script>";
     if(req[0].equals("POST")&&valid){
      body="Comprueba el formato, la URL y el tamaño (máximo 64 MB).";
      if(size>0&&size<=(64<<20)){
@@ -69,7 +69,7 @@ final class Transfer implements Closeable {
         String address=url?new String(readUrl(input),StandardCharsets.UTF_8).trim():"";
         if(url&&!address.matches("https?://\\S+"))throw new IOException();
         if(closed)return;
-        Catalog.worker.submit(()->db.update(k,"",name.isEmpty()||name.contains("://")?Sources.titles[k]:name,address,url?null:input)).get();
+        Catalog.worker.submit(()->db.update(k,"",name.isEmpty()||name.contains("://")?SourceLabels.names[k]:name,address,url?null:input)).get();
         success=true;body="Importada correctamente";
        }
       }catch(Exception ignored){}finally{tmp.delete();}

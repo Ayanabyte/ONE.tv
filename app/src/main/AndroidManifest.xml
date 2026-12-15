@@ -54,7 +54,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
-        <activity android:name=".Sources" android:exported="false"/>
+        <activity android:name=".SourceScreen" android:process="com.tcl.tv" android:exported="false"/>
         <activity android:name=".StreamActivity" android:screenOrientation="landscape" android:exported="false"/>
         <activity android:name=".UpdateActivity" android:process="com.tcl.tv"
             android:screenOrientation="landscape" android:exported="false"/>

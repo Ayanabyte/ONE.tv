@@ -8,7 +8,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import one.tv.ui.components.*
+import one.tv.ui.theme.*
 import android.widget.*
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -138,133 +147,122 @@ internal object TvUpdates {
     }
 }
 
-class UpdateActivity:Activity() {
+class UpdateActivity:ComponentActivity() {
     private val scope=MainScope()
     private var running:Job?=null
     private var release:TvUpdates.Release?=null
     private var apk:File?=null
-    private lateinit var status:TextView
-    private lateinit var notes:TextView
-    private lateinit var button:TextView
-    private lateinit var progress:ProgressBar
-
+    private var status by mutableStateOf("")
+    private var notes by mutableStateOf("")
+    private var button by mutableStateOf("Buscar actualizaciones")
+    private var progress by mutableIntStateOf(-1)
 
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
-        val pref=one.tv.system.preferences.OnePreferences.home(this)
-        val theme=TvTheme(this,if(pref.getString("accent","")=="Blanco") TvTheme.TEXT else TvTheme.CYAN,1f)
-        val page=theme.column()
-        val pad=theme.px(72f)
-        page.setPadding(pad,pad,pad,pad)
-        val scroll=ScrollView(this)
-        scroll.setBackgroundColor(android.graphics.Color.BLACK)
-        scroll.addView(page)
-        setContentView(scroll)
-        page.addView(theme.text("Actualizaciones",54,TvTheme.TEXT,true))
-        theme.gap(page,24)
-        page.addView(theme.text("One.tv   ·   Instalada "+TvUpdates.installed(this).versionName,30,TvTheme.MUTED,false))
-        status=theme.text("",31,TvTheme.TEXT,true)
-        page.addView(status)
-        theme.gap(page,18)
-        progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal)
-        progress.visibility=View.GONE
-        page.addView(progress,LinearLayout.LayoutParams(-1,theme.px(24f)))
-        button=theme.button("Buscar actualizaciones"){ action() }
-        page.addView(button,LinearLayout.LayoutParams(-1,theme.px(76f)))
-        theme.gap(page,16)
         val prefs=TvUpdates.prefs(this)
-        fun caption()="Buscar al abrir One.tv   ·   "+if(prefs.getBoolean("auto",true))"Sí" else "No"
-        lateinit var toggle:TextView
-        toggle=theme.button(caption()){
-            prefs.edit().putBoolean("auto",!prefs.getBoolean("auto",true)).apply()
-            toggle.text=caption()
-        }
-        page.addView(toggle,LinearLayout.LayoutParams(-1,theme.px(76f)))
-        theme.gap(page,28)
-        notes=theme.text("",27,TvTheme.MUTED,false)
-        page.addView(notes)
-        theme.gap(page,16)
-        page.addView(theme.button("Revisar permiso de instalación") {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))
-            } catch(e:Exception) {
-                status.text="Abre Ajustes de Android TV y revisa el permiso de instalación de One.tv"
+        val version=TvUpdates.installed(this).versionName
+        setContent {
+            OneTheme {
+                var auto by remember { mutableStateOf(prefs.getBoolean("auto",true)) }
+                Column(Modifier.fillMaxSize().background(Color.Black).padding(Margin,24.dp)){
+                    Label("One.tv   ·   Instalada $version",17,Muted)
+                    if(progress>=0){
+                        Box(Modifier.fillMaxWidth().height(5.dp).background(Color.DarkGray)){
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(progress/100f).background(Highlight.current))
+                        }
+                    }
+                    val items=buildList {
+                        add(Option(button){action()})
+                        add(Option("Buscar al abrir One.tv",checked=auto){
+                            auto=!auto
+                            prefs.edit().putBoolean("auto",auto).apply()
+                        })
+                        add(Option("Revisar permiso de instalación"){
+                            try {
+                                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))
+                            }catch(e:Exception){
+                                status="Abre Ajustes de Android TV y revisa el permiso de instalación de One.tv"
+                            }
+                        })
+                        if(notes.isNotEmpty())notes.chunked(65).forEach { add(Option(it)) }
+                    }
+                    PanelList(Panel("Actualizaciones",items,message=status))
+                }
             }
-        },LinearLayout.LayoutParams(-1,theme.px(76f)))
-        button.requestFocus()
+        }
         action()
     }
     private fun action(){
         if(running?.isActive==true){
             running?.cancel()
-            status.text="Operación cancelada"
-            progress.visibility=View.GONE
-            button.text=if(release==null)"Buscar actualizaciones" else if(apk!=null)"Instalar actualización" else "Descargar actualización"
+            status="Operación cancelada"
+            progress=-1
+            button=if(release==null)"Buscar actualizaciones" else if(apk!=null)"Instalar actualización" else "Descargar actualización"
             return
         }
         val item=release
         val local=apk
         running=scope.launch {
-            button.text="Cancelar"
+            button="Cancelar"
             try {
                 when {
                     item==null -> {
-                        status.text="Buscando actualizaciones…"
+                        status="Buscando actualizaciones…"
                         val r=withContext(Dispatchers.IO){TvUpdates.latest()}
                         if(r.code>TvUpdates.installed(this@UpdateActivity).longVersionCode){
                             release=r
-                            status.text=String.format(Locale.getDefault(),"Disponible %s   ·   %.1f MB",r.version,r.size/1000000.0)
-                            notes.text="Novedades\n"+r.notes
-                            button.text="Descargar actualización"
+                            status=String.format(Locale.getDefault(),"Disponible %s   ·   %.1f MB",r.version,r.size/1000000.0)
+                            notes="Novedades\n"+r.notes
+                            button="Descargar actualización"
                         } else {
-                            status.text="Estás al día   ·   Última versión publicada "+r.version
-                            button.text="Buscar actualizaciones"
+                            status="Estás al día   ·   Última versión publicada "+r.version
+                            button="Buscar actualizaciones"
                         }
                     }
                     local==null -> {
-                        progress.visibility=View.VISIBLE
-                        progress.progress=0
-                        status.text="Descargando…"
+                        
+                        progress=0
+                        status="Descargando…"
                         val task=currentCoroutineContext()
                         apk=withContext(Dispatchers.IO){
                             TvUpdates.download(applicationContext,item){ percent ->
-                                progress.post {
-                                    if(task.isActive && progress.visibility==View.VISIBLE){
-                                        progress.progress=percent
-                                        status.text=if(percent==100)"Verificando firma…" else "Descargando   $percent %"
+                                runOnUiThread {
+                                    if(task.isActive && progress>=0){
+                                        progress=percent
+                                        status=if(percent==100)"Verificando firma…" else "Descargando   $percent %"
                                     }
                                 }
                             }
                         }
-                        progress.visibility=View.GONE
-                        status.text="One.tv "+item.version+"   ·   Firma verificada"
-                        button.text="Instalar actualización"
+                        progress=-1
+                        status="One.tv "+item.version+"   ·   Firma verificada"
+                        button="Instalar actualización"
                     }
                     else -> {
-                        status.text="Verificando actualización…"
+                        status="Verificando actualización…"
                         withContext(Dispatchers.IO){ TvUpdates.verify(applicationContext,item,local) }
-                        button.text="Instalar actualización"
-                        if(!hasWindowFocus()){ status.text="Pulsa Instalar para continuar";return@launch }
-                        status.text="Preparando la instalación…"
-                        button.text="Cancelar"
+                        button="Instalar actualización"
+                        if(!hasWindowFocus()){ status="Pulsa Instalar para continuar";return@launch }
+                        status="Preparando la instalación…"
+                        button="Cancelar"
                         withContext(Dispatchers.IO) { stageUpdate(applicationContext,local) }
-                        status.text="Confirma la instalación en Android TV"
-                        button.text="Instalar actualización"
+                        status="Confirma la instalación en Android TV"
+                        button="Instalar actualización"
                     }
                 }
             } catch(e:CancellationException){throw e}
             catch(e:Exception){
 
-                progress.visibility=View.GONE
-                status.text=when(e){
+                progress=-1
+                status=when(e){
                     is android.content.ActivityNotFoundException -> "El televisor no ofrece el instalador o el ajuste de permisos"
                     is IOException -> "No se pudo completar la descarga. Comprueba la red y el espacio disponible."
                     else -> "No se pudo validar la actualización. Vuelve a buscarla."
                 }
                 apk=null
                 release=null
-                notes.text=""
-                button.text="Buscar actualizaciones"
+                notes=""
+                button="Buscar actualizaciones"
             }
         }
     }

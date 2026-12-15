@@ -205,7 +205,7 @@ internal class SettingsHost(
         },message=if(items.isEmpty())"No se encontraron servicios" else "OK marca · Derecha cambia el tipo")
     }
     fun refreshSources(kind:Kind){if(sourcePage==kind)refresh()}
-    private fun network(id:Int)=host.startActivity(Intent(host,Sources::class.java).putExtra("section",id))
+    private fun network(id:Int)=host.startActivity(Intent(host,SourceScreen::class.java).putExtra("section",id))
     private fun source(kind:Kind){
         sourcePage=kind
         val entries=sources.list(kind)
