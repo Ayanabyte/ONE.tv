@@ -10,7 +10,10 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.widget.*
-import androidx.core.content.FileProvider
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.pm.PackageInstaller
+import android.os.Build
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.io.File
@@ -144,7 +147,7 @@ class UpdateActivity:Activity() {
     private lateinit var notes:TextView
     private lateinit var button:TextView
     private lateinit var progress:ProgressBar
-    private var awaiting=false
+
 
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
@@ -180,6 +183,14 @@ class UpdateActivity:Activity() {
         theme.gap(page,28)
         notes=theme.text("",27,TvTheme.MUTED,false)
         page.addView(notes)
+        theme.gap(page,16)
+        page.addView(theme.button("Revisar permiso de instalación") {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))
+            } catch(e:Exception) {
+                status.text="Abre Ajustes de Android TV y revisa el permiso de instalación de One.tv"
+            }
+        },LinearLayout.LayoutParams(-1,theme.px(76f)))
         button.requestFocus()
         action()
     }
@@ -234,21 +245,16 @@ class UpdateActivity:Activity() {
                         withContext(Dispatchers.IO){ TvUpdates.verify(applicationContext,item,local) }
                         button.text="Instalar actualización"
                         if(!hasWindowFocus()){ status.text="Pulsa Instalar para continuar";return@launch }
-                        if(!packageManager.canRequestPackageInstalls()){
-                            status.text="Autoriza a One.tv a instalar aplicaciones y vuelve aquí"
-                            awaiting=true
-                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))
-                        } else {
-                            val uri=FileProvider.getUriForFile(this@UpdateActivity,packageName+".ota",local)
-                            status.text="Confirma la instalación en Android TV"
-                            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                        }
+                        status.text="Preparando la instalación…"
+                        button.text="Cancelar"
+                        withContext(Dispatchers.IO) { stageUpdate(applicationContext,local) }
+                        status.text="Confirma la instalación en Android TV"
+                        button.text="Instalar actualización"
                     }
                 }
             } catch(e:CancellationException){throw e}
             catch(e:Exception){
-                awaiting=false
+
                 progress.visibility=View.GONE
                 status.text=when(e){
                     is android.content.ActivityNotFoundException -> "El televisor no ofrece el instalador o el ajuste de permisos"
@@ -262,12 +268,78 @@ class UpdateActivity:Activity() {
             }
         }
     }
-    override fun onResume(){
-        super.onResume()
-        if(awaiting){
-            awaiting=false
-            status.text=if(packageManager.canRequestPackageInstalls())"Permiso concedido. Pulsa Instalar." else "Se necesita permiso de instalación"
-        }
-    }
     override fun onDestroy(){scope.cancel();super.onDestroy()}
+}
+
+internal fun installMessage(result:Int):String = when(result) {
+    PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android TV bloqueó la instalación. Revisa el permiso de One.tv."
+    PackageInstaller.STATUS_FAILURE_ABORTED -> "Instalación cancelada"
+    PackageInstaller.STATUS_FAILURE_STORAGE -> "Espacio insuficiente para instalar la actualización"
+    PackageInstaller.STATUS_FAILURE_CONFLICT -> "Hay un conflicto con la versión instalada"
+    PackageInstaller.STATUS_FAILURE_INVALID -> "Android TV rechazó el archivo de actualización"
+    PackageInstaller.STATUS_SUCCESS -> "One.tv se ha actualizado"
+    else -> "Android TV no pudo completar la instalación"
+}
+
+// Android evaluates the source permission and owns the confirmation screen.
+// Only an explicit press of the permission button opens system settings.
+private suspend fun stageUpdate(context:Context,apk:File) {
+    val installer=context.packageManager.packageInstaller
+    val params=PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+        setAppPackageName(context.packageName)
+        setSize(apk.length())
+        if(Build.VERSION.SDK_INT>=31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+    }
+    val sessionId=installer.createSession(params)
+    try {
+        installer.openSession(sessionId).use { session ->
+            session.openWrite("base.apk",0,apk.length()).use { dest ->
+                apk.inputStream().use { source ->
+                    val buffer=ByteArray(65536)
+                    while(true){
+                        currentCoroutineContext().ensureActive()
+                        val size=source.read(buffer)
+                        if(size<0)break
+                        dest.write(buffer,0,size)
+                    }
+                }
+                session.fsync(dest)
+            }
+            currentCoroutineContext().ensureActive()
+            val mutable=if(Build.VERSION.SDK_INT>=31) PendingIntent.FLAG_MUTABLE else 0
+            val callback=Intent(context,InstallResult::class.java).apply {
+                action=context.packageName+".INSTALL_RESULT"
+                putExtra("expectedSession",sessionId)
+            }
+            val result=PendingIntent.getBroadcast(context,sessionId,callback,
+                PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+            session.commit(result.intentSender)
+        }
+    } catch(e:Exception) {
+        runCatching { installer.abandonSession(sessionId) }
+        throw e
+    }
+}
+
+class InstallResult:BroadcastReceiver() {
+    @Suppress("DEPRECATION")
+    override fun onReceive(context:Context,intent:Intent){
+        if(intent.action!=context.packageName+".INSTALL_RESULT")return
+        val expected=intent.getIntExtra("expectedSession",-1)
+        if(expected<0 || intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID,-2)!=expected)return
+        val result=intent.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE)
+        if(result==PackageInstaller.STATUS_PENDING_USER_ACTION){
+            val confirm=intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+            if(confirm!=null) {
+                try {
+                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return
+                } catch(_:RuntimeException) { }
+            }
+            runCatching { context.packageManager.packageInstaller.abandonSession(expected) }
+            Toast.makeText(context,"No se pudo abrir la confirmación de Android TV",Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(context,installMessage(result),Toast.LENGTH_LONG).show()
+    }
 }

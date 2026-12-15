@@ -58,10 +58,6 @@
         <activity android:name=".StreamActivity" android:screenOrientation="landscape" android:exported="false"/>
         <activity android:name=".UpdateActivity" android:process="com.tcl.tv"
             android:screenOrientation="landscape" android:exported="false"/>
-        <provider android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.ota" android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/ota_files"/>
-        </provider>
+        <receiver android:name=".InstallResult" android:exported="false" />
     </application>
 </manifest>
