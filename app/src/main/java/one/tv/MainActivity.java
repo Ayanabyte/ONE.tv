@@ -97,6 +97,7 @@ public final class MainActivity extends Activity {
         sourceCatalog = new SourceCatalog(this);
         tdtSelection = new TdtSelection(this);
         preview = getPackageName().endsWith(".preview");
+        if (!preview) TvUpdates.startup(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
         root = new FrameLayout(this);

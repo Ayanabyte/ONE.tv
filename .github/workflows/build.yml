@@ -85,6 +85,13 @@ jobs:
           fi
           gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message' > notes.md
           printf '\nAndroid TV · one.tv · %s\n' "$GITHUB_SHA" >> notes.md
-          gh release create "$tag" OneTV.apk OneTV.apk.sha256 signer.txt --target "$GITHUB_SHA" --title "One.tv Android TV $tag" --notes-file notes.md --latest
+          jq -n --arg version "${tag#v}" --argjson code "$((1000+GITHUB_RUN_NUMBER))" \
+            --argjson size "$(stat -c %s OneTV.apk)" --arg hash "$(cut -d' ' -f1 OneTV.apk.sha256)" \
+            --arg url "https://github.com/$GH_REPO/releases/download/$tag/OneTV.apk" --rawfile notes notes.md \
+            '{package:"one.tv",versionName:$version,versionCode:$code,size:$size,sha256:$hash,url:$url,notes:$notes[0:1500]}' > update.json
+          gh release create "$tag" OneTV.apk OneTV.apk.sha256 signer.txt update.json --target "$GITHUB_SHA" --title "One.tv Android TV $tag" --notes-file notes.md --latest
           gh release download "$tag" -p OneTV.apk -D check
           cmp OneTV.apk check/OneTV.apk
+          gh release download "$tag" -p update.json -D check
+          cmp update.json check/update.json
+          jq -r '.url,.versionCode,.sha256' check/update.json

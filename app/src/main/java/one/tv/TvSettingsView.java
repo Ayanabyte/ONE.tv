@@ -40,7 +40,8 @@ final class TvSettingsView extends LinearLayout {
         CONTENT("Contenido de Inicio", TILES),
         APPEARANCE("Apariencia", TYPE),
         STARTUP("Al encender", POWER),
-        SOURCES("Fuentes", TvArtwork.Icon.SOURCES);
+        SOURCES("Fuentes", TvArtwork.Icon.SOURCES),
+        SYSTEM("Sistema", POWER);
 
         final String title;
         final TvArtwork.Icon icon;
@@ -338,6 +339,10 @@ final class TvSettingsView extends LinearLayout {
                 break;
             case STARTUP:
                 choice("Abrir aplicación en", "startup", "Inicio", "Inicio", "TV", "Música", "Películas", "Series");
+                break;
+            case SYSTEM:
+                row("Actualizaciones", "Versión y novedades", RowControl.SUBMENU, () ->
+                        getContext().startActivity(new android.content.Intent(getContext(), UpdateActivity.class)));
                 break;
             case SOURCES:
                 row("Canales", "TDT e IPTV", RowControl.SUBMENU, this::channelSources);
