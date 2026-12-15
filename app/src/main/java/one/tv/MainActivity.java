@@ -71,7 +71,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         updateChannels(sample);
     }
     private String libraryTab="";
-    private android.content.SharedPreferences hp(){return getSharedPreferences("home_ui",MODE_PRIVATE);}
+    private android.content.SharedPreferences hp(){return one.tv.system.preferences.OnePreferences.home(this);}
     private boolean flag(String k,boolean d){return hp().getBoolean(k,d);}
     private String pref(String k,String d){return hp().getString(k,d);}
     private String[] tabs(){return pref("tabs","TV,Música,Películas,Series").split(",");}

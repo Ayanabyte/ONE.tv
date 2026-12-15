@@ -60,7 +60,7 @@ internal object TvUpdates {
         }
         parse(bytes.toString("UTF-8"))
     }
-    fun prefs(c:Context)=c.getSharedPreferences("updates",Context.MODE_PRIVATE)
+    fun prefs(c:Context)=one.tv.system.preferences.OnePreferences.updates(c)
     fun installed(c:Context):PackageInfo=c.packageManager.getPackageInfo(c.packageName,PackageManager.GET_SIGNING_CERTIFICATES)
     private fun hex(bytes:ByteArray)=bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun signer(info:PackageInfo):String {
@@ -151,7 +151,7 @@ class UpdateActivity:Activity() {
 
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
-        val pref=getSharedPreferences("home_ui",MODE_PRIVATE)
+        val pref=one.tv.system.preferences.OnePreferences.home(this)
         val theme=TvTheme(this,if(pref.getString("accent","")=="Blanco") TvTheme.TEXT else TvTheme.CYAN,1f)
         val page=theme.column()
         val pad=theme.px(72f)

@@ -26,7 +26,7 @@ final class Catalog {
  final SQLiteDatabase db;
  Catalog(Context c){
   ctx=c;
-  prefs=c.getSharedPreferences("sources",0);
+  prefs=one.tv.system.preferences.OnePreferences.sources(c);
   db=c.openOrCreateDatabase("catalog",0,null);
   db.enableWriteAheadLogging();
   db.execSQL("CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY AUTOINCREMENT,k INTEGER,name TEXT,url TEXT,stamp INTEGER,status TEXT,embedded TEXT)");
