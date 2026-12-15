@@ -1,5 +1,7 @@
 package one.tv
 
+import one.tv.domain.models.*
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -52,7 +54,7 @@ class NowBar(context: Context) : TextView(context) {
     }
 }
 
-import one.tv.domain.models.*
+
 
 class StreamActivity : ComponentActivity() {
     companion object {
