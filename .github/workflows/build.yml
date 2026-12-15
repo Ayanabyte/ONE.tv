@@ -63,8 +63,8 @@ jobs:
           "$tools/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
           "$tools/apksigner" sign --ks "$key" --ks-key-alias onetv --ks-pass env:PASS --key-pass env:PASS --out OneTV.apk aligned.apk
           "$tools/apksigner" verify --verbose --print-certs OneTV.apk | tee verify.txt
-          awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' verify.txt > signer.txt
-          grep -Eq '^[0-9a-fA-F]{64}$' signer.txt
+          awk '/Signer.*certificate SHA-256 digest:/ {print tolower($NF)}' verify.txt | sort -u > signer.txt
+          test "$(cat signer.txt)" = "ad8414fe53c5f9b8f187acd744b21456c1c5900f7bf11dfcf79843b1aec62086"
           sha256sum OneTV.apk > OneTV.apk.sha256
       - name: Publish verified Android TV release
         env:
@@ -78,7 +78,7 @@ jobs:
           if [[ -n "$last" ]]; then
             gh release download "$last" -p OneTV.apk -D previous
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs previous/OneTV.apk > old.txt
-            awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' old.txt | cmp - signer.txt
+            awk '/Signer.*certificate SHA-256 digest:/ {print tolower($NF)}' old.txt | sort -u | cmp - signer.txt
             "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging previous/OneTV.apk > prior.txt
             old=$(sed -n "s/^package: name='one.tv' versionCode='\([0-9]*\)'.*/\1/p" prior.txt)
             test "$old" -lt "$((1000+GITHUB_RUN_NUMBER))"
