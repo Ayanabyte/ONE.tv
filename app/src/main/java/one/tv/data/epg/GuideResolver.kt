@@ -1,0 +1,81 @@
+package one.tv
+
+internal class GuideResolver(private val store:Catalog) {
+    fun order(kind:Int,field:Int):MutableList<String> {
+        val positions=store.prefs.getString("${kind}rank$field","").orEmpty().split(",")
+            .withIndex().associate { it.value to it.index }
+        return store.rows("SELECT id FROM sources WHERE k=? ORDER BY id",kind.toString())
+            .map { it[0] }.filter { store.flag("on$it") && (field<0 || store.flag("$field/$it")) }
+            .sortedBy { positions[it] ?: Int.MAX_VALUE }.toMutableList()
+    }
+    fun ranked(list:String,field:Int):List<String>{
+        val available=order(2,field)
+        val key=if(field==2)"thumb" else "guide"
+        val chosen=store.prefs.getString(key+list,"").orEmpty()
+        if(chosen=="-")return emptyList()
+        val fill=store.flag("fill$list")
+        if(chosen.isNotEmpty()){
+            if(available.remove(chosen))available.add(0,chosen)
+            else if(!fill)return emptyList()
+        }
+        return if(fill)available else available.take(1)
+    }
+    fun match(list:String,ch:Array<String>,source:String):String {
+        val manual=store.prefs.getString("map/$list/$source/${ch[0]}","").orEmpty()
+        if(manual=="-")return ""
+        if(manual.isNotBlank() || !store.flag("auto$list"))return manual
+        if(store.rows("SELECT id FROM channels WHERE s=? AND id=?",source,ch[0]).isNotEmpty())return ch[0]
+        val names=setOf(Catalog.norm(ch[1]),Catalog.norm(ch[2]))-""
+        var found=""
+        store.db.rawQuery("SELECT id,name FROM channels WHERE s=?",arrayOf(source)).use { cursor ->
+            while(cursor.moveToNext()){
+                if(Catalog.norm(cursor.getString(1).orEmpty()) in names){
+                    if(found.isNotEmpty())return ""
+                    found=cursor.getString(0)
+                }
+            }
+        }
+        return found
+    }
+
+    private fun compatible(base:Array<String>,other:Array<String>):Boolean {
+        val title=Catalog.norm(base[2])
+        if(title.isEmpty() || Catalog.norm(other[2])!=title)return false
+        if(base[5].isNotEmpty() && other[5].isNotEmpty() && base[5]!=other[5])return false
+        val a=base[0].toLong()
+        val b=base[1].toLong()
+        val start=other[0].toLong()
+        val end=other[1].toLong()
+        return (minOf(b,end)-maxOf(a,start))*2>=maxOf(b-a,end-start)
+    }
+    fun current(list:String,ch:Array<String>,now:Long):Array<String>{
+        val result=arrayOf("","","","","","",ch[3])
+        val ids=mutableMapOf<String,String>()
+        for(field in 0..3){
+            if(field in 1..2 && result[0].isBlank())continue
+            if(field==2 && !store.flag("images"))continue
+            for(source in ranked(list,field)){
+                val id=ids.getOrPut(source){match(list,ch,source)}
+                if(id.isEmpty())continue
+                if(field==3){
+                    val logo=store.rows("SELECT logo FROM channels WHERE s=? AND id=? AND logo!=''",source,id).firstOrNull() ?: continue
+                    result[6]=logo[0]
+                    break
+                }
+                val start=if(field==0)now.toString() else result[0]
+                val end=if(field==0)(now+1).toString() else result[1]
+                val hits=store.rows("SELECT a,b,title,description,image,uid FROM shows WHERE s=? AND id=? AND a<? AND b>? ORDER BY a DESC",source,id,end,start)
+                if(field==0){
+                    val anchor=hits.firstOrNull() ?: continue
+                    for(i in listOf(0,1,2,5))result[i]=anchor[i]
+                }else{
+                    val value=hits.singleOrNull { compatible(result,it) }?.get(field+2).orEmpty()
+                    if(value.isEmpty())continue
+                    result[field+2]=value
+                }
+                break
+            }
+        }
+        return result
+    }
+}

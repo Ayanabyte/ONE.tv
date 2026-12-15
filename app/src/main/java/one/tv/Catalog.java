@@ -46,14 +46,8 @@ final class Catalog {
   }
   return out;
  }
- List<String> order(int k,int f){
-  List<String> ids=new ArrayList<>();
-  for(String[] r:rows("SELECT id FROM sources WHERE k=? ORDER BY id",""+k))
-   if(flag("on"+r[0])&&(f<0||flag(f+"/"+r[0])))ids.add(r[0]);
-  List<String> saved=Arrays.asList(prefs.getString(k+"rank"+f,"").split(","));
-  ids.sort(Comparator.comparingInt(i->saved.contains(i)?saved.indexOf(i):Integer.MAX_VALUE));
-  return ids;
- }
+ private final GuideResolver guides=new GuideResolver(this);
+ List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
   for(String table:new String[]{"channels","shows"})db.delete(table,"s=?",new String[]{id});
  }
@@ -191,60 +185,6 @@ final class Catalog {
   if(count==0)throw new IOException();
  }
  static String norm(String x){return Normalizer.normalize(x,Normalizer.Form.NFD).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");}
- String match(String list,String[] ch,String source){
-  String manual=prefs.getString("map/"+list+"/"+source+"/"+ch[0],"");
-  if(manual.equals("-"))return "";
-  if(!manual.isEmpty()||!flag("auto"+list))return manual;
-  String result="";
-  try(Cursor c=db.rawQuery("SELECT id,name FROM channels WHERE s=?",new String[]{source})){
-   while(c.moveToNext()){
-    String id=c.getString(0),n=norm(c.getString(1));
-    if(id.equals(ch[0]))return id;
-    if(!n.isEmpty()&&(n.equals(norm(ch[1]))||n.equals(norm(ch[2]))))result=result.isEmpty()?id:"?";
-   }
-  }
-  return result.equals("?")?"":result;
- }
- List<String> ranked(String list,int f){
-  List<String> ids=order(2,f);
-  String preferred=prefs.getString((f==2?"thumb":"guide")+list,"");
-  if(preferred.equals("-"))ids.clear();
-  else if(!preferred.isEmpty()){
-   boolean found=ids.remove(preferred);
-   if(!flag("fill"+list))ids.clear();
-   if(found)ids.add(0,preferred);
-  }
-  if(!flag("fill"+list)&&ids.size()>1)return ids.subList(0,1);
-  return ids;
- }
- // Resolve a single time slot on the worker, preserving the winning title and bounds.
- String[] current(String list,String[] ch,long now){
-  String[] result={"","","","","","",ch[3]};
-  for(int f=0;f<4;f++){
-   if(f==2&&!flag("images"))continue;
-   for(String source:ranked(list,f)){
-    String id=match(list,ch,source);if(id.isEmpty())continue;
-    if(f==3){
-     List<String[]> logos=rows("SELECT logo FROM channels WHERE s=? AND id=? AND logo!=''",source,id);
-     if(!logos.isEmpty()){result[6]=logos.get(0)[0];break;}
-    }else{
-     long lo=f==0?now:Long.parseLong(result[0]),hi=f==0?now+1:Long.parseLong(result[1]);
-     List<String[]> hits=rows("SELECT a,b,title,description,image,uid FROM shows WHERE s=? AND id=? AND a<? AND b>? ORDER BY a DESC",source,id,""+hi,""+lo);
-     if(f==0&&!hits.isEmpty()){System.arraycopy(hits.get(0),0,result,0,3);result[5]=hits.get(0)[5];break;}
-     if(f>0){
-      String value="";
-      for(String[] r:hits){
-       long a=Long.parseLong(r[0]),b=Long.parseLong(r[1]);
-       if(!norm(r[2]).equals(norm(result[2]))||norm(r[2]).isEmpty()||(!r[5].isEmpty()&&!result[5].isEmpty()&&!r[5].equals(result[5])))continue;
-       if((Math.min(b,hi)-Math.max(a,lo))*2<Math.max(b-a,hi-lo))continue;
-       if(!value.isEmpty()){value="";break;}value=r[f+2];
-      }
-      if(!value.isEmpty()){result[f+2]=value;break;}
-     }
-    }
-   }
-   if(f==0&&result[0].isEmpty())f=2;
-  }
-  return result;
- }
+ String match(String list,String[] ch,String source){return guides.match(list,ch,source);}
+ String[] current(String list,String[] ch,long now){return guides.current(list,ch,now);}
 }
