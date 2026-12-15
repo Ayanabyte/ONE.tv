@@ -1,6 +1,7 @@
 package one.tv
 
 import one.tv.domain.models.*
+import one.tv.data.logos.*
 
 import android.app.Activity
 import android.content.Context
@@ -63,6 +64,7 @@ class StreamActivity : ComponentActivity() {
         }
     }
 
+    private val logos by lazy { LogoRepository(applicationContext) }
     private val repository by lazy { CatalogRepository(applicationContext) }
     private val section by lazy { intent.getStringExtra("section") ?: "TV" }
     private val local get() = section=="Series" || section=="Películas"
@@ -201,10 +203,14 @@ class StreamActivity : ComponentActivity() {
             }
             LaunchedEffect(item) {
                 if(section=="TV") while(isActive) {
-                    val db=withContext(Dispatchers.IO){Catalog.open(applicationContext)}
-                    val data=withContext(Dispatchers.IO){db.current(item.source,item.channel.columns(),System.currentTimeMillis())}
-                    program=data[2]
-                    artwork=withContext(Dispatchers.IO){runCatching { Artwork.get(db,data,"player").get() }.getOrNull()}
+                    try {
+                        val show=repository.current(item,System.currentTimeMillis())
+                        program=show.title
+                        artwork=logos.programme(LogoKey(Medium.IPTV,item.source,item.channel.id),
+                            LogoSources(playlist=item.channel.logo,guide=show.logo),show,"player")
+                    } catch(e:android.database.SQLException) {
+                        artwork=null
+                    }
                     delay(60000)
                 }
             }

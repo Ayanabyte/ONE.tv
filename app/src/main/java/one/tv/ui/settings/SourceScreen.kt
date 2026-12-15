@@ -217,7 +217,7 @@ class SourceScreen:ComponentActivity(){
     private fun images()=Panel("Miniaturas",listOf(toggle("Activadas","images"),toggle("Live TV","live"),
         toggle("Guía EPG","epg"),toggle("Información del reproductor","player"),
         toggle("Usar logotipo si falta la miniatura","fallback"),toggle("Guardar en caché","cache"),
-        Option("Limpiar caché"){render { withContext(Dispatchers.IO){Artwork.clean(applicationContext,0)};toast("Caché vaciada") }}))
+        Option("Limpiar caché"){render { one.tv.data.cache.ImageStore.clear(applicationContext);toast("Caché vaciada") }}))
     private fun closeQr(){
         qrJob?.cancel();qrJob=null
         transfer?.close();transfer=null;qr=null
