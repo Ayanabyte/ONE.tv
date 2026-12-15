@@ -52,9 +52,7 @@ class NowBar(context: Context) : TextView(context) {
     }
 }
 
-private data class Entry(val source:String, val group:String, val channel:Array<String>, val uri:String) {
-    val name get() = channel[1]
-}
+import one.tv.domain.models.*
 
 class StreamActivity : ComponentActivity() {
     companion object {
@@ -63,6 +61,7 @@ class StreamActivity : ComponentActivity() {
         }
     }
 
+    private val repository by lazy { CatalogRepository(applicationContext) }
     private val section by lazy { intent.getStringExtra("section") ?: "TV" }
     private val local get() = section=="Series" || section=="Películas"
     private var playing by mutableStateOf(false)
@@ -114,22 +113,18 @@ class StreamActivity : ComponentActivity() {
         var message by remember { mutableStateOf("Cargando…") }
         val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri:Uri? ->
             if(uri!=null) {
-                entries=listOf(Entry("",section,arrayOf("",section,"",""),uri.toString()))
+                entries=listOf(Entry("",section,Station("",section),uri.toString()))
                 play(0)
             }
         }
         LaunchedEffect(section) {
             if(!local && entries.isEmpty()) {
-                val kind=if(section=="TV") 0 else 1
-                entries=withContext(Dispatchers.IO) {
-                    val db=Catalog.open(applicationContext)
-                    db.order(kind,-1).flatMap { source ->
-                        val group=db.rows("SELECT name FROM sources WHERE id=?",source).firstOrNull()?.get(0).orEmpty()
-                        db.rows("SELECT id,name,alias,logo,url FROM channels WHERE s=? ORDER BY rowid",source)
-                            .map { Entry(source,group,it,it[4]) }
-                    }
+                try {
+                    entries=repository.entries(if(section=="TV") SourceKind.TV else SourceKind.RADIO)
+                    message="Añade o activa una lista en Ajustes › Fuentes"
+                } catch(e:android.database.SQLException) {
+                    message="No se pudieron leer las listas"
                 }
-                message="Añade o activa una lista en Ajustes › Fuentes"
             }
         }
         val focus=remember { FocusRequester() }
@@ -205,7 +200,7 @@ class StreamActivity : ComponentActivity() {
             LaunchedEffect(item) {
                 if(section=="TV") while(isActive) {
                     val db=withContext(Dispatchers.IO){Catalog.open(applicationContext)}
-                    val data=withContext(Dispatchers.IO){db.current(item.source,item.channel,System.currentTimeMillis())}
+                    val data=withContext(Dispatchers.IO){db.current(item.source,item.channel.columns(),System.currentTimeMillis())}
                     program=data[2]
                     artwork=withContext(Dispatchers.IO){runCatching { Artwork.get(db,data,"player").get() }.getOrNull()}
                     delay(60000)
