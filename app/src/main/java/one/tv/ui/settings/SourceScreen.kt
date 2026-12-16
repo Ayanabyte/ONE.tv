@@ -54,10 +54,18 @@ class SourceScreen:ComponentActivity(){
         setContent {
             OneTheme {
                 val panel by model.panel.collectAsStateWithLifecycle()
-                BackHandler { back() }
-                PanelList(panel,Modifier.fillMaxSize().background(Color.Black).padding(Margin,24.dp),
-                    onFocus={model.cursor=it},onLeft={back()})
-                form?.let { EditSheet(it){form=null} }
+                val editor=form
+                BackHandler { if(editor!=null)form=null else back() }
+                if(editor==null){
+                    PanelList(panel.copy(focus=model.cursor),Modifier.fillMaxSize().background(Color.Black).padding(Margin,24.dp),
+                        onFocus={model.cursor=it},onLeft={back()})
+                } else {
+                    Column(Modifier.fillMaxSize().background(Color.Black).padding(56.dp,38.dp)){
+                        Label(editor.title,24,Paper,true)
+                        Spacer(Modifier.height(18.dp))
+                        EditFields(editor){form=null}
+                    }
+                }
                 qr?.let { image ->
                     Sheet(SourceLabels.names[kind],::closeQr){
                         Label("Red privada · HTTP sin cifrar · 5 minutos",14,Muted)

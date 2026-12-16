@@ -17,11 +17,15 @@ internal class Form(val title:String,val labels:List<String>,val masked:Set<Int>
     val initial:String="",val submit:(List<String>)->String?)
 
 @Composable internal fun EditSheet(form:Form,close:()->Unit){
+    Sheet(form.title,close){ EditFields(form,close) }
+}
+
+@Composable internal fun EditFields(form:Form,close:()->Unit){
     key(form){
         val fields=remember { form.labels.mapIndexed { i,_ -> mutableStateOf(if(i==0)form.initial else "") } }
         var error by remember { mutableStateOf("") }
         val first=remember { FocusRequester() }
-        Sheet(form.title,close){
+        Column(Modifier.fillMaxWidth()){
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 form.labels.forEachIndexed { i,label ->
                     val secret=i in form.masked
