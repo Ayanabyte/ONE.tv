@@ -59,3 +59,11 @@ dependencies {
     testImplementation 'androidx.compose.ui:ui-test-junit4'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }
+
+// Keep Robolectric's framework and Compose runtimes out of subsequent test suites.
+tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+    maxHeapSize = "1536m"
+    maxParallelForks = 1
+    forkEvery = 2
+    testLogging { exceptionFormat = 'full' }
+}
