@@ -49,3 +49,26 @@ Conservar esquema, claves y archivos en su ubicación original. No copiar a Room
 ## Validación física pendiente
 
 En TCL RT51A comprobar arranque en frío, foco y regreso a cada categoría, escaneo TV/radio, cambio de canal y salida sin audio residual, teclas HbbTV, QR desde otro equipo, reproducción IPTV y radio, guía, imágenes, caché y actualización desde la 0.2.95 conservando datos.
+
+## Resultado de la migración
+
+Inicio y TV mantienen su distribución en TvDashboard. OneTheme, Forms y PanelList centralizan la presentación, las filas, los diálogos y el foco. SettingsHost y SourceScreen sustituyen a TvSettingsView y Sources. UpdateActivity conserva PackageInstaller con una pantalla Compose. El catálogo y la reproducción comparten el proceso de la actividad principal para mantener una vista coherente de las preferencias.
+
+La capa Kotlin incluye modelos, MediaRepository, CatalogRepository, SourceActions, GuideResolver, OnePreferences, LogoRepository e ImageStore. Coil procesa imágenes rasterizadas y SVG. Los identificadores distinguen lista, canal y tipo de servicio. Los recursos de OneTV-Assets se resuelven por ruta cuando se proporciona. La selección gráfica de logotipos sigue pendiente. Los refrescos de listas al abrir se conservan. WorkManager no está activado.
+
+### Java que se conserva en producción
+
+| Archivos | Responsabilidad |
+| --- | --- |
+| MainActivity.java, Navigation.java | Ciclo de vida, navegación del televisor, TvView y conexión a Compose |
+| Channels.java, TdtSelection.java | Proveedor TCL, clasificación y selección persistente |
+| NativeHbb.java, BrowserGeometry.java, RtveScalePolicy.java | Portal, geometría y escalado |
+| NativeUA.java, NativeSection.java, NativeSectionReplacement.java | Contratos nativos de HbbTV |
+| DeviceAccess.java, ExperimentalAuthorization.java, StockDexReader.java, Report.java | Compatibilidad y diagnóstico del dispositivo |
+| Catalog.java, SourceCatalog.java, EpgMatcher.java | SQLite, importación incremental, documentos, credenciales y asociación de guías TDT |
+| Transfer.java | Transporte HTTP local para QR |
+| LauncherIcon.java, TvArtwork.java | Alias del launcher y recursos gráficos Android |
+
+### Cobertura
+
+Las pruebas JVM y Robolectric comprueban navegación, foco, persistencia, prioridades, clasificación TDT, cargas HTTP locales, XMLTV comprimido, referencias de imágenes y tratamiento de respuestas del instalador. Construir un MediaItem no acredita reproducción real. Tampoco se ha probado la actualización sobre los datos del televisor físico. La publicación comprueba la firma y vuelve a descargar la APK y el manifiesto OTA para comparar los archivos.

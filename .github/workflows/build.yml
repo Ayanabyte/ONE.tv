@@ -33,7 +33,6 @@ jobs:
           path: unsigned.apk
           retention-days: 1
   publish:
-    if: "!startsWith(github.event.head_commit.message, '[migration]')"
     needs: apk
     runs-on: ubuntu-latest
     permissions:
