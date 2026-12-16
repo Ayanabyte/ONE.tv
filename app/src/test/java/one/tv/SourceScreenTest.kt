@@ -7,6 +7,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class,qualifiers="w960dp-h540dp-land")
 class SourceScreenTest {
@@ -17,8 +18,14 @@ class SourceScreenTest {
         // Advance a bounded number of frames while the text cursor has focus.
         ui.mainClock.autoAdvance=false
         ui.onNodeWithText("Añadir URL").performClick()
-        ui.mainClock.advanceTimeBy(400)
+        ui.waitUntil(10000) {
+            ui.mainClock.advanceTimeBy(64)
+            ui.onAllNodesWithText("Nueva fuente").fetchSemanticsNodes().any { it.boundsInRoot.width>0 && it.boundsInRoot.height>0 }
+        }
         ui.onNodeWithText("Nueva fuente").assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).assertIsFocused().performTextInput("Televisión")
+        ui.mainClock.advanceTimeBy(100)
+        ui.onNodeWithText("Televisión").assertExists()
         ui.onNodeWithText("Cancelar").performClick()
         ui.mainClock.advanceTimeBy(400)
         ui.mainClock.autoAdvance=true
