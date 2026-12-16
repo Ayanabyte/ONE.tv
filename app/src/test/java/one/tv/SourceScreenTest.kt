@@ -14,9 +14,14 @@ class SourceScreenTest {
     @Test fun startsAndOpensNameDialog(){
         ui.waitUntil(10000) { ui.onAllNodesWithText("Añadir URL").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Añadir mediante QR").assertIsFocused()
+        // Advance a bounded number of frames while the text cursor has focus.
+        ui.mainClock.autoAdvance=false
         ui.onNodeWithText("Añadir URL").performClick()
+        ui.mainClock.advanceTimeBy(400)
         ui.onNodeWithText("Nueva fuente").assertIsDisplayed()
         ui.onNodeWithText("Cancelar").performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.mainClock.autoAdvance=true
         ui.onNodeWithText("Añadir archivo").assertIsDisplayed()
     }
 }
