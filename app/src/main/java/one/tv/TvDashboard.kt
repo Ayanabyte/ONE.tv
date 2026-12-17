@@ -43,6 +43,7 @@ internal class TvDashboard(
     private val empty:String,
     private val loading:Boolean
 ) {
+    private val badges by lazy { ChannelLogos(host) }
     private fun flag(key:String,default:Boolean=true)=prefs.getBoolean(key,default)
     private fun value(key:String,default:String)=prefs.getString(key,default) ?: default
     private val tabs=listOf("Inicio")+value("tabs","TV,Música,Películas,Series").split(",")
@@ -202,7 +203,10 @@ internal class TvDashboard(
                     val mod=if(focus!=null && i==start)Modifier.focusRequester(focus) else Modifier
                     Target(mod.width(width.dp).height(102.dp),{host.dashboardTune(i)}){ ink,on ->
                         Column(Modifier.fillMaxSize().padding(13.dp),verticalArrangement=Arrangement.SpaceBetween){
-                            Label(c.number,14,if(on)ink else accent,true)
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                Box(Modifier.weight(1f)){Label(c.number,14,if(on)ink else accent,true)}
+                                ChannelBadge(badges,c)
+                            }
                             Label(c.name,15,ink,true,2)
                         }
                     }
@@ -235,6 +239,7 @@ internal class TvDashboard(
                 Target(mod.fillMaxWidth().height(55.dp),{host.dashboardTune(i)}){ ink,on ->
                     Row(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.width(76.dp)){Label(c.number,17,if(on)ink else accent,true)}
+                        ChannelBadge(badges,c)
                         Box(Modifier.weight(1f)){Label(c.name,18,ink,true)}
                         if(last==i)Label("Último canal",14,if(on)ink else Muted)
                     }

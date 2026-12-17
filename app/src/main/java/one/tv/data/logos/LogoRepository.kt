@@ -37,12 +37,28 @@ class LogoRepository(context:Context){
         require(order.size==Origin.entries.size && order.toSet()==Origin.entries.toSet())
         prefs.edit().putString("logo_order",order.joinToString(","){it.name}).apply()
     }
-    fun candidates(key:LogoKey,values:LogoSources):List<String>{
+    fun order():List<Origin>{
         val saved=prefs.getString("logo_order","").orEmpty().split(",").mapNotNull { name ->
             Origin.entries.firstOrNull { it.name==name }
         }
-        return values.candidates(prefs.getString(key.pref(),"").orEmpty(),(saved+Origin.entries).distinct())
+        return (saved+Origin.entries).distinct()
     }
+    var fallbackEnabled:Boolean
+        get()=prefs.getBoolean("logo_fallback",true)
+        set(value){prefs.edit().putBoolean("logo_fallback",value).apply()}
+    fun active():List<Origin>{
+        val order=order()
+        if(fallbackEnabled)return order
+        val primary=order.first { it!=Origin.MANUAL && it!=Origin.CUSTOM }
+        return order.filter { it==primary || it==Origin.MANUAL || it==Origin.CUSTOM }
+    }
+    fun candidates(key:LogoKey,values:LogoSources):List<String>{
+        return values.candidates(prefs.getString(key.pref(),"").orEmpty(),active())
+    }
+    internal suspend fun single(key:LogoKey,origin:Origin,values:LogoSources)=ImageStore.load(app,
+        values.candidates(if(origin==Origin.MANUAL)prefs.getString(key.pref(),"").orEmpty() else "",listOf(origin)),
+        prefs.getBoolean("cache",true))
+    internal fun playerFallback()=prefs.getBoolean("images",true) && prefs.getBoolean("player",true) && prefs.getBoolean("fallback",true)
     suspend fun logo(key:LogoKey,values:LogoSources)=ImageStore.load(app,candidates(key,values),prefs.getBoolean("cache",true))
     suspend fun programme(key:LogoKey,values:LogoSources,show:Programme,screen:String):android.graphics.Bitmap? {
         if(!prefs.getBoolean("images",true)||!prefs.getBoolean(screen,true))return null

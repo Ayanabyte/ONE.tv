@@ -64,7 +64,7 @@ class StreamActivity : ComponentActivity() {
         }
     }
 
-    private val logos by lazy { LogoRepository(applicationContext) }
+    private val badges by lazy { ChannelLogos(applicationContext) }
     private val repository by lazy { CatalogRepository(applicationContext) }
     private val section by lazy { intent.getStringExtra("section") ?: "TV" }
     private val local get() = section=="Series" || section=="Películas"
@@ -150,6 +150,7 @@ class StreamActivity : ComponentActivity() {
                         Button(onClick={play(index)},modifier=Modifier.fillMaxWidth()
                             .then(if(index==selected) Modifier.focusRequester(focus) else Modifier)) {
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                ChannelBadge(badges,LogoKey(if(section=="TV")Medium.IPTV else Medium.RADIO_IPTV,item.source,item.channel.id),item.channel)
                                 Text(item.name,Modifier.weight(1f),maxLines=1)
                                 Text(item.group,maxLines=1,modifier=Modifier.widthIn(max=200.dp))
                             }
@@ -206,8 +207,7 @@ class StreamActivity : ComponentActivity() {
                     try {
                         val show=repository.current(item,System.currentTimeMillis())
                         program=show.title
-                        artwork=logos.programme(LogoKey(Medium.IPTV,item.source,item.channel.id),
-                            LogoSources(playlist=item.channel.logo,guide=show.logo),show,"player")
+                        artwork=badges.programme(LogoKey(Medium.IPTV,item.source,item.channel.id),item.channel,show)
                     } catch(e:android.database.SQLException) {
                         artwork=null
                     }

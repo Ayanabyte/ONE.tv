@@ -1,6 +1,7 @@
 package one.tv
 
 import android.content.*
+import one.tv.data.logos.*
 import android.view.View
 import android.widget.Toast
 import androidx.compose.foundation.*
@@ -116,12 +117,37 @@ internal class SettingsHost(
                     page("Canales",listOf(link("TDT","DVB-T2"){terrestrial(Service.TV)},link("IPTV","M3U y Xtream Codes"){source(Kind.CHANNELS)}))
                 },link("Radio"){source(Kind.RADIO)},link("EPG","TV y radio"){
                     page("EPG",listOf(link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
-                },link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
+                },link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){logoSettings()},
+                link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
             })
         })
     }
+    private fun logoSettings(){
+        val repo=LogoRepository(host)
+        val labels=mapOf(Origin.GUIDE to "EPG · XMLTV",Origin.PLAYLIST to "Lista IPTV · tvg-logo",
+            Origin.ASSETS to "OneTV-Assets")
+        val ordered=repo.order().filter { it in labels }
+        val fallback=repo.fallbackEnabled
+        page("Logotipos de canales",buildList {
+            ordered.forEachIndexed { index,origin ->
+                add(Option(labels.getValue(origin),when {
+                    index==0 -> if(fallback)"Preferido" else "Único origen"
+                    fallback -> "Prioridad ${index+1} · OK para poner primero"
+                    else -> "OK para seleccionar"
+                }){
+                    repo.priority(listOf(Origin.MANUAL,Origin.CUSTOM,origin)+(ordered-origin))
+                    refresh(0)
+                })
+            }
+            add(Option("Usar otros orígenes si falta el logo",checked=fallback){
+                repo.fallbackEnabled=!fallback
+                refresh()
+            })
+        })
+    }
+
     private fun toggle(title:String,key:String,default:Boolean=true):Option {
         val checked=prefs.getBoolean(key,default)
         return Option(title,checked=checked){prefs.edit().putBoolean(key,!checked).apply();refresh()}
