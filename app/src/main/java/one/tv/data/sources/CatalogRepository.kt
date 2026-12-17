@@ -34,6 +34,13 @@ internal class CatalogRepository(context:Context):MediaRepository {
             }
         }
     }
+    suspend fun televisionEntry(source:String,id:String):Entry?=io {
+        if(!flag("on$source")) return@io null
+        rows("""SELECT c.id,c.name,c.alias,c.logo,c.url,s.name FROM channels c
+            JOIN sources s ON c.s=s.id WHERE s.k=0 AND c.s=? AND c.id=?""",source,id)
+            .firstOrNull()?.let { Entry(source,it[5],Station(it[0],it[1],it[2],it[3]),it[4]) }
+    }
+
     override suspend fun current(entry:Entry,time:Long)=io {
         val data=current(entry.source,entry.channel.columns(),time)
         Programme(data[2],data[3],data[4],data[6])

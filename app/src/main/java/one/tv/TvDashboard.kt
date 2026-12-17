@@ -1,6 +1,10 @@
 package one.tv
 
 import androidx.compose.foundation.text.BasicTextField
+import one.tv.domain.models.SourceKind
+import one.tv.data.logos.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import one.tv.ui.components.Sheet
 import android.content.SharedPreferences
 import android.graphics.Typeface
@@ -43,6 +47,7 @@ internal class TvDashboard(
     private val empty:String,
     private val loading:Boolean
 ) {
+    private val catalog by lazy { CatalogRepository(host) }
     private val badges by lazy { ChannelLogos(host) }
     private fun flag(key:String,default:Boolean=true)=prefs.getBoolean(key,default)
     private fun value(key:String,default:String)=prefs.getString(key,default) ?: default
@@ -69,7 +74,7 @@ internal class TvDashboard(
                     LaunchedEffect(Unit){
                         withFrameNanos { }
                         if(settingsFocus) initial.requestFocus()
-                        else body.requestFocus()
+                        else if(current!="TV") body.requestFocus()
                     }
             }
         }
@@ -216,33 +221,69 @@ internal class TvDashboard(
     }
 
     @Composable private fun Television(focus:FocusRequester){
-        val start=last ?: 0
-        val list=rememberLazyListState(start)
+        var failed by remember { mutableStateOf(false) }
+        val groups by produceState<List<ChannelGroup>?>(null,channels){
+            val online=try {
+                catalog.entries(SourceKind.TV)
+            } catch(_:android.database.SQLException){
+                failed=true
+                emptyList()
+            }
+            value=withContext(Dispatchers.Default){ unifyChannels(channels,online) }
+        }
+        val results=groups.orEmpty()
         Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically){
             Label("TV en directo",28,Paper,true)
             Spacer(Modifier.width(15.dp))
-            Label("${channels.size} canales TDT",15,Muted)
-            Spacer(Modifier.weight(1f))
-            Action("IPTV",if(channels.isEmpty())Modifier.focusRequester(focus) else Modifier){StreamActivity.open(host,"TV")}
+            if(groups!=null)Label("${results.size} canales",15,Muted)
         }
-        if(channels.isEmpty()){
+        if(results.isEmpty()){
             Spacer(Modifier.height(38.dp))
-            Label(empty,18,Muted,false,3)
-            Spacer(Modifier.height(20.dp))
-            if(!loading) Action("Actualizar canales"){host.dashboardReload()}
+            Label(when {
+                groups==null -> "Cargando canales…"
+                failed -> "No se pudieron leer las listas IPTV"
+                else -> empty
+            },18,Muted,false,3)
+            if(groups!=null && !loading){
+                Spacer(Modifier.height(20.dp))
+                Action("Actualizar canales",Modifier.focusRequester(focus)){host.dashboardReload()}
+                LaunchedEffect(Unit){if(!settingsFocus) focus.requestFocus()}
+            }
             return
         }
+        val start=results.indexOfFirst { group ->
+            group.broadcasts.any { it is Broadcast.Terrestrial && it.index==last }
+        }.coerceAtLeast(0)
+        val list=rememberLazyListState(start)
         LazyColumn(state=list,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,10.dp,18.dp,32.dp),
             verticalArrangement=Arrangement.spacedBy(7.dp)){
-            itemsIndexed(channels){i,c->
+            itemsIndexed(results,key={ _,group -> group.key }) { i,group ->
+                val broadcast=group.preferred
+                val terrestrial=broadcast as? Broadcast.Terrestrial
+                val internet=broadcast as? Broadcast.Internet
                 val mod=if(i==start)Modifier.focusRequester(focus) else Modifier
-                Target(mod.fillMaxWidth().height(55.dp),{host.dashboardTune(i)}){ ink,on ->
-                    Row(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-                        Box(Modifier.width(76.dp)){Label(c.number,17,if(on)ink else accent,true)}
-                        ChannelBadge(badges,c)
-                        Box(Modifier.weight(1f)){Label(c.name,18,ink,true)}
-                        if(last==i)Label("Último canal",14,if(on)ink else Muted)
+                Target(mod.fillMaxWidth().height(55.dp),{
+                    when(broadcast){
+                        is Broadcast.Terrestrial -> host.dashboardTune(broadcast.index)
+                        is Broadcast.Internet -> StreamActivity.openChannel(host,broadcast.entry)
                     }
+                }){ ink,on ->
+                    Row(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
+                        Box(Modifier.width(76.dp)){
+                            Label(terrestrial?.channel?.number ?: "IPTV",17,if(on)ink else accent,true)
+                        }
+                        if(terrestrial!=null) ChannelBadge(badges,terrestrial.channel)
+                        if(internet!=null){
+                            val entry=internet.entry
+                            ChannelBadge(badges,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel)
+                        }
+                        Box(Modifier.weight(1f)){Label(broadcast.name,18,ink,true)}
+                        if(i==start && last!=null && group.broadcasts.any { it is Broadcast.Terrestrial && it.index==last })
+                            Label("Último canal",14,if(on)ink else Muted)
+                    }
+                }
+                if(i==start)LaunchedEffect(Unit){
+                    if(!settingsFocus) focus.requestFocus()
                 }
             }
         }

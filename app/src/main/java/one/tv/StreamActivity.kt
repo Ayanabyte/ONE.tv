@@ -62,6 +62,16 @@ class StreamActivity : ComponentActivity() {
         @JvmStatic fun open(host:Activity, section:String) {
             host.startActivity(Intent(host,StreamActivity::class.java).putExtra("section",section))
         }
+        internal fun openChannel(host:Activity, entry:Entry) {
+            host.startActivity(Intent(host,StreamActivity::class.java)
+                .putExtra("liveSource",entry.source)
+                .putExtra("liveChannel",entry.channel.id))
+        }
+    }
+
+    private val directSource by lazy { intent.getStringExtra("liveSource") }
+    private fun closePlayer() {
+        if(directSource!=null) finish() else playing=false
     }
 
     private val badges by lazy { ChannelLogos(applicationContext) }
@@ -82,9 +92,9 @@ class StreamActivity : ComponentActivity() {
             one.tv.ui.theme.OneTheme {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     if (playing) {
-                        BackHandler { playing=false }
+                        BackHandler { closePlayer() }
                         if(resumed) PlayerScreen(entries[selected])
-                    } else Browser()
+                    } else if(directSource!=null) DirectChannel() else Browser()
                 }
             }
         }
@@ -111,6 +121,24 @@ class StreamActivity : ComponentActivity() {
         autoPlay=true
         selected=index
         playing=true
+    }
+
+    @Composable private fun DirectChannel(){
+        var status by remember { mutableStateOf("Abriendo canal…") }
+        LaunchedEffect(Unit){
+            val entry=try {
+                repository.televisionEntry(directSource.orEmpty(),intent.getStringExtra("liveChannel").orEmpty())
+            } catch(_:android.database.SQLException){ null }
+            if(entry==null) status="El canal ya no está disponible"
+            else {
+                entries=listOf(entry)
+                play(0)
+            }
+        }
+        Column(Modifier.padding(40.dp)){
+            Text(status,color=Color.White)
+            Button(onClick={finish()}){Text("Volver a LiveTV")}
+        }
     }
 
     @Composable private fun Browser() {
@@ -227,7 +255,7 @@ class StreamActivity : ComponentActivity() {
                     val key=event.nativeKeyEvent
                     when(key.keyCode) {
                         KeyEvent.KEYCODE_BACK -> {
-                            if(key.action==KeyEvent.ACTION_UP) playing=false
+                            if(key.action==KeyEvent.ACTION_UP) closePlayer()
                             true
                         }
                         KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN -> {
