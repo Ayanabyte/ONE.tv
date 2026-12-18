@@ -9,7 +9,9 @@ import com.google.zxing.*;
 import com.google.zxing.common.BitMatrix;
 
 final class Transfer implements Closeable {
+ private static final long SESSION_NANOS=java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
  final ServerSocket server;
+ private final long expiresAt=System.nanoTime()+SESSION_NANOS;
  final String path="/"+UUID.randomUUID();
  volatile Socket active;
  volatile boolean closed;
@@ -40,11 +42,16 @@ final class Transfer implements Closeable {
  static byte[] readUrl(InputStream in)throws IOException{ByteArrayOutputStream o=new ByteArrayOutputStream();Catalog.copy(Catalog.limited(in,4096),o);return o.toByteArray();}
  void serve(Catalog db,int k,Runnable done){
   while(!closed){
+   long remaining=expiresAt-System.nanoTime();
+   if(remaining<=0)break;
+   try {
+    server.setSoTimeout((int)Math.max(1,java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining)));
+   }catch(SocketException ignored){break;}
    try(Socket socket=server.accept()){
     active=socket;socket.setSoTimeout(15000);
     BufferedInputStream in=new BufferedInputStream(socket.getInputStream());
     String[] req=line(in).split(" ");
-    if(!req[1].equals(path))continue;
+    if(req.length<2||!req[1].equals(path))continue;
     int size=0;boolean valid=false;
     for(int j=0;j<64;j++){
      String header=line(in).toLowerCase(Locale.ROOT);
@@ -53,9 +60,9 @@ final class Transfer implements Closeable {
      if(header.equals("x-one: upload"))valid=true;
     }
     boolean success=false;
-    String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+SourceLabels.names[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='Sesión cerrada o archivo demasiado grande'}b.disabled=false}</script>";
+    String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+SourceLabels.names[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;m.textContent='Importando. Puedes esperar mientras el televisor descarga y comprueba la guía.';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='No hay respuesta del televisor. Si cerraste el QR, abre uno nuevo. Comprueba en la TV si la fuente se guardó antes de repetir.'}b.disabled=false}</script>";
     if(req[0].equals("POST")&&valid){
-     body="Comprueba el formato, la URL y el tamaño (máximo 64 MB).";
+     body=size>(64<<20)?"El archivo supera el límite de 64 MB.":"No se pudo importar. Comprueba la URL y que devuelva un XMLTV válido si estás importando un EPG.";
      if(size>0&&size<=(64<<20)){
       File tmp=File.createTempFile("qr-","tmp",db.ctx.getCacheDir());
       try{
@@ -76,10 +83,15 @@ final class Transfer implements Closeable {
      }
     }else if(!req[0].equals("GET"))continue;
     try{
-     socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"+body).getBytes(StandardCharsets.UTF_8));
+     byte[] payload=body.getBytes(StandardCharsets.UTF_8);
+     OutputStream out=socket.getOutputStream();
+     out.write(("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "+payload.length+"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+     out.write(payload);
+     out.flush();
     }finally{if(success){close();done.run();}}
-   }catch(Exception ignored){}
+   }catch(Exception ignored){}finally{active=null;}
   }
+  close();
  }
  public void close(){
   closed=true;

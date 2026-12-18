@@ -243,8 +243,7 @@ class SourceScreen:ComponentActivity(){
         qrJob=lifecycleScope.launch {
             try{
                 val db=withContext(Dispatchers.IO){repo.store}
-                withTimeout(300000){
-                    withContext(Dispatchers.IO){
+                withContext(Dispatchers.IO){
                         val server=Transfer()
                         try {
                             val code=server.code()
@@ -253,13 +252,10 @@ class SourceScreen:ComponentActivity(){
                                 runOnUiThread { if(transfer===server){toast("Importación correcta");render()} }
                             }
                         } finally {server.close()}
-                    }
                 }
             }catch(e:CancellationException){throw e}
             catch(e:Exception){toast("Comprueba la red local")}
             finally { if(qrJob===coroutineContext[Job]){qr=null;transfer=null} }
         }
-        val active=qrJob
-        lifecycleScope.launch {delay(300000);if(active===qrJob)closeQr()}
     }
 }
