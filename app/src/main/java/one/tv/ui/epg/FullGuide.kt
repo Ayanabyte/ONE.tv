@@ -46,12 +46,13 @@ internal class FullGuide(
     private var details by mutableStateOf(false)
     private var columns by mutableStateOf(false)
     private var groups by mutableStateOf(emptyList<ChannelGroup>())
-    private data class Page(val groups:List<ChannelGroup>,val start:Long,val rows:List<List<GridProgramme>>)
-    private var page by mutableStateOf<Page?>(null)
+    private data class RowKey(val start:Long,val channel:String)
+    private val rows=mutableStateMapOf<RowKey,List<GridProgramme>>()
+    private val rowOrder=LinkedHashSet<RowKey>()
     private var failed by mutableStateOf(false)
     private val visibleCount get()=if(columns)4 else 8
     private val visible get()=groups.drop(first).take(visibleCount)
-    private val currentRows get()=page?.takeIf { it.groups==visible && it.start==start }?.rows.orEmpty()
+    private val currentRows get()=visible.map { rows[RowKey(start,it.key)] }
     private val currentProgrammes get()=currentRows.getOrNull(index-first).orEmpty()
     private val selected get()=currentProgrammes.firstOrNull { cursor in it.start until it.end }
     private val selectedGroup get()=groups.getOrNull(index)
@@ -136,13 +137,26 @@ internal class FullGuide(
         LaunchedEffect(Unit){
             while(true){delay(15000); now=System.currentTimeMillis()}
         }
-        LaunchedEffect(batch,from){
+        val prefetch=groups.drop((first-4).coerceAtLeast(0))
+            .take(visibleCount+4+minOf(first,4))
+        LaunchedEffect(batch,from,prefetch){
             failed=false
-            if(batch.isNotEmpty()){
-                try {
-                    page=Page(batch,from,repository.guideRows(batch,from,from+duration))
-                } catch(_:android.database.SQLException){ failed=true }
-            }
+            val requested=(listOfNotNull(selectedGroup)+batch+prefetch).distinctBy { it.key }
+            try {
+                for(group in requested){
+                    val key=RowKey(from,group.key)
+                    if(key !in rows){
+                        rows[key]=repository.guideRows(listOf(group),from,from+duration).single()
+                        rowOrder.add(key)
+                    }
+                }
+                while(rowOrder.size>256){
+                    val oldest=rowOrder.firstOrNull { it.start!=from || requested.none { group -> group.key==it.channel } }
+                        ?: break
+                    rowOrder.remove(oldest)
+                    rows.remove(oldest)
+                }
+            } catch(_:android.database.SQLException){failed=true}
         }
         val selected=selected
         val image by produceState<Bitmap?>(null,selected,selectedGroup){
@@ -236,7 +250,7 @@ internal class FullGuide(
                                     .background(Surface,RoundedCornerShape(6.dp))
                                     .then(if(focus)Modifier.border(1.dp,accent,RoundedCornerShape(6.dp)) else Modifier)
                                     .padding(horizontal=10.dp),contentAlignment=Alignment.CenterStart){
-                                    Label(if(currentRows.isEmpty() && !failed)"Cargando…" else "Sin programación disponible",14,Muted)
+                                    Label(if(currentRows.getOrNull(row)==null && !failed)"Cargando…" else "Sin programación disponible",14,Muted)
                                 }
                             }
                             programmes.forEach { show ->
@@ -271,7 +285,7 @@ internal class FullGuide(
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
                     Box(Modifier.fillMaxWidth().height(40.dp),contentAlignment=Alignment.Center){Logo(group.preferred)}
                     val shows=currentRows.getOrNull(row).orEmpty()
-                    if(shows.isEmpty())Label("Sin programación disponible",14,Muted)
+                    if(shows.isEmpty())Label(if(currentRows.getOrNull(row)==null && !failed) "Cargando…" else "Sin programación disponible",14,Muted)
                     val selectedIndex=shows.indexOfFirst { cursor in it.start until it.end }
                     val offset=if(row+first==index)(selectedIndex-1).coerceAtLeast(0) else
                         shows.indexOfFirst { it.end>now }.coerceAtLeast(0)

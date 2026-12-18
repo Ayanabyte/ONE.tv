@@ -142,15 +142,28 @@ internal class PlaybackGuide(
         val group = groups.getOrNull(index)
         val channel = group?.broadcasts?.firstOrNull(playing) ?: group?.preferred
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-        val schedule by produceState<Window?>(null,channel){
-            value=null
-            if(channel!=null) while(isActive){
+        val schedules=remember { mutableStateMapOf<Broadcast,Pair<Long,Window?>>() }
+        val schedule=channel?.let { schedules[it]?.second }
+        LaunchedEffect(groups,index){
+            if (groups.isEmpty()) return@LaunchedEffect
+            val nearby=listOf(0,1,-1,2,-2,3,-3).mapNotNull { offset ->
+                groups.getOrNull(index+offset)?.let { it.broadcasts.firstOrNull(playing) ?: it.preferred }
+            }
+            while(isActive){
                 now=System.currentTimeMillis()
-                value=try { schedule(channel,now) }
-                    catch(_:SecurityException){ null }
-                    catch(_:android.database.SQLException){ null }
-                    catch(_:IllegalArgumentException){ null }
-                delay(30000)
+                for(item in nearby){
+                    val previous=schedules[item]
+                    if(previous!=null && now-previous.first<30000)continue
+                    try { schedules[item]=now to schedule(item,now) }
+                    catch(_:SecurityException){ }
+                    catch(_:android.database.SQLException){ }
+                    catch(_:IllegalArgumentException){ }
+                }
+                while(schedules.size>64){
+                    val oldest=schedules.entries.filter { it.key !in nearby }.minByOrNull { it.value.first } ?: break
+                    schedules.remove(oldest.key)
+                }
+                delay(15000)
             }
         }
         val synopsis=key(channel,schedule?.current?.start){ rememberScrollState() }
@@ -158,14 +171,16 @@ internal class PlaybackGuide(
             synopsisScroll=synopsis
             onDispose { if(synopsisScroll===synopsis)synopsisScroll=null }
         }
-        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter){
+        BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter){
+            val panelHeight=maxHeight*0.25f
+            val stripHeight=44.dp
             Column(Modifier.fillMaxWidth()){
-                Row(Modifier.fillMaxWidth().background(Color.Black).padding(horizontal=34.dp,vertical=8.dp),
+                Row(Modifier.fillMaxWidth().background(Color.Black).height(stripHeight).padding(horizontal=34.dp,vertical=4.dp),
                     horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     for(i in maxOf(0,index-2)..minOf(groups.lastIndex,index+2)){
                         val item=groups[i].preferred
                         val focusBorder = if(i==index) Modifier.border(1.dp,Accent) else Modifier
-                        key(groups[i].key){ Box(Modifier.weight(1f).height(54.dp).then(focusBorder),
+                        key(groups[i].key){ Box(Modifier.weight(1f).fillMaxHeight().then(focusBorder),
                             contentAlignment=Alignment.Center){
                             when(item){
                                 is Broadcast.Terrestrial -> ChannelBadge(logos,item.channel,guide=true)
@@ -187,8 +202,8 @@ internal class PlaybackGuide(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().height(132.dp).background(Color.Black.copy(alpha=panelOpacity/100f))
-                    .padding(horizontal=34.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                Row(Modifier.fillMaxWidth().height((panelHeight-stripHeight).coerceAtLeast(0.dp)).background(Color.Black.copy(alpha=panelOpacity/100f))
+                    .padding(horizontal=34.dp,vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
                     Programme("Anterior",schedule?.previous,Modifier.weight(1f))
                     Column(Modifier.weight(2f)){
                         Programme("Ahora",schedule?.current,Modifier.fillMaxWidth())
@@ -211,10 +226,10 @@ internal class PlaybackGuide(
     @Composable private fun Programme(label:String,show:Show?,modifier:Modifier){
         Column(modifier){
             Label(label,13,Muted)
-            Label(show?.title ?: "Sin programación disponible",17,Paper,true,2)
+            Label(show?.title ?: "Sin programación disponible",15,Paper,true,2)
             if(show!=null){
                 val time=remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
-                Label("${time.format(java.util.Date(show.start))} – ${time.format(java.util.Date(show.end))}",14,Muted)
+                Label("${time.format(java.util.Date(show.start))} – ${time.format(java.util.Date(show.end))}",13,Muted
             }
         }
     }
