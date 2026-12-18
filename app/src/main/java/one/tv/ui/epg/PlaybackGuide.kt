@@ -26,9 +26,11 @@ internal class PlaybackGuide(
     private val tune: (Broadcast) -> Unit,
     private val dismiss: () -> Unit
 ) {
-    private val panelOpacity = one.tv.system.preferences.OnePreferences.home(context)
-        .getString("guideOpacity","63 %")?.substringBefore(' ')?.toIntOrNull()
-        ?.coerceIn(25,100)?.div(100f) ?: 0.63f
+    private val preferences = one.tv.system.preferences.OnePreferences.home(context)
+    private var savedOpacity = preferences.getString("guideOpacity","63 %")
+        ?.substringBefore(' ')?.toIntOrNull()?.coerceIn(25,100) ?: 63
+    private var panelOpacity by mutableIntStateOf(savedOpacity)
+    private var editingOpacity by mutableStateOf(false)
 
     private val repository = CatalogRepository(context)
     private val logos = ChannelLogos(context)
@@ -44,7 +46,27 @@ internal class PlaybackGuide(
         if (code !in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BACK)) return false
-        if (event.action == KeyEvent.ACTION_DOWN) when (code) {
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        if (editingOpacity) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> panelOpacity = (panelOpacity - 5).coerceAtLeast(25)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> panelOpacity = (panelOpacity + 5).coerceAtMost(100)
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP ->
+                    if (event.repeatCount == 0) {
+                        savedOpacity = panelOpacity
+                        preferences.edit().putString("guideOpacity","$savedOpacity %").apply()
+                        editingOpacity = false
+                    }
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_DOWN ->
+                    if (event.repeatCount == 0) {
+                        panelOpacity = savedOpacity
+                        editingOpacity = false
+                    }
+            }
+            return true
+        }
+        when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> if (event.repeatCount == 0) editingOpacity = true
             KeyEvent.KEYCODE_DPAD_LEFT -> index = (index - 1).coerceAtLeast(0)
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (index < groups.lastIndex) index++
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if(event.repeatCount==0) {
@@ -117,7 +139,17 @@ internal class PlaybackGuide(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=panelOpacity))
+                if(editingOpacity){
+                    Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=panelOpacity/100f))
+                        .padding(horizontal=34.dp,vertical=8.dp),
+                        verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Label("Opacidad $panelOpacity %   ·   ← → Ajustar   ·   OK Guardar   ·   Atrás Cancelar",14,Paper,true)
+                        Box(Modifier.width(220.dp).height(3.dp).background(Color.DarkGray)){
+                            Box(Modifier.fillMaxWidth((panelOpacity-25)/75f).height(3.dp).background(Accent))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=panelOpacity/100f))
                     .padding(horizontal=34.dp,vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
                     Programme("Anterior",schedule?.previous,Modifier.weight(1f))
                     Column(Modifier.weight(2f)){

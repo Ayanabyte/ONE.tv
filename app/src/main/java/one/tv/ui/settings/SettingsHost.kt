@@ -102,7 +102,6 @@ internal class SettingsHost(
                 choice("Orden de filas","rowOrder","Destacado primero","Canales primero"),
                 choice("Tamaño del destacado","banner","Compacto","Grande","Sin banner"))
             2 -> listOf(link("Icono del launcher",LauncherIcon.current(host).label){icons()},
-                choice("Opacidad del panel de programación","guideOpacity","63 %","25 %","40 %","55 %","75 %","90 %","100 %"),
                 choice("Acento","accent","Celeste","Blanco"),
                 choice("Escala de texto","scale","100 %","80 %","90 %","110 %","120 %"),
                 choice("Tamaño de tarjetas","cards","Mediano","Pequeño","Grande"),
