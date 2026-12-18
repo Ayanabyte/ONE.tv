@@ -400,7 +400,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
 
-    private void show(String t,boolean temp){if(nav.screen!=Navigation.Screen.LIVE)return;main.removeCallbacks(hideHud);hud.setText(t);hud.setVisibility(View.VISIBLE);if(temp)main.postDelayed(hideHud,3000);}
+    private void show(String t,boolean temp){if(nav.screen!=Navigation.Screen.LIVE||playbackGuide!=null)return;main.removeCallbacks(hideHud);hud.setText(t);hud.setVisibility(View.VISIBLE);if(temp)main.postDelayed(hideHud,3000);}
     private void back() {
         if (intro != null) {
             finishIntro();
@@ -440,14 +440,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if (e.getAction() == KeyEvent.ACTION_DOWN) consumed.add(code);
             return true;
         }
-        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
-                && code == KeyEvent.KEYCODE_DPAD_UP && nav.screen == Navigation.Screen.LIVE
-                && !hbb.interactive() && index >= 0 && index < channels.size()) {
-            playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
-            hud.setVisibility(View.GONE);
-            overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-            overlay.addView(playbackGuide.view(), new FrameLayout.LayoutParams(-1, -1));
-            overlay.setVisibility(View.VISIBLE);
+        boolean guideKey = code == KeyEvent.KEYCODE_INFO || code == KeyEvent.KEYCODE_GUIDE
+                || (code == KeyEvent.KEYCODE_DPAD_UP && playbackGuide == null
+                    && !(hbb.interactive() && browserHost.hasFocus()));
+        if (guideKey && e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
+                && nav.screen == Navigation.Screen.LIVE && index >= 0 && index < channels.size()) {
+            if (playbackGuide != null) {
+                closePlaybackGuide();
+            } else {
+                playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
+                main.removeCallbacks(hideHud);
+                hud.setVisibility(View.GONE);
+                overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                overlay.addView(playbackGuide.view(), new FrameLayout.LayoutParams(-1, -1));
+                overlay.setVisibility(View.VISIBLE);
+                overlay.bringToFront();
+                Log.i(TAG, "Playback guide opened from key=" + code);
+            }
             consumed.add(code);
             return true;
         }
