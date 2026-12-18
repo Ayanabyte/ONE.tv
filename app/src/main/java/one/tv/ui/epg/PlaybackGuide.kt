@@ -2,6 +2,9 @@ package one.tv
 
 import android.content.Context
 import android.view.KeyEvent
+import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -36,6 +39,8 @@ internal class PlaybackGuide(
     private val logos = ChannelLogos(context)
     private var groups by mutableStateOf(emptyList<ChannelGroup>())
     private var index by mutableIntStateOf(0)
+
+    fun startOpacityEdit() { editingOpacity = true }
 
     fun view() = ComposeView(context).apply {
         setContent { OneTheme { this@PlaybackGuide.GuidePanel() } }
@@ -182,6 +187,16 @@ internal class PlaybackGuide(
     }
 
     companion object {
+        @JvmStatic fun previewIptv(host:MainActivity) {
+            host.lifecycleScope.launch {
+                val entry=try {
+                    CatalogRepository(host).entries(one.tv.domain.models.SourceKind.TV).firstOrNull()
+                } catch(_:android.database.SQLException){ null }
+                if(entry!=null) StreamActivity.openChannel(host,entry,editOpacity=true)
+                else Toast.makeText(host,"Añade un canal para ajustar la opacidad en directo",Toast.LENGTH_SHORT).show()
+            }
+        }
+
         @JvmStatic fun forTdt(host:MainActivity,channels:List<Channels.Channel>,index:Int):PlaybackGuide =
             PlaybackGuide(host,{channels},{ it is Broadcast.Terrestrial && it.index==index },
                 { when(it){

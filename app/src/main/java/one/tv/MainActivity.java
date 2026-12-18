@@ -328,6 +328,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
 
+    void previewGuideOpacity() {
+        if (preview || channels.isEmpty()) {
+            PlaybackGuide.previewIptv(this);
+            return;
+        }
+        select(index >= 0 && index < channels.size() ? index : 0);
+        if (tuning) openPlaybackGuide(true);
+    }
+
+    private void openPlaybackGuide(boolean editOpacity) {
+        playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
+        if (editOpacity) playbackGuide.startOpacityEdit();
+        main.removeCallbacks(hideHud);
+        hud.setVisibility(View.GONE);
+        overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        overlay.addView(playbackGuide.view(), new FrameLayout.LayoutParams(-1, -1));
+        overlay.setVisibility(View.VISIBLE);
+        overlay.bringToFront();
+    }
+
     void closePlaybackGuide() {
         if (playbackGuide == null) return;
         playbackGuide = null;
@@ -448,13 +468,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if (playbackGuide != null) {
                 closePlaybackGuide();
             } else {
-                playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
-                main.removeCallbacks(hideHud);
-                hud.setVisibility(View.GONE);
-                overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-                overlay.addView(playbackGuide.view(), new FrameLayout.LayoutParams(-1, -1));
-                overlay.setVisibility(View.VISIBLE);
-                overlay.bringToFront();
+                openPlaybackGuide(false);
                 Log.i(TAG, "Playback guide opened from key=" + code);
             }
             consumed.add(code);

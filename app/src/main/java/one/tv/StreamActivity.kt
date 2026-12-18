@@ -62,10 +62,11 @@ class StreamActivity : ComponentActivity() {
         @JvmStatic fun open(host:Activity, section:String) {
             host.startActivity(Intent(host,StreamActivity::class.java).putExtra("section",section))
         }
-        internal fun openChannel(host:Activity, entry:Entry) {
+        internal fun openChannel(host:Activity, entry:Entry, editOpacity:Boolean=false) {
             host.startActivityForResult(Intent(host,StreamActivity::class.java)
                 .putExtra("liveSource",entry.source)
-                .putExtra("liveChannel",entry.channel.id),92)
+                .putExtra("liveChannel",entry.channel.id)
+                .putExtra("editGuideOpacity",editOpacity),92)
         }
     }
 
@@ -81,32 +82,37 @@ class StreamActivity : ComponentActivity() {
         }
         if(playing && section=="TV" && code==KeyEvent.KEYCODE_DPAD_UP &&
             event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0){
-            val current=entries[selected]
-            playbackGuide=PlaybackGuide(this,{
-                withContext(Dispatchers.IO){
-                    val selection=TdtSelection(this@StreamActivity)
-                    try {
-                        Channels.load(this@StreamActivity).filter {
-                            selection.includes(it) && selection.type(it)==Channels.Service.TV
-                        }
-                    } catch(_:RuntimeException){ emptyList() }
-                }
-            },{ it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id },{
-                when(it){
-                    is Broadcast.Internet -> {
-                        entries=listOf(it.entry)
-                        play(0)
-                    }
-                    is Broadcast.Terrestrial -> {
-                        setResult(Activity.RESULT_OK,Intent().putExtra("guideTdtChannel",it.channel.id))
-                        finish()
-                    }
-                }
-            },{playbackGuide=null})
+            openPlaybackGuide()
             guideKeys.add(code)
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun openPlaybackGuide(editOpacity:Boolean=false){
+        val current=entries[selected]
+        playbackGuide=PlaybackGuide(this,{
+            withContext(Dispatchers.IO){
+                val selection=TdtSelection(this@StreamActivity)
+                try {
+                    Channels.load(this@StreamActivity).filter {
+                        selection.includes(it) && selection.type(it)==Channels.Service.TV
+                    }
+                } catch(_:RuntimeException){ emptyList() }
+            }
+        },{ it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id },{
+            when(it){
+                is Broadcast.Internet -> {
+                    entries=listOf(it.entry)
+                    play(0)
+                }
+                is Broadcast.Terrestrial -> {
+                    setResult(Activity.RESULT_OK,Intent().putExtra("guideTdtChannel",it.channel.id))
+                    finish()
+                }
+            }
+        },{playbackGuide=null})
+        if(editOpacity) playbackGuide?.startOpacityEdit()
     }
 
     private val directSource by lazy { intent.getStringExtra("liveSource") }
@@ -176,6 +182,7 @@ class StreamActivity : ComponentActivity() {
             else {
                 entries=listOf(entry)
                 play(0)
+                if(intent.getBooleanExtra("editGuideOpacity",false)) openPlaybackGuide(editOpacity=true)
             }
         }
         Column(Modifier.padding(40.dp)){
