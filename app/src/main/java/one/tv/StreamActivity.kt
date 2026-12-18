@@ -134,7 +134,7 @@ class StreamActivity : ComponentActivity() {
                     if (playing) {
                         BackHandler { closePlayer() }
                         if(resumed) PlayerScreen(entries[selected])
-                        playbackGuide?.Content()
+                        playbackGuide?.GuidePanel()
                     } else if(directSource!=null) DirectChannel() else Browser()
                 }
             }

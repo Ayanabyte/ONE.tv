@@ -30,7 +30,9 @@ internal class PlaybackGuide(
     private var groups by mutableStateOf(emptyList<ChannelGroup>())
     private var index by mutableIntStateOf(0)
 
-    fun view() = ComposeView(context).apply { setContent { Content() } }
+    fun view() = ComposeView(context).apply {
+        setContent { OneTheme { this@PlaybackGuide.GuidePanel() } }
+    }
 
     fun key(event: KeyEvent): Boolean {
         val code = event.keyCode
@@ -68,7 +70,7 @@ internal class PlaybackGuide(
         at(now)?.let { Window(at(it.start-1),it,at(it.end)) }
     }
 
-    @Composable fun Content(){
+    @Composable fun GuidePanel(){
         LaunchedEffect(this){
             val online = try { repository.entries(one.tv.domain.models.SourceKind.TV) }
                 catch(_:android.database.SQLException){ emptyList() }
