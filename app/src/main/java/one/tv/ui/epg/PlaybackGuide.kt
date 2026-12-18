@@ -26,6 +26,10 @@ internal class PlaybackGuide(
     private val tune: (Broadcast) -> Unit,
     private val dismiss: () -> Unit
 ) {
+    private val panelOpacity = one.tv.system.preferences.OnePreferences.home(context)
+        .getString("guideOpacity","63 %")?.substringBefore(' ')?.toIntOrNull()
+        ?.coerceIn(25,100)?.div(100f) ?: 0.63f
+
     private val repository = CatalogRepository(context)
     private val logos = ChannelLogos(context)
     private var groups by mutableStateOf(emptyList<ChannelGroup>())
@@ -113,7 +117,7 @@ internal class PlaybackGuide(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=0.63f))
+                Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=panelOpacity))
                     .padding(horizontal=34.dp,vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
                     Programme("Anterior",schedule?.previous,Modifier.weight(1f))
                     Column(Modifier.weight(2f)){

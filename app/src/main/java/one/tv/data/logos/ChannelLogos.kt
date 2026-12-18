@@ -63,6 +63,12 @@ internal class ChannelLogos(context:Context){
     fun asset(channel:Station)=sequenceOf(channel.name,channel.alias,channel.id)
         .mapNotNull { assets[logoName(it)] }.firstOrNull().orEmpty()
 
+    private val darkAssets by lazy {
+        app.assets.open("channel-logos-dark.tsv").bufferedReader().useLines { lines ->
+            lines.associate { it.substringBefore('\t') to it.substringAfter('\t') }
+        }
+    }
+
     private val indexes=mutableMapOf<String,LogoIndex>()
     @Synchronized private fun index(source:String)=indexes.getOrPut(source){
         val result=LogoIndex()
@@ -125,13 +131,25 @@ internal class ChannelLogos(context:Context){
         return repo.programme(key,LogoSources(),show,"player")
             ?: if(repo.playerFallback())load(key,ch) else null
     }
-    suspend fun load(key:LogoKey,ch:Station)=withContext(Dispatchers.IO){
-        for(origin in repo.active()){
+    suspend fun load(key:LogoKey,ch:Station,darkBackground:Boolean=false)=withContext(Dispatchers.IO){
+        val origins=repo.active()
+        val darkVariant=if(darkBackground && Origin.ASSETS in origins)darkAssets[asset(ch)] else null
+        val order=if(darkVariant!=null){
+            origins.sortedBy { when(it){
+                Origin.MANUAL, Origin.CUSTOM -> 0
+                Origin.ASSETS -> 1
+                else -> 2
+            } }
+        } else origins
+        for(origin in order){
             ensureActive()
             if(origin==Origin.CUSTOM)continue
             try {
                 val values=source(origin,key,ch)
-                val image=repo.single(key,origin,values)
+                val image=if(origin==Origin.ASSETS && darkVariant!=null){
+                    repo.single(key,origin,values.copy(assetPath=darkVariant))
+                        ?: repo.single(key,origin,values)
+                } else repo.single(key,origin,values)
                 if(image!=null)return@withContext image
             } catch(e:CancellationException){throw e}
             catch(_:Exception){continue}

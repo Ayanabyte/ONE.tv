@@ -16,7 +16,7 @@ import one.tv.domain.models.Station
 @Composable internal fun ChannelBadge(logos:ChannelLogos,key:LogoKey,station:Station,guide:Boolean=false){
     androidx.compose.runtime.key(key,station){
         val bitmap by produceState<android.graphics.Bitmap?>(null){
-            value=logos.load(key,station)
+            value=logos.load(key,station,darkBackground=guide)
         }
         if(guide){
             val logo=bitmap
