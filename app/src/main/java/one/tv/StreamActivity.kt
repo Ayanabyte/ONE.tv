@@ -80,16 +80,16 @@ class StreamActivity : ComponentActivity() {
             if(event.action==KeyEvent.ACTION_DOWN)guideKeys.add(code)
             return true
         }
-        if(playing && section=="TV" && code==KeyEvent.KEYCODE_DPAD_UP &&
+        if(playing && section=="TV" && (code==KeyEvent.KEYCODE_DPAD_UP || code==KeyEvent.KEYCODE_DPAD_RIGHT) &&
             event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0){
-            openPlaybackGuide()
+            openPlaybackGuide(full=code==KeyEvent.KEYCODE_DPAD_RIGHT)
             guideKeys.add(code)
             return true
         }
         return super.dispatchKeyEvent(event)
     }
 
-    private fun openPlaybackGuide(editOpacity:Boolean=false){
+    private fun openPlaybackGuide(editOpacity:Boolean=false,full:Boolean=false){
         val current=entries[selected]
         playbackGuide=PlaybackGuide(this,{
             withContext(Dispatchers.IO){
@@ -113,6 +113,7 @@ class StreamActivity : ComponentActivity() {
             }
         },{playbackGuide=null})
         if(editOpacity) playbackGuide?.startOpacityEdit()
+        if(full) playbackGuide?.startFullGuide()
     }
 
     private val directSource by lazy { intent.getStringExtra("liveSource") }

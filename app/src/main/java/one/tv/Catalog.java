@@ -32,6 +32,7 @@ final class Catalog {
   db.execSQL("CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY AUTOINCREMENT,k INTEGER,name TEXT,url TEXT,stamp INTEGER,status TEXT,embedded TEXT)");
   db.execSQL("CREATE TABLE IF NOT EXISTS channels(s INTEGER,id TEXT,name TEXT,alias TEXT,logo TEXT,url TEXT,PRIMARY KEY(s,id))");
   db.execSQL("CREATE TABLE IF NOT EXISTS shows(s INTEGER,id TEXT,a INTEGER,b INTEGER,title TEXT,description TEXT,image TEXT,uid TEXT,PRIMARY KEY(s,id,a))");
+  db.execSQL("CREATE TABLE IF NOT EXISTS show_details(s INTEGER,id TEXT,a INTEGER,age TEXT,score TEXT,quality TEXT,audio TEXT,accessibility TEXT,PRIMARY KEY(s,id,a))");
  }
  static final String[] fields={"Programación","Descripciones","Miniaturas","Logotipos"};
  boolean flag(String key){return prefs.getBoolean(key,true);}
@@ -49,7 +50,7 @@ final class Catalog {
  private final GuideResolver guides=new GuideResolver(this);
  List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
-  for(String table:new String[]{"channels","shows"})db.delete(table,"s=?",new String[]{id});
+  for(String table:new String[]{"channels","shows","show_details"})db.delete(table,"s=?",new String[]{id});
  }
  static String attr(String line,String key){
   Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=\"([^\"]+)\"").matcher(line);
@@ -163,6 +164,8 @@ final class Catalog {
    boolean show="programme".equals(p.getName());
    if(!show&&!"channel".equals(p.getName()))continue;
    String id=p.getAttributeValue(null,show?"channel":"id"),name="",desc="",icon="",uid="";
+   String age="",score="",quality="",audio="";
+   Set<String> accessibility=new LinkedHashSet<>();
    String a=p.getAttributeValue(null,"start"),b=p.getAttributeValue(null,"stop");
    while(p.next()!=1&&!(p.getEventType()==3&&p.getDepth()==2)){
     if(p.getEventType()!=2||p.getDepth()!=3)continue;
@@ -171,6 +174,15 @@ final class Catalog {
     else if(tag.equals("desc"))desc=p.nextText();
     else if(tag.equals("icon"))icon=p.getAttributeValue(null,"src");
     else if(tag.equals("image")&&(icon==null||icon.isEmpty()))icon=p.nextText();
+    else if(show&&tag.equals("rating")&&age.isEmpty())age=detail(p,"value");
+    else if(show&&tag.equals("star-rating")&&score.isEmpty())score=detail(p,"value");
+    else if(show&&tag.equals("video"))quality=detail(p,"quality");
+    else if(show&&tag.equals("audio"))audio=detail(p,"stereo");
+    else if(show&&tag.equals("subtitles")){
+     String type=p.getAttributeValue(null,"type");
+     accessibility.add("deaf-signed".equalsIgnoreCase(type)?"SIGN":"SUB");
+    }
+    else if(show&&(tag.equals("audio-described")||tag.equals("audio-description")))accessibility.add("AD");
     else if(tag.equals("episode-num")&&"dd_progid".equals(p.getAttributeValue(null,"system")))uid=p.nextText();
    }
    if(id==null||name.isEmpty())continue;
@@ -178,13 +190,28 @@ final class Catalog {
     if(a==null||b==null)continue;
     long start=time(a),end=time(b);if(end<=start)continue;
     db.execSQL("INSERT OR IGNORE INTO shows VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,end,name,desc,icon,uid});
+    if(!age.isEmpty()||!score.isEmpty()||!quality.isEmpty()||!audio.isEmpty()||!accessibility.isEmpty())
+     db.execSQL("INSERT OR IGNORE INTO show_details VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,age,score,quality,audio,String.join(",",accessibility)});
     db.execSQL("INSERT OR IGNORE INTO channels VALUES(?,?,?,'','','')",new Object[]{s,id,id});
    }else db.execSQL("INSERT OR REPLACE INTO channels VALUES(?,?,?,'',?,'')",new Object[]{s,id,name,icon});
    count++;
   }
   if(count==0)throw new IOException();
  }
+ private static String detail(XmlPullParser p,String tag)throws Exception{
+  int depth=p.getDepth();
+  String result="";
+  while(p.next()!=XmlPullParser.END_DOCUMENT){
+   if(p.getEventType()==XmlPullParser.END_TAG&&p.getDepth()==depth)break;
+   if(p.getEventType()==XmlPullParser.START_TAG&&p.getDepth()==depth+1&&tag.equals(p.getName())){
+    String value=p.nextText().trim();
+    if(result.isEmpty()&&value.length()<=80)result=value;
+   }
+  }
+  return result;
+ }
  static String norm(String x){return Normalizer.normalize(x,Normalizer.Form.NFD).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");}
  String match(String list,String[] ch,String source){return guides.match(list,ch,source);}
+ List<GridProgramme> grid(String list,String[] ch,long start,long end){return guides.grid(list,ch,start,end);}
  String[] current(String list,String[] ch,long now){return guides.current(list,ch,now);}
 }

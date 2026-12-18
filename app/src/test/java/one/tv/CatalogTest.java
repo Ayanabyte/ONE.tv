@@ -20,6 +20,24 @@ public class CatalogTest {
  String guide(String title,String image){
   return "<tv><channel id='c'><display-name>Tele</display-name></channel><programme channel='c' start='20261215120000 +0000' stop='20261215130000 +0000'><title>"+title+"</title><icon src='"+image+"'/></programme></tv>";
  }
+ @Test public void fullGuideReadsWindowAndProgrammeMetadata()throws Exception{
+  String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
+  add(2,guide("Programa","https://example.org/thumb.png").replace("</programme>",
+    "<rating system='ES'><value>12</value></rating><star-rating><value>7/10</value></star-rating>"
+    + "<video><quality>UHD</quality></video><audio><stereo>Dolby Audio</stereo></audio>"
+    + "<subtitles type='teletext'/><desc>Sinopsis</desc></programme>"));
+  long start=Catalog.time("20261215113000 +0000"),end=Catalog.time("20261215133000 +0000");
+  List<GridProgramme> results=db.grid(tv,new String[]{"c","Tele","",""},start,end);
+  assertEquals(1,results.size());
+  GridProgramme programme=results.get(0);
+  assertEquals("12",programme.getAge());
+  assertEquals("7/10",programme.getScore());
+  assertEquals("UHD",programme.getQuality());
+  assertEquals("SUB",programme.getAccessibility());
+  assertEquals("Sinopsis",programme.getDescription());
+  assertEquals("https://example.org/thumb.png",programme.getImage());
+ }
+
  @Test public void mixAndRecover()throws Exception{
   String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
   String first=add(2,guide("Día","")),second=add(2,guide("Dia","photo"));

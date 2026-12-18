@@ -41,6 +41,13 @@ internal class CatalogRepository(context:Context):MediaRepository {
             .firstOrNull()?.let { Entry(source,it[5],Station(it[0],it[1],it[2],it[3]),it[4]) }
     }
 
+    suspend fun guideRows(channels:List<Broadcast>,start:Long,end:Long)=io {
+        channels.map { channel ->
+            val (list,station)=channel.guideStation()
+            grid(list,station,start,end)
+        }
+    }
+
     override suspend fun current(entry:Entry,time:Long)=io {
         val data=current(entry.source,entry.channel.columns(),time)
         Programme(data[2],data[3],data[4],data[6])

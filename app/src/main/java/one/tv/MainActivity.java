@@ -334,12 +334,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         select(index >= 0 && index < channels.size() ? index : 0);
-        if (tuning) openPlaybackGuide(true);
+        if (tuning) openPlaybackGuide(true, false);
     }
 
-    private void openPlaybackGuide(boolean editOpacity) {
+    private void openPlaybackGuide(boolean editOpacity, boolean full) {
         playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
         if (editOpacity) playbackGuide.startOpacityEdit();
+        if (full) playbackGuide.startFullGuide();
         main.removeCallbacks(hideHud);
         hud.setVisibility(View.GONE);
         overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -461,14 +462,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return true;
         }
         boolean guideKey = code == KeyEvent.KEYCODE_INFO || code == KeyEvent.KEYCODE_GUIDE
-                || (code == KeyEvent.KEYCODE_DPAD_UP && playbackGuide == null
+                || ((code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_RIGHT) && playbackGuide == null
                     && !(hbb.interactive() && browserHost.hasFocus()));
         if (guideKey && e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
                 && nav.screen == Navigation.Screen.LIVE && index >= 0 && index < channels.size()) {
             if (playbackGuide != null) {
                 closePlaybackGuide();
             } else {
-                openPlaybackGuide(false);
+                openPlaybackGuide(false, code == KeyEvent.KEYCODE_DPAD_RIGHT);
                 Log.i(TAG, "Playback guide opened from key=" + code);
             }
             consumed.add(code);

@@ -66,6 +66,40 @@ internal class GuideResolver(private val store:Catalog) {
         val end=other[1].toLong()
         return (minOf(b,end)-maxOf(a,start))*2>=maxOf(b-a,end-start)
     }
+    fun grid(list:String,ch:Array<String>,start:Long,end:Long):List<GridProgramme>{
+        val ids=mutableMapOf<String,String>()
+        val decorated=mutableMapOf<Pair<String,Int>,List<Array<String>>>()
+        fun rows(source:String,field:Int):List<Array<String>> = decorated.getOrPut(source to field){
+            val id=ids.getOrPut(source){match(list,ch,source)}
+            if(id.isEmpty()) emptyList() else store.rows(
+                """SELECT p.a,p.b,p.title,p.description,p.image,p.uid,
+                    d.age,d.score,d.quality,d.audio,d.accessibility FROM shows p
+                    LEFT JOIN show_details d ON d.s=p.s AND d.id=p.id AND d.a=p.a
+                    WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a LIMIT 600""",
+                source,id,end.toString(),start.toString())
+        }
+        val schedule=mutableListOf<Array<String>>()
+        for(source in ranked(list,0)){
+            for(row in rows(source,0)){
+                if(schedule.none { it[0].toLong()<row[1].toLong() && it[1].toLong()>row[0].toLong() })
+                    schedule.add(row)
+            }
+        }
+        val descriptions=ranked(list,1)
+        val images=if(store.flag("images")&&store.flag("guide"))ranked(list,2) else emptyList()
+        return schedule.sortedBy { it[0].toLong() }.map { row ->
+            fun enrichment(field:Int, sources:List<String>):String {
+                for(source in sources){
+                    val match=rows(source,field).singleOrNull { compatible(row,it) } ?: continue
+                    if(match[field+2].isNotBlank())return match[field+2]
+                }
+                return ""
+            }
+            GridProgramme(row[0].toLong(),row[1].toLong(),row[2],enrichment(1,descriptions),
+                enrichment(2,images),row[6],row[7],row[8],row[9],row[10])
+        }
+    }
+
     fun current(list:String,ch:Array<String>,now:Long):Array<String>{
         val result=arrayOf("","","","","","",ch[3])
         val ids=mutableMapOf<String,String>()

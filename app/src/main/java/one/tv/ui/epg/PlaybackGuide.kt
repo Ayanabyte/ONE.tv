@@ -40,6 +40,12 @@ internal class PlaybackGuide(
     private var groups by mutableStateOf(emptyList<ChannelGroup>())
     private var index by mutableIntStateOf(0)
 
+    private var fullGuide:FullGuide?=null
+
+    fun startFullGuide() {
+        fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss)
+    }
+
     fun startOpacityEdit() { editingOpacity = true }
 
     fun view() = ComposeView(context).apply {
@@ -47,6 +53,7 @@ internal class PlaybackGuide(
     }
 
     fun key(event: KeyEvent): Boolean {
+        fullGuide?.let { return it.key(event) }
         val code = event.keyCode
         if (code !in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -110,6 +117,11 @@ internal class PlaybackGuide(
             val result = withContext(Dispatchers.Default){ unifyChannels(local,online) }
             index = result.indexOfFirst { it.broadcasts.any(playing) }.coerceAtLeast(0)
             groups = result
+            fullGuide?.setChannels(result)
+        }
+        fullGuide?.let {
+            it.Screen()
+            return
         }
         val group = groups.getOrNull(index)
         val channel = group?.broadcasts?.firstOrNull(playing) ?: group?.preferred
