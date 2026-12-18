@@ -121,8 +121,9 @@ internal class PlaybackGuide(
                             .padding(8.dp),verticalAlignment=Alignment.CenterVertically){
                             when(item){
                                 is Broadcast.Terrestrial -> ChannelBadge(logos,item.channel)
-                                is Broadcast.Internet -> with(item.entry){
-                                    ChannelBadge(logos,LogoKey(Medium.IPTV,source,channel.id),channel)
+                                is Broadcast.Internet -> {
+                                    val entry=item.entry
+                                    ChannelBadge(logos,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel)
                                 }
                             }
                             Label(item.name,14,if(i==index)Accent else Paper,true)
