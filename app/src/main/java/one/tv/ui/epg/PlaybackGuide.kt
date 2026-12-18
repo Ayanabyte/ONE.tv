@@ -95,26 +95,26 @@ internal class PlaybackGuide(
             }
         }
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter){
-            Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=0.63f)).padding(horizontal=34.dp,vertical=18.dp),
-                verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Column(Modifier.fillMaxWidth()){
+                Row(Modifier.fillMaxWidth().background(Color.Black).padding(horizontal=34.dp,vertical=8.dp),
+                    horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     for(i in maxOf(0,index-2)..minOf(groups.lastIndex,index+2)){
                         val item=groups[i].preferred
                         val focusBorder = if(i==index) Modifier.border(1.dp,Accent) else Modifier
-                        Row(Modifier.weight(1f).background(Color.Black.copy(alpha=0.28f))
-                            .then(focusBorder).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+                        Box(Modifier.weight(1f).height(54.dp).then(focusBorder),
+                            contentAlignment=Alignment.Center){
                             when(item){
-                                is Broadcast.Terrestrial -> ChannelBadge(logos,item.channel)
+                                is Broadcast.Terrestrial -> ChannelBadge(logos,item.channel,guide=true)
                                 is Broadcast.Internet -> {
                                     val entry=item.entry
-                                    ChannelBadge(logos,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel)
+                                    ChannelBadge(logos,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel,guide=true)
                                 }
                             }
-                            Label(item.name,14,if(i==index)Accent else Paper,true)
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=0.63f))
+                    .padding(horizontal=34.dp,vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
                     Programme("Anterior",schedule?.previous,Modifier.weight(1f))
                     Column(Modifier.weight(2f)){
                         Programme("Ahora",schedule?.current,Modifier.fillMaxWidth())
