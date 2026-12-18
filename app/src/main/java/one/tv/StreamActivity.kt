@@ -63,10 +63,50 @@ class StreamActivity : ComponentActivity() {
             host.startActivity(Intent(host,StreamActivity::class.java).putExtra("section",section))
         }
         internal fun openChannel(host:Activity, entry:Entry) {
-            host.startActivity(Intent(host,StreamActivity::class.java)
+            host.startActivityForResult(Intent(host,StreamActivity::class.java)
                 .putExtra("liveSource",entry.source)
-                .putExtra("liveChannel",entry.channel.id))
+                .putExtra("liveChannel",entry.channel.id),92)
         }
+    }
+
+    private var playbackGuide by mutableStateOf<PlaybackGuide?>(null)
+    private val guideKeys=mutableSetOf<Int>()
+
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean {
+        val code=event.keyCode
+        if(event.action==KeyEvent.ACTION_UP && guideKeys.remove(code)) return true
+        if(playbackGuide?.key(event)==true){
+            if(event.action==KeyEvent.ACTION_DOWN)guideKeys.add(code)
+            return true
+        }
+        if(playing && section=="TV" && code==KeyEvent.KEYCODE_DPAD_UP &&
+            event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0){
+            val current=entries[selected]
+            playbackGuide=PlaybackGuide(this,{
+                withContext(Dispatchers.IO){
+                    val selection=TdtSelection(this@StreamActivity)
+                    try {
+                        Channels.load(this@StreamActivity).filter {
+                            selection.includes(it) && selection.type(it)==Channels.Service.TV
+                        }
+                    } catch(_:RuntimeException){ emptyList() }
+                }
+            },{ it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id },{
+                when(it){
+                    is Broadcast.Internet -> {
+                        entries=listOf(it.entry)
+                        play(0)
+                    }
+                    is Broadcast.Terrestrial -> {
+                        setResult(Activity.RESULT_OK,Intent().putExtra("guideTdtChannel",it.channel.id))
+                        finish()
+                    }
+                }
+            },{playbackGuide=null})
+            guideKeys.add(code)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private val directSource by lazy { intent.getStringExtra("liveSource") }
@@ -94,6 +134,7 @@ class StreamActivity : ComponentActivity() {
                     if (playing) {
                         BackHandler { closePlayer() }
                         if(resumed) PlayerScreen(entries[selected])
+                        playbackGuide?.Content()
                     } else if(directSource!=null) DirectChannel() else Browser()
                 }
             }
@@ -102,6 +143,8 @@ class StreamActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); resumed=true }
     override fun onPause() {
+        playbackGuide=null
+        guideKeys.clear()
         resumed=false
         engine?.let {
             position=if(it.isCurrentMediaItemLive) 0 else it.currentPosition

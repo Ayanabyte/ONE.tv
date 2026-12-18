@@ -44,6 +44,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private List<Channels.Channel> channels = List.of();
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
+    private PlaybackGuide playbackGuide;
     private NativeHbb hbb;
     private TextView hud;
     private int index=-1;
@@ -302,6 +303,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 92) {
+            if (resultCode == RESULT_OK && data != null) {
+                long channelId = data.getLongExtra("guideTdtChannel", -1);
+                for (int i = 0; i < channels.size(); i++) {
+                    if (channels.get(i).id == channelId) {
+                        select(i);
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         SourceCatalog.Kind kind = SourceCatalog.Kind.forRequest(requestCode);
         if (kind == null || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         try {
@@ -315,7 +328,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
 
+    void closePlaybackGuide() {
+        if (playbackGuide == null) return;
+        playbackGuide = null;
+        overlay.removeAllViews();
+        overlay.setVisibility(View.GONE);
+        root.requestFocus();
+    }
+
     private void render() {
+        closePlaybackGuide();
         if (nav.screen == Navigation.Screen.SETTINGS && settingsView != null) return;
         overlay.removeAllViews();
         settingsView = null;
@@ -414,6 +436,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             return tv.dispatchKeyEvent(e);
         }
+        if (playbackGuide != null && playbackGuide.key(e)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) consumed.add(code);
+            return true;
+        }
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
+                && code == KeyEvent.KEYCODE_DPAD_UP && nav.screen == Navigation.Screen.LIVE
+                && !hbb.interactive() && index >= 0 && index < channels.size()) {
+            playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
+            hud.setVisibility(View.GONE);
+            overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            overlay.addView(playbackGuide.view(), new FrameLayout.LayoutParams(-1, -1));
+            overlay.setVisibility(View.VISIBLE);
+            consumed.add(code);
+            return true;
+        }
         if(e.getAction()!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(e);
         if(code==KeyEvent.KEYCODE_BACK){if(e.getRepeatCount()==0)back();
             else if(nav.screen==Navigation.Screen.LIVE&&e.getEventTime()-e.getDownTime()>=1000)
@@ -437,6 +474,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return super.dispatchKeyEvent(e);
     }
     @Override protected void onPause() {
+        closePlaybackGuide();
         super.onPause();
         resumed = false;
         if (intro != null) {
