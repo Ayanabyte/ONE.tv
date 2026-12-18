@@ -229,7 +229,7 @@ internal class PlaybackGuide(
             Label(show?.title ?: "Sin programación disponible",15,Paper,true,2)
             if(show!=null){
                 val time=remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
-                Label("${time.format(java.util.Date(show.start))} – ${time.format(java.util.Date(show.end))}",13,Muted
+                Label("${time.format(java.util.Date(show.start))} – ${time.format(java.util.Date(show.end))}",13,Muted)
             }
         }
     }
