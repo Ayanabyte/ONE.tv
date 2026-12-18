@@ -10,6 +10,7 @@ internal class GuideResolver(private val store:Catalog) {
     }
     fun ranked(list:String,field:Int):List<String>{
         val available=order(2,field)
+        if(list=="tdt")return available
         val key=if(field==2)"thumb" else "guide"
         val chosen=store.prefs.getString(key+list,"").orEmpty()
         if(chosen=="-")return emptyList()
@@ -21,6 +22,7 @@ internal class GuideResolver(private val store:Catalog) {
         return if(fill)available else available.take(1)
     }
     fun match(list:String,ch:Array<String>,source:String):String {
+        if(list=="tdt")return matchTerrestrial(ch[1],source)
         val manual=store.prefs.getString("map/$list/$source/${ch[0]}","").orEmpty()
         if(manual=="-")return ""
         if(manual.isNotBlank() || !store.flag("auto$list"))return manual
@@ -36,6 +38,22 @@ internal class GuideResolver(private val store:Catalog) {
             }
         }
         return found
+    }
+
+    private fun matchTerrestrial(name:String,source:String):String {
+        val exact=Catalog.norm(name)
+        val group=groupName(name)
+        if(group.isEmpty())return ""
+        val exactIds=mutableSetOf<String>()
+        val groupIds=mutableSetOf<String>()
+        store.db.rawQuery("SELECT id,name FROM channels WHERE s=?",arrayOf(source)).use { cursor ->
+            while(cursor.moveToNext()){
+                val display=cursor.getString(1).orEmpty()
+                if(Catalog.norm(display)==exact)exactIds.add(cursor.getString(0))
+                else if(groupName(display)==group)groupIds.add(cursor.getString(0))
+            }
+        }
+        return (if(exactIds.isNotEmpty())exactIds else groupIds).singleOrNull().orEmpty()
     }
 
     private fun compatible(base:Array<String>,other:Array<String>):Boolean {

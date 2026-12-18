@@ -1,7 +1,6 @@
 package one.tv
 
 import android.content.Context
-import android.media.tv.TvContract
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -56,30 +55,17 @@ internal class PlaybackGuide(
     private data class Show(val title:String,val description:String,val start:Long,val end:Long)
     private data class Window(val previous:Show?,val current:Show?,val next:Show?)
 
-    private suspend fun schedule(channel:Broadcast,now:Long):Window? = when(channel){
-        is Broadcast.Internet -> repository.io {
-            fun at(time:Long): Show? {
-                val entry = channel.entry
-                val data = current(entry.source,entry.channel.columns(),time)
-                return Show(data[2],data[3],data[0].toLongOrNull() ?: return null,
-                    data[1].toLongOrNull() ?: return null)
-            }
-            at(now)?.let { Window(at(it.start-1),it,at(it.end)) }
+    private suspend fun schedule(channel:Broadcast,now:Long):Window? = repository.io {
+        val (list, station) = when(channel){
+            is Broadcast.Internet -> channel.entry.source to channel.entry.channel.columns()
+            is Broadcast.Terrestrial -> "tdt" to arrayOf("",channel.name,"","")
         }
-        is Broadcast.Terrestrial -> withContext(Dispatchers.IO){
-            val uri = TvContract.buildProgramsUriForChannel(channel.channel.id,now-43200000,now+43200000)
-            val columns = arrayOf(TvContract.Programs.COLUMN_TITLE,TvContract.Programs.COLUMN_SHORT_DESCRIPTION,
-                TvContract.Programs.COLUMN_START_TIME_UTC_MILLIS,TvContract.Programs.COLUMN_END_TIME_UTC_MILLIS)
-            val shows = context.contentResolver.query(uri,columns,null,null,null)?.use { cursor ->
-                buildList {
-                    while(cursor.moveToNext()) add(Show(cursor.getString(0).orEmpty(),cursor.getString(1).orEmpty(),
-                        cursor.getLong(2),cursor.getLong(3)))
-                }.sortedBy { it.start }
-            }.orEmpty()
-            val active = shows.lastOrNull { now in it.start until it.end }
-            Window(shows.lastOrNull { it.end <= (active?.start ?: now) },active,
-                shows.firstOrNull { it.start >= (active?.end ?: now) })
+        fun at(time:Long): Show? {
+            val data = current(list,station,time)
+            return Show(data[2],data[3],data[0].toLongOrNull() ?: return null,
+                data[1].toLongOrNull() ?: return null)
         }
+        at(now)?.let { Window(at(it.start-1),it,at(it.end)) }
     }
 
     @Composable fun Content(){

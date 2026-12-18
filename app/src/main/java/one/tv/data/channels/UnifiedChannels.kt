@@ -35,7 +35,7 @@ private fun Broadcast.quality(): Int =
         else -> 0
     }
 
-private fun groupName(name: String): String {
+internal fun groupName(name: String): String {
     val base = name.trim().replace(qualitySuffix, "")
     return Normalizer.normalize(base, Normalizer.Form.NFD)
         .lowercase(Locale.ROOT)
