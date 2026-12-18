@@ -3,6 +3,7 @@ package one.tv
 import android.content.Context
 import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -94,19 +95,14 @@ internal class PlaybackGuide(
             }
         }
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter){
-            Column(Modifier.fillMaxWidth().background(Color(0xf21a1a1e)).padding(horizontal=34.dp,vertical=18.dp),
+            Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=0.63f)).padding(horizontal=34.dp,vertical=18.dp),
                 verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    val label=if(group?.broadcasts?.any(playing)==true) "REPRODUCIENDO" else "GUÍA EN DIRECTO"
-                    Label(label,13,Accent,true)
-                    Spacer(Modifier.weight(1f))
-                    Label("← → Canales     OK Ver     ↓ Cerrar",13,Muted)
-                }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     for(i in maxOf(0,index-2)..minOf(groups.lastIndex,index+2)){
                         val item=groups[i].preferred
-                        Row(Modifier.weight(1f).background(if(i==index)Color(0xff303840) else Color(0xff222226))
-                            .padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+                        val focusBorder = if(i==index) Modifier.border(1.dp,Accent) else Modifier
+                        Row(Modifier.weight(1f).background(Color.Black.copy(alpha=0.28f))
+                            .then(focusBorder).padding(8.dp),verticalAlignment=Alignment.CenterVertically){
                             when(item){
                                 is Broadcast.Terrestrial -> ChannelBadge(logos,item.channel)
                                 is Broadcast.Internet -> {
