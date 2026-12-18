@@ -81,6 +81,9 @@ final class Catalog {
   return h.getInputStream();
  }
  String update(int k,String id,String name,String url,InputStream upload)throws Exception{
+  return update(k,id,name,url,upload,false);
+ }
+ String update(int k,String id,String name,String url,InputStream upload,boolean existingOnly)throws Exception{
   File tmp=File.createTempFile("src","tmp",ctx.getCacheDir());
   try{
    try(InputStream in=upload!=null?upload:url.startsWith("content:")?ctx.getContentResolver().openInputStream(Uri.parse(url)):remote(url);
@@ -92,6 +95,7 @@ final class Catalog {
     InputStream data=limited(gz?new GZIPInputStream(raw):raw,256L<<20);
     db.beginTransaction();
     try{
+     if(existingOnly&&rows("SELECT id FROM sources WHERE id=? AND url=?",id,url).isEmpty())return "";
      if(id.isEmpty()){
       ContentValues values=new ContentValues();values.put("k",k);
       id=""+db.insertOrThrow("sources",null,values);
@@ -99,13 +103,15 @@ final class Catalog {
      remove(id);
      String embedded="";
      if(k==2)xml(id,data);else embedded=playlist(k,id,data);
-     db.execSQL("UPDATE sources SET name=?,url=?,stamp=?,status='Correcta',embedded=? WHERE id=?",new Object[]{name,url,System.currentTimeMillis(),embedded,id});
+     if(existingOnly)db.execSQL("UPDATE sources SET stamp=?,status='Correcta',embedded=? WHERE id=?",new Object[]{System.currentTimeMillis(),embedded,id});
+     else db.execSQL("UPDATE sources SET name=?,url=?,stamp=?,status='Correcta',embedded=? WHERE id=?",new Object[]{name,url,System.currentTimeMillis(),embedded,id});
      db.setTransactionSuccessful();
     }finally{db.endTransaction();}
    }
    return id;
   }catch(Exception e){
-   db.execSQL("UPDATE sources SET status='Error de lectura o formato' WHERE id=?",new Object[]{id});
+   if(existingOnly)db.execSQL("UPDATE sources SET status='Error de lectura o formato' WHERE id=? AND url=?",new Object[]{id,url});
+   else db.execSQL("UPDATE sources SET status='Error de lectura o formato' WHERE id=?",new Object[]{id});
    throw e;
   }finally{tmp.delete();}
  }
@@ -173,7 +179,11 @@ final class Catalog {
     if(tag.equals(show?"title":"display-name")&&name.isEmpty())name=p.nextText();
     else if(tag.equals("desc"))desc=p.nextText();
     else if(tag.equals("icon"))icon=p.getAttributeValue(null,"src");
-    else if(tag.equals("image")&&(icon==null||icon.isEmpty()))icon=p.nextText();
+    else if(tag.equals("image")&&(icon==null||icon.isEmpty())){
+     String src=p.getAttributeValue(null,"src");
+     if(src==null||src.isEmpty())src=p.getAttributeValue(null,"href");
+     icon=src==null||src.isEmpty()?p.nextText():src;
+    }
     else if(show&&tag.equals("rating")&&age.isEmpty())age=detail(p,"value");
     else if(show&&tag.equals("star-rating")&&score.isEmpty())score=detail(p,"value");
     else if(show&&tag.equals("video"))quality=detail(p,"quality");

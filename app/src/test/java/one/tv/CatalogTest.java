@@ -38,6 +38,15 @@ public class CatalogTest {
   assertEquals("https://example.org/thumb.png",programme.getImage());
  }
 
+ @Test public void fullGuideMatchesTerrestrialAliasAndHonoursArtworkSetting()throws Exception{
+  add(2,guide("Programa","https://example.org/thumb.png").replace(">Tele<",">Antena 3<"));
+  long start=Catalog.time("20261215113000 +0000"),end=Catalog.time("20261215133000 +0000");
+  String[] channel={"","A3 UHD","",""};
+  assertEquals("https://example.org/thumb.png",db.grid("tdt",channel,start,end).get(0).getImage());
+  db.prefs.edit().putBoolean("epg",false).commit();
+  assertEquals("",db.grid("tdt",channel,start,end).get(0).getImage());
+ }
+
  @Test public void mixAndRecover()throws Exception{
   String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
   String first=add(2,guide("Día","")),second=add(2,guide("Dia","photo"));

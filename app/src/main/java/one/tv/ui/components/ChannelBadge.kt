@@ -1,7 +1,6 @@
 package one.tv
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +22,7 @@ import one.tv.domain.models.Station
             if(logo!=null){
                 Image(logo.asImageBitmap(),station.name,Modifier.size(76.dp,36.dp))
             } else {
-                Box(Modifier.size(24.dp,16.dp).border(1.dp,Color.LightGray,RoundedCornerShape(2.dp)))
+                Spacer(Modifier.size(76.dp,36.dp))
             }
         } else bitmap?.let {
             Image(it.asImageBitmap(),null,Modifier.padding(end=8.dp).size(48.dp,30.dp)

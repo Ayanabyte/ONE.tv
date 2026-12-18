@@ -35,7 +35,9 @@ internal class FullGuide(
     private val dismiss: ()->Unit
 ){
     private val halfHour=30*60000L
-    private val duration=6*halfHour
+    private val tickCount=4
+    private val duration=tickCount*halfHour
+    private val rowHeight=39.dp
     private val opened=System.currentTimeMillis()
     private var start by mutableLongStateOf(opened/halfHour*halfHour)
     private var cursor by mutableLongStateOf(opened)
@@ -47,7 +49,7 @@ internal class FullGuide(
     private data class Page(val groups:List<ChannelGroup>,val start:Long,val rows:List<List<GridProgramme>>)
     private var page by mutableStateOf<Page?>(null)
     private var failed by mutableStateOf(false)
-    private val visibleCount get()=if(columns)4 else 6
+    private val visibleCount get()=if(columns)4 else 8
     private val visible get()=groups.drop(first).take(visibleCount)
     private val currentRows get()=page?.takeIf { it.groups==visible && it.start==start }?.rows.orEmpty()
     private val currentProgrammes get()=currentRows.getOrNull(index-first).orEmpty()
@@ -138,15 +140,29 @@ internal class FullGuide(
             failed=false
             if(batch.isNotEmpty()){
                 try {
-                    page=Page(batch,from,repository.guideRows(batch.map { it.preferred },from,from+duration))
+                    page=Page(batch,from,repository.guideRows(batch,from,from+duration))
                 } catch(_:android.database.SQLException){ failed=true }
             }
         }
         val selected=selected
-        val image by produceState<Bitmap?>(null,selected?.image){
+        val image by produceState<Bitmap?>(null,selected,selectedGroup){
             value=null
             val url=selected?.image.orEmpty()
-            if(url.isNotBlank())value=ImageStore.load(context,listOf(url),OnePreferences.sources(context).getBoolean("cache",true))
+            val prefs=OnePreferences.sources(context)
+            if(selected!=null && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
+                if(url.isNotBlank())value=ImageStore.load(context,listOf(url),prefs.getBoolean("cache",true))
+                if(value==null && prefs.getBoolean("fallback",true)){
+                    value=when(val broadcast=selectedGroup?.preferred){
+                        is Broadcast.Terrestrial -> logos.load(
+                            LogoKey(Medium.TDT,broadcast.channel.input,broadcast.channel.id.toString()),
+                            one.tv.domain.models.Station("",broadcast.name),darkBackground=true)
+                        is Broadcast.Internet -> logos.load(
+                            LogoKey(Medium.IPTV,broadcast.entry.source,broadcast.entry.channel.id),
+                            broadcast.entry.channel,darkBackground=true)
+                        null -> null
+                    }
+                }
+            }
         }
         val accent=Highlight.current
         Box(Modifier.fillMaxSize().background(Color.Black)){
@@ -159,7 +175,7 @@ internal class FullGuide(
                     Label("Guía TV",18)
                     Label(clock(now),16)
                 }
-                Row(Modifier.fillMaxWidth().height(144.dp).padding(top=8.dp,bottom=8.dp),
+                Row(Modifier.fillMaxWidth().height(130.dp).padding(top=8.dp,bottom=8.dp),
                     horizontalArrangement=Arrangement.spacedBy(24.dp)){
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
                         Label(selected?.title ?: selectedGroup?.preferred?.name ?: "Cargando canales…",27,Paper,true)
@@ -196,7 +212,7 @@ internal class FullGuide(
                 val date=remember(start){DateFormat.getDateInstance(DateFormat.SHORT).format(Date(start))}
                 Box(Modifier.height(30.dp),contentAlignment=Alignment.CenterStart){Label(date,12,Muted)}
                 batch.forEach { group ->
-                    Box(Modifier.fillMaxWidth().height(50.dp),contentAlignment=Alignment.Center){
+                    Box(Modifier.fillMaxWidth().height(rowHeight),contentAlignment=Alignment.Center){
                         Logo(group.preferred)
                     }
                 }
@@ -206,7 +222,7 @@ internal class FullGuide(
                 fun x(time:Long)=width*((time-start).toFloat()/duration).coerceIn(0f,1f)
                 Column{
                     Box(Modifier.fillMaxWidth().height(30.dp)){
-                        for(tick in 0..5){
+                        for(tick in 0 until tickCount){
                             val time=start+tick*halfHour
                             Box(Modifier.offset(x=x(time))){Label(clock(time),13,Muted)}
                         }
@@ -220,7 +236,7 @@ internal class FullGuide(
                                     .background(Surface,RoundedCornerShape(6.dp))
                                     .then(if(focus)Modifier.border(1.dp,accent,RoundedCornerShape(6.dp)) else Modifier)
                                     .padding(horizontal=10.dp),contentAlignment=Alignment.CenterStart){
-                                    Label(if(page==null && !failed)"Cargando…" else "Sin programación disponible",14,Muted)
+                                    Label(if(currentRows.isEmpty() && !failed)"Cargando…" else "Sin programación disponible",14,Muted)
                                 }
                             }
                             programmes.forEach { show ->
@@ -230,10 +246,11 @@ internal class FullGuide(
                                 val cell=(x(show.end)-x0-3.dp).coerceAtLeast(0.dp)
                                 if(cell>2.dp){
                                     Box(Modifier.offset(x=x0).width(cell).fillMaxHeight().padding(vertical=2.dp)
-                                        .background(if(focus)Color(0xff183139) else Surface,shape)
+                                        .background(if(now in show.start until show.end)Color(0xff1d353f) else Surface,shape)
                                         .then(if(focus)Modifier.border(1.dp,accent,shape) else Modifier)
-                                        .padding(horizontal=9.dp),contentAlignment=Alignment.CenterStart){
-                                        Label(show.title,16,Paper,focus)
+                                         .padding(horizontal=if(cell<65.dp)3.dp else 7.dp),contentAlignment=Alignment.CenterStart){
+                                        if(cell>=40.dp)Label(show.title,13,Paper,focus,2)
+                                        else if(cell>=15.dp)Label("…",12,Muted)
                                     }
                                 }
                             }
@@ -242,7 +259,7 @@ internal class FullGuide(
                 }
                 if(now in start until start+duration && batch.isNotEmpty()){
                     Box(Modifier.offset(x=x(now)).padding(top=27.dp).width(1.dp)
-                        .height((batch.size*50).dp).background(accent.copy(alpha=.75f)))
+                        .height(rowHeight*batch.size).background(accent.copy(alpha=.75f)))
                 }
             }
         }
@@ -261,7 +278,7 @@ internal class FullGuide(
                     shows.drop(offset).take(5).forEach { show ->
                         val focused=row+first==index && show==selected
                         val shape=RoundedCornerShape(6.dp)
-                        Column(Modifier.fillMaxWidth().background(Surface,shape)
+                        Column(Modifier.fillMaxWidth().background(if(now in show.start until show.end)Color(0xff1d353f) else Surface,shape)
                             .then(if(focused)Modifier.border(1.dp,accent,shape) else Modifier).padding(8.dp)){
                             Label(clock(show.start),12,Muted)
                             Label(show.title,15,Paper,focused,2)

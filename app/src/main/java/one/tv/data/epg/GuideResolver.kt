@@ -42,7 +42,7 @@ internal class GuideResolver(private val store:Catalog) {
 
     private fun matchTerrestrial(name:String,source:String):String {
         val exact=Catalog.norm(name)
-        val group=groupName(name)
+        val group=epgName(name)
         if(group.isEmpty())return ""
         val exactIds=mutableSetOf<String>()
         val groupIds=mutableSetOf<String>()
@@ -50,10 +50,23 @@ internal class GuideResolver(private val store:Catalog) {
             while(cursor.moveToNext()){
                 val display=cursor.getString(1).orEmpty()
                 if(Catalog.norm(display)==exact)exactIds.add(cursor.getString(0))
-                else if(groupName(display)==group)groupIds.add(cursor.getString(0))
+                else if(epgName(display)==group)groupIds.add(cursor.getString(0))
             }
         }
         return (if(exactIds.isNotEmpty())exactIds else groupIds).singleOrNull().orEmpty()
+    }
+
+    private fun epgName(name:String):String = when(val key=groupName(name)){
+        "a3","a3tv","antena3tv","a3uhd","antena3uhd" -> "antena3"
+        "t5","tele5","t5uhd","telecincouhd" -> "telecinco"
+        "la6","sexta","lasextauhd" -> "lasexta"
+        "tve1","la1tve","la1uhd","tveuhd" -> "la1"
+        "tve2","la2tve" -> "la2"
+        "2cat","la2cat","tve2cat","la2cataluna" -> "la2catalunya"
+        "tdp","tdpuhd","teledeporteuhd" -> "teledeporte"
+        "fdf","factoriaficcion" -> "factoriadeficcion"
+        "tve24h","rtve24h","canal24h","canal24horas","24horas" -> "24h"
+        else -> key
     }
 
     private fun compatible(base:Array<String>,other:Array<String>):Boolean {
@@ -68,8 +81,8 @@ internal class GuideResolver(private val store:Catalog) {
     }
     fun grid(list:String,ch:Array<String>,start:Long,end:Long):List<GridProgramme>{
         val ids=mutableMapOf<String,String>()
-        val decorated=mutableMapOf<Pair<String,Int>,List<Array<String>>>()
-        fun rows(source:String,field:Int):List<Array<String>> = decorated.getOrPut(source to field){
+        val decorated=mutableMapOf<String,List<Array<String>>>()
+        fun rows(source:String):List<Array<String>> = decorated.getOrPut(source){
             val id=ids.getOrPut(source){match(list,ch,source)}
             if(id.isEmpty()) emptyList() else store.rows(
                 """SELECT p.a,p.b,p.title,p.description,p.image,p.uid,
@@ -80,17 +93,17 @@ internal class GuideResolver(private val store:Catalog) {
         }
         val schedule=mutableListOf<Array<String>>()
         for(source in ranked(list,0)){
-            for(row in rows(source,0)){
+            for(row in rows(source)){
                 if(schedule.none { it[0].toLong()<row[1].toLong() && it[1].toLong()>row[0].toLong() })
                     schedule.add(row)
             }
         }
         val descriptions=ranked(list,1)
-        val images=if(store.flag("images")&&store.flag("guide"))ranked(list,2) else emptyList()
+        val images=if(store.flag("images")&&store.flag("epg"))ranked(list,2) else emptyList()
         return schedule.sortedBy { it[0].toLong() }.map { row ->
             fun enrichment(field:Int, sources:List<String>):String {
                 for(source in sources){
-                    val match=rows(source,field).singleOrNull { compatible(row,it) } ?: continue
+                    val match=rows(source).singleOrNull { compatible(row,it) } ?: continue
                     if(match[field+2].isNotBlank())return match[field+2]
                 }
                 return ""

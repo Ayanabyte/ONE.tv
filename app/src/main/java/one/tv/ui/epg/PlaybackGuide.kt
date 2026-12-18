@@ -7,6 +7,9 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,6 +49,8 @@ internal class PlaybackGuide(
         fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss)
     }
 
+    private var synopsisScroll:ScrollState?=null
+
     fun startOpacityEdit() { editingOpacity = true }
 
     fun view() = ComposeView(context).apply {
@@ -78,7 +83,12 @@ internal class PlaybackGuide(
             return true
         }
         when (code) {
-            KeyEvent.KEYCODE_DPAD_UP -> if (event.repeatCount == 0) editingOpacity = true
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                val scroll=synopsisScroll
+                if(scroll!=null && scroll.canScrollBackward){
+                    scroll.dispatchRawDelta(-48f)
+                } else if(event.repeatCount==0) editingOpacity=true
+            }
             KeyEvent.KEYCODE_DPAD_LEFT -> index = (index - 1).coerceAtLeast(0)
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (index < groups.lastIndex) index++
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if(event.repeatCount==0) {
@@ -88,7 +98,13 @@ internal class PlaybackGuide(
                     if(group.broadcasts.none(playing)) tune(group.preferred)
                 }
             }
-            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_DOWN -> if(event.repeatCount==0) dismiss()
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                val scroll=synopsisScroll
+                if(scroll!=null && scroll.maxValue>0 && scroll.maxValue!=Int.MAX_VALUE)
+                    scroll.dispatchRawDelta(48f)
+                else if(event.repeatCount==0) dismiss()
+            }
+            KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0) dismiss()
         }
         return true
     }
@@ -137,6 +153,11 @@ internal class PlaybackGuide(
                 delay(30000)
             }
         }
+        val synopsis=key(channel,schedule?.current?.start){ rememberScrollState() }
+        DisposableEffect(synopsis){
+            synopsisScroll=synopsis
+            onDispose { if(synopsisScroll===synopsis)synopsisScroll=null }
+        }
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter){
             Column(Modifier.fillMaxWidth()){
                 Row(Modifier.fillMaxWidth().background(Color.Black).padding(horizontal=34.dp,vertical=8.dp),
@@ -144,7 +165,7 @@ internal class PlaybackGuide(
                     for(i in maxOf(0,index-2)..minOf(groups.lastIndex,index+2)){
                         val item=groups[i].preferred
                         val focusBorder = if(i==index) Modifier.border(1.dp,Accent) else Modifier
-                        Box(Modifier.weight(1f).height(54.dp).then(focusBorder),
+                        key(groups[i].key){ Box(Modifier.weight(1f).height(54.dp).then(focusBorder),
                             contentAlignment=Alignment.Center){
                             when(item){
                                 is Broadcast.Terrestrial -> ChannelBadge(logos,item.channel,guide=true)
@@ -153,7 +174,7 @@ internal class PlaybackGuide(
                                     ChannelBadge(logos,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel,guide=true)
                                 }
                             }
-                        }
+                        } }
                     }
                 }
                 if(editingOpacity){
@@ -166,8 +187,8 @@ internal class PlaybackGuide(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=panelOpacity/100f))
-                    .padding(horizontal=34.dp,vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                Row(Modifier.fillMaxWidth().height(132.dp).background(Color.Black.copy(alpha=panelOpacity/100f))
+                    .padding(horizontal=34.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
                     Programme("Anterior",schedule?.previous,Modifier.weight(1f))
                     Column(Modifier.weight(2f)){
                         Programme("Ahora",schedule?.current,Modifier.fillMaxWidth())
@@ -176,8 +197,8 @@ internal class PlaybackGuide(
                             Box(Modifier.padding(top=6.dp).fillMaxWidth().height(3.dp).background(Color.DarkGray)){
                                 Box(Modifier.fillMaxWidth(progress).height(3.dp).background(Accent))
                             }
-                            if(show.description.isNotBlank()) Box(Modifier.padding(top=8.dp)){
-                                Label(show.description,15,Paper,false,2)
+                            if(show.description.isNotBlank()) Box(Modifier.padding(top=5.dp).weight(1f,false).verticalScroll(synopsis)){
+                                Label(show.description,14,Paper,false,Int.MAX_VALUE)
                             }
                         }
                     }

@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.drop
 import one.tv.domain.models.*
 import one.tv.system.preferences.OnePreferences
 import one.tv.ui.components.*
@@ -76,6 +77,9 @@ class SourceScreen:ComponentActivity(){
             }
         }
         render(0)
+        if(kind==2) lifecycleScope.launch {
+            ManualGuideRefresh.running.drop(1).collect { render() }
+        }
     }
     override fun onSaveInstanceState(out:Bundle){
         out.putString("id",pendingId);out.putString("name",pendingName)
@@ -156,7 +160,11 @@ class SourceScreen:ComponentActivity(){
         return Panel(s.name,buildList {
             add(toggle("Activada","on$id"))
             if(s.url.isNotBlank()){
-                add(Option("Actualizar ahora"){save(id,s.name,s.url)})
+                val refreshing=kind==2 && id in ManualGuideRefresh.running.value
+                add(Option(if(refreshing)"Actualizando en segundo plano" else "Actualizar ahora",action={
+                    if(kind==2)ManualGuideRefresh.enqueue(this@SourceScreen,id,s.url)
+                    else save(id,s.name,s.url)
+                }))
                 val hours=listOf(0,1,6,12,24,48)
                 val labels=hours.map { if(it==0)"Manual" else "$it h" }
                 val current=hours.indexOf(prefs.getInt("hours$id",24))

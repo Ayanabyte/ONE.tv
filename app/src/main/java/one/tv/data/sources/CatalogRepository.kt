@@ -41,10 +41,12 @@ internal class CatalogRepository(context:Context):MediaRepository {
             .firstOrNull()?.let { Entry(source,it[5],Station(it[0],it[1],it[2],it[3]),it[4]) }
     }
 
-    suspend fun guideRows(channels:List<Broadcast>,start:Long,end:Long)=io {
-        channels.map { channel ->
-            val (list,station)=channel.guideStation()
-            grid(list,station,start,end)
+    suspend fun guideRows(channels:List<ChannelGroup>,start:Long,end:Long)=io {
+        channels.map { group ->
+            group.broadcasts.firstNotNullOfOrNull { channel ->
+                val (list,station)=channel.guideStation()
+                grid(list,station,start,end).takeIf { it.isNotEmpty() }
+            }.orEmpty()
         }
     }
 
