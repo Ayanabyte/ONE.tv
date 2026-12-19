@@ -18,6 +18,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -49,9 +53,9 @@ internal class FullGuide(
     private val duration=tickCount*halfHour
     private val rowHeight=38.dp
     private val channelWidth=96.dp
-    private val background=Color(0xff080b10)
-    private val block=Color(0xff171e28)
-    private val liveBlock=Color(0xff253847)
+    private val background=Color.Black
+    private val block=Color(0xff0d0d0d)
+    private val liveBlock=Color(0xff191919)
     private val nowRed=Color(0xffff484b)
     private val amber=Color(0xffffc45c)
     private var detailScroll:ScrollState?=null
@@ -209,7 +213,19 @@ internal class FullGuide(
             ProgrammeDetail(selected,group,image,now,accent)
             return
         }
-        Column(Modifier.fillMaxSize().padding(horizontal=20.dp,vertical=10.dp)){
+        var windowOrigin by remember { mutableStateOf(Offset.Zero) }
+        var videoBounds by remember { mutableStateOf<Rect?>(null) }
+        Column(Modifier.fillMaxSize()
+            .onGloballyPositioned { windowOrigin=it.positionInWindow() }
+            .drawBehind {
+                val slot=videoBounds
+                if(slot==null) drawRect(Color.Black)
+                else clipRect(
+                    slot.left-windowOrigin.x,slot.top-windowOrigin.y,
+                    slot.right-windowOrigin.x,slot.bottom-windowOrigin.y,ClipOp.Difference
+                ){ drawRect(Color.Black) }
+            }
+            .padding(horizontal=20.dp,vertical=10.dp)){
             Row(Modifier.fillMaxWidth().height(174.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f).fillMaxHeight().background(background).padding(start=10.dp,top=4.dp,end=16.dp),
                     verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -235,7 +251,11 @@ internal class FullGuide(
                         val position=coordinates.positionInWindow()
                         val left=position.x.roundToInt()
                         val top=position.y.roundToInt()
-                        preview(Rect(left,top,left+coordinates.size.width,top+coordinates.size.height))
+                        val bounds=Rect(left,top,left+coordinates.size.width,top+coordinates.size.height)
+                        if(videoBounds!=bounds){
+                            videoBounds=bounds
+                            preview(bounds)
+                        }
                     })
                 }
                 DisposableEffect(Unit){ onDispose { preview(null) } }
