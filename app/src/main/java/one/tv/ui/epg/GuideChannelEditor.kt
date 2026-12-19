@@ -25,7 +25,8 @@ import one.tv.ui.theme.*
 internal class GuideChannelEditor(
     private val context:Context,
     private val repository:CatalogRepository,
-    private val changed:(Broadcast)->Unit
+    private val changed:(Broadcast)->Unit,
+    private val startBatch:()->Unit
 ){
     private val prefs=OnePreferences.sources(context)
     private val logos=LogoRepository(context)
@@ -45,7 +46,8 @@ internal class GuideChannelEditor(
             is Broadcast.Internet -> LogoKey(Medium.IPTV,channel.entry.source,channel.entry.channel.id)
         }
         page=Page(group.name,listOf(
-            Action("Asignar EPG"){ epg(channel) },
+            Action("Buscar EPG"){ searchEpg(channel) },
+            Action("Buscar EPG por lotes"){ close();startBatch() },
             Action("Elegir logo"){ logoPicker(channel,key,"") },
             Action("Cambiar nombre"){
                 val input=EditText(context).apply { setSingleLine();setText(group.name);selectAll() }
@@ -142,27 +144,23 @@ internal class GuideChannelEditor(
         finish(group.preferred)
     }
 
-    private fun epg(channel:Broadcast){
-        val (list,station)=channel.guideStation()
-        showQuery("Fuentes EPG"){
-            val sources=repository.sources(2).filter { prefs.getBoolean("on"+it.id,true) }
-            sources.map { source ->
-                Action(source.name){
-                    val key="map/$list/${source.id}/${station[0]}"
-                    showQuery(source.name){
-                        listOf(Action("Asignación automática"){
-                            prefs.edit().remove(key).apply();finish(channel)
-                        },Action("Sin asociación con esta fuente"){
-                            prefs.edit().putString(key,"-").apply();finish(channel)
-                        })+repository.stations(source.id).map { station ->
-                            Action(station.name){
-                                prefs.edit().putString(key,station.id).apply();finish(channel)
-                            }
+
+    private fun searchEpg(channel:Broadcast){
+        val input=EditText(context).apply { setSingleLine();setText(channel.name);selectAll() }
+        AlertDialog.Builder(context).setTitle("Buscar en todos los EPG").setView(input)
+            .setNegativeButton("Cancelar",null)
+            .setPositiveButton("Buscar"){ _,_ ->
+                val query=input.text.toString().trim()
+                if(query.isNotBlank())showQuery("EPG · $query"){
+                    val (list,station)=channel.guideStation()
+                    repository.searchGuide(query).map { hit ->
+                        Action("${hit.name} · ${hit.sourceName}"){
+                            prefs.edit().putString("map/$list/${hit.source}/${station[0]}",hit.id).apply()
+                            finish(channel)
                         }
                     }
                 }
-            }
-        }
+            }.show()
     }
 
     private fun showPage(title:String,options:List<Action>){
@@ -211,7 +209,7 @@ internal class GuideChannelEditor(
                 load=null
             }
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.30f))){
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.30f)),contentAlignment=Alignment.CenterEnd){
             Column(Modifier.fillMaxHeight().width(302.dp).background(Color.Black).padding(18.dp)){
                 Label("Editar canal",15,Highlight.current,true)
                 Spacer(Modifier.height(6.dp))

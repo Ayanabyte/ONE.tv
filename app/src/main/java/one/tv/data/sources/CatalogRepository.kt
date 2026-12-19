@@ -6,6 +6,8 @@ import one.tv.domain.models.*
 import one.tv.domain.repositories.MediaRepository
 
 // Keep the Java package bridge until SQLite and the streaming parsers can be split safely.
+internal data class GuideSearchHit(val source:String,val sourceName:String,val id:String,val name:String)
+
 internal class CatalogRepository(context:Context):MediaRepository {
     private val app=context.applicationContext
     internal val store by lazy { Catalog.open(app) }
@@ -41,6 +43,44 @@ internal class CatalogRepository(context:Context):MediaRepository {
             .firstOrNull()?.let { Entry(source,it[5],Station(it[0],it[1],it[2],it[3]),it[4]) }
     }
 
+
+    private fun Catalog.guideCandidates():List<GuideSearchHit>{
+        val names=rows("SELECT id,name FROM sources WHERE k=2").associate { it[0] to it[1] }
+        return order(2,-1).flatMap { source ->
+            rows("SELECT id,name FROM channels WHERE s=? ORDER BY name,id",source).map {
+                GuideSearchHit(source,names[source].orEmpty(),it[0],it[1])
+            }
+        }
+    }
+
+    suspend fun searchGuide(text:String):List<GuideSearchHit> = io {
+        val wanted=Catalog.norm(text)
+        if(wanted.isBlank())emptyList()
+        else guideCandidates().asSequence().filter {
+            Catalog.norm(it.name).contains(wanted) || Catalog.norm(it.id).contains(wanted)
+        }.sortedBy { Catalog.norm(it.name)!=wanted }.take(250).toList()
+    }
+
+    suspend fun autoAssignGuide(group:ChannelGroup):Int=io {
+        val broadcast=group.preferred
+        val (list,station)=broadcast.guideStation()
+        val names=group.broadcasts.map { guideChannelName(it.name) }.filter(String::isNotBlank).toSet()
+        val displayNames=group.broadcasts.map { Catalog.norm(it.name) }.filter(String::isNotBlank).toSet()
+        val edit=prefs.edit()
+        var count=0
+        for((source,candidates) in guideCandidates().groupBy { it.source }){
+            val key="map/$list/$source/${station[0]}"
+            if(!prefs.getString(key,"").isNullOrEmpty())continue
+            val exact=candidates.filter { Catalog.norm(it.name) in displayNames }
+            val byId=if(broadcast is Broadcast.Internet)candidates.firstOrNull { it.id==station[0] } else null
+            val matched=byId ?: (if(exact.isNotEmpty())exact else
+                candidates.filter { guideChannelName(it.name) in names }).singleOrNull() ?: continue
+            edit.putString(key,matched.id)
+            count++
+        }
+        edit.apply()
+        count
+    }
 
     suspend fun guideRows(channels:List<ChannelGroup>,start:Long,end:Long)=io {
         val now=System.currentTimeMillis()

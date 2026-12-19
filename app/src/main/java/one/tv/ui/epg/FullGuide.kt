@@ -66,7 +66,9 @@ internal class FullGuide(
     private var cursor by mutableLongStateOf(opened)
     private var index by mutableIntStateOf(0)
     private var first by mutableIntStateOf(0)
-    private val editor=GuideChannelEditor(context,repository,edited)
+    private var batchMode by mutableStateOf(false)
+    private var batchRequest by mutableStateOf<ChannelGroup?>(null)
+    private val editor=GuideChannelEditor(context,repository,edited){batchMode=true}
     private var editRevision by mutableIntStateOf(0)
     private var confirmHeld=false
     private var details by mutableStateOf(false)
@@ -123,7 +125,9 @@ internal class FullGuide(
             confirmHeld=false
             if(!event.isCanceled){
                 if(event.eventTime-event.downTime>=500L)selectedGroup?.let { editor.show(it,groups) }
-                else if(selected!=null)details=true
+                else if(batchMode){
+                    if(batchRequest==null)batchRequest=selectedGroup
+                } else if(selected!=null)details=true
             }
             return true
         }
@@ -139,7 +143,11 @@ internal class FullGuide(
             return true
         }
         when(code){
-            KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0)dismiss()
+            KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0){
+                if(batchMode){
+                    batchMode=false
+                }else dismiss()
+            }
             KeyEvent.KEYCODE_DPAD_UP -> if(columns)time(-1) else channel(-1)
             KeyEvent.KEYCODE_DPAD_DOWN -> if(columns)time(1) else channel(1)
             KeyEvent.KEYCODE_DPAD_LEFT -> if(columns)channel(-1) else time(-1)
@@ -184,6 +192,21 @@ internal class FullGuide(
     private data class Artwork(val bitmap:Bitmap,val programme:Boolean)
 
     @Composable fun Screen(){
+        val assignment=batchRequest
+        LaunchedEffect(assignment){
+            if(assignment!=null){
+                val count=try { repository.autoAssignGuide(assignment) }catch(_:android.database.SQLException){ -1 }
+                if(count>0)edited(assignment.preferred)
+                val message=when {
+                    count>0 -> "${assignment.name} · $count fuentes asociadas"
+                    count==0 -> "${assignment.name} · Sin coincidencia nueva y única"
+                    else -> "No se pudo consultar el EPG"
+                }
+                android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_SHORT).show()
+                if(batchMode)channel(1)
+                batchRequest=null
+            }
+        }
         val batch=visible
         val from=start
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -309,6 +332,11 @@ internal class FullGuide(
             Box(Modifier.fillMaxWidth().weight(1f).background(background)){
                 if(columns)Columns(batch,now,accent)
                 else Timeline(batch,now,accent)
+            }
+        }
+        if(batchMode){
+            Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).background(Color.Black).padding(8.dp)){
+                Label(if(batchRequest==null)"Por lotes · OK Buscar y bajar · Atrás Salir" else "Buscando EPG…",13,Paper)
             }
         }
         editor.Content()

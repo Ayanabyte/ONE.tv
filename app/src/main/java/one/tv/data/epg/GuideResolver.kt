@@ -73,6 +73,16 @@ internal class GuideResolver(private val store:Catalog) {
     private val colourTag=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
     private fun plain(value:String)=colourTag.replace(value,"").trim()
 
+    private fun rankedChannel(list:String,field:Int,station:Array<String>):List<String>{
+        val linked=order(2,field).filter { source ->
+            prefsMapping(list,source,station[0]).let { it.isNotBlank() && it!="-" }
+        }
+        return (linked+ranked(list,field)).distinct()
+    }
+
+    private fun prefsMapping(list:String,source:String,id:String)=
+        store.prefs.getString("map/$list/$source/$id","").orEmpty()
+
     private fun compatible(base:Array<String>,other:Array<String>):Boolean {
         val title=Catalog.norm(plain(base[2]))
         if(title.isEmpty() || Catalog.norm(plain(other[2]))!=title)return false
@@ -98,14 +108,14 @@ internal class GuideResolver(private val store:Catalog) {
                 source,id,end.toString(),start.toString())
         }
         val schedule=mutableListOf<Array<String>>()
-        for(source in ranked(list,0)){
+        for(source in rankedChannel(list,0,ch)){
             for(row in rows(source)){
                 if(schedule.none { it[0].toLong()<row[1].toLong() && it[1].toLong()>row[0].toLong() })
                     schedule.add(row)
             }
         }
-        val descriptions=ranked(list,1)
-        val images=if(store.flag("images")&&store.flag("epg"))ranked(list,2) else emptyList()
+        val descriptions=rankedChannel(list,1,ch)
+        val images=if(store.flag("images")&&store.flag("epg"))rankedChannel(list,2,ch) else emptyList()
         return schedule.sortedBy { it[0].toLong() }.map { row ->
             fun enrichment(field:Int, sources:List<String>):String {
                 for(source in sources){
@@ -126,7 +136,7 @@ internal class GuideResolver(private val store:Catalog) {
         for(field in 0..3){
             if(field in 1..2 && result[0].isBlank())continue
             if(field==2 && !store.flag("images"))continue
-            for(source in ranked(list,field)){
+            for(source in rankedChannel(list,field,ch)){
                 val id=ids.getOrPut(source){match(list,ch,source)}
                 if(id.isEmpty())continue
                 if(field==3){
