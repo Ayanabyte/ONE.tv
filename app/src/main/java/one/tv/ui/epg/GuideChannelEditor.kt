@@ -5,6 +5,10 @@ import android.content.Context
 import android.view.KeyEvent
 import android.widget.EditText
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import one.tv.data.cache.ImageStore
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,7 +28,8 @@ internal class GuideChannelEditor(
     private val changed:(Broadcast)->Unit
 ){
     private val prefs=OnePreferences.sources(context)
-    private data class Action(val title:String,val run:()->Unit)
+    private val logos=LogoRepository(context)
+    private data class Action(val title:String,val imageUrl:String?=null,val run:()->Unit)
     private data class Page(val title:String,val actions:List<Action>,val index:Int)
     private val history=ArrayDeque<Page>()
     private var page by mutableStateOf<Page?>(null)
@@ -41,15 +46,7 @@ internal class GuideChannelEditor(
         }
         page=Page(group.name,listOf(
             Action("Asignar EPG"){ epg(channel) },
-            Action("Elegir logo"){
-                showPage("Origen del logotipo",listOf(
-                    "Automático" to null,"OneTV-Assets" to Origin.ASSETS,
-                    "EPG" to Origin.GUIDE,"Lista IPTV" to Origin.PLAYLIST
-                ).map { (label,origin)->Action(label){
-                    prefs.edit().putString("editor.logo/"+key.pref(),origin?.name).apply()
-                    finish(channel)
-                } })
-            },
+            Action("Elegir logo"){ logoPicker(channel,key,"") },
             Action("Cambiar nombre"){
                 val input=EditText(context).apply { setSingleLine();setText(group.name);selectAll() }
                 AlertDialog.Builder(context).setTitle("Nombre del canal").setView(input)
@@ -94,6 +91,45 @@ internal class GuideChannelEditor(
             },
             Action("Cerrar editor"){close()}
         ),0)
+    }
+
+    private fun logoPicker(channel:Broadcast,key:LogoKey,query:String){
+        showQuery(if(query.isBlank()) "Elegir logo" else "Logos · $query"){
+            val entries=withContext(kotlinx.coroutines.Dispatchers.IO){
+                context.assets.open("channel-logo-picker.tsv").bufferedReader().useLines { lines ->
+                    lines.map { it.substringBefore('\t') to it.substringAfter('\t') }.toList()
+                }
+            }
+            val needle=Catalog.norm(query)
+            val name=guideChannelName(channel.name)
+            val actions=entries.filter { (label,path) ->
+                needle.isEmpty() || Catalog.norm(label).contains(needle) || Catalog.norm(path).contains(needle)
+            }.sortedWith(compareBy<Pair<String,String>> {
+                val asset=Catalog.norm(it.first)
+                if(name.isNotEmpty() && (asset.contains(name) || name.contains(asset))) 0 else 1
+            }.thenBy { it.first })
+            val current=prefs.getString(key.pref(),"")
+            listOf(
+                Action("Buscar logo"){
+                    val field=EditText(context).apply { setSingleLine();setText(query);selectAll() }
+                    AlertDialog.Builder(context).setTitle("Buscar logo").setView(field)
+                        .setNegativeButton("Cancelar",null)
+                        .setPositiveButton("Buscar"){ _,_ -> logoPicker(channel,key,field.text.toString().trim()) }.show()
+                },
+                Action("Volver al logo automático"){
+                    logos.assign(key,null)
+                    prefs.edit().remove("editor.logo/"+key.pref()).apply()
+                    finish(channel)
+                }
+            )+actions.map { (label,path) ->
+                val url="https://raw.githubusercontent.com/Ayanabyte/OneTV-Assets/main/"+android.net.Uri.encode(path,"/")
+                Action(if(url==current) "✓ $label" else label,url){
+                    logos.assign(key,url)
+                    prefs.edit().remove("editor.logo/"+key.pref()).apply()
+                    finish(channel)
+                }
+            }
+        }
     }
 
     private fun move(group:ChannelGroup,groups:List<ChannelGroup>,step:Int){
@@ -190,9 +226,17 @@ internal class GuideChannelEditor(
                     LazyColumn(state=state,verticalArrangement=Arrangement.spacedBy(4.dp)){
                         itemsIndexed(current.actions){i,action ->
                             val selected=i==current.index
-                            Box(Modifier.fillMaxWidth().height(35.dp)
+                            Row(Modifier.fillMaxWidth().height(41.dp)
                                 .background(if(selected)Highlight.current else Color(0xff141414)).padding(horizontal=10.dp),
-                                contentAlignment=Alignment.CenterStart){
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                action.imageUrl?.let { url ->
+                                    val bitmap by produceState<android.graphics.Bitmap?>(null,url){
+                                        value=ImageStore.load(context,listOf(url),true)
+                                    }
+                                    Box(Modifier.size(48.dp,30.dp).background(Color.Black),contentAlignment=Alignment.Center){
+                                        bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize()) }
+                                    }
+                                }
                                 Label(action.title,15,if(selected)Color.Black else Paper,selected)
                             }
                         }

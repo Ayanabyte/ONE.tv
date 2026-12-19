@@ -142,7 +142,7 @@ internal class ChannelLogos(context:Context){
         return repo.programme(key,LogoSources(),show,"player")
             ?: if(repo.playerFallback())load(key,ch) else null
     }
-    private data class LogoMemoryKey(val key:LogoKey,val station:Station,val dark:Boolean,val source:String?,val revision:Int)
+    private data class LogoMemoryKey(val key:LogoKey,val station:Station,val dark:Boolean,val source:String?,val manual:String?,val revision:Int)
     private val preferences=one.tv.system.preferences.OnePreferences.sources(app)
     private val memory=object:android.util.LruCache<LogoMemoryKey,android.graphics.Bitmap>(10*1024*1024){
         override fun sizeOf(key:LogoMemoryKey,value:android.graphics.Bitmap)=value.allocationByteCount
@@ -150,7 +150,7 @@ internal class ChannelLogos(context:Context){
     private var logoRevision=0
     fun invalidateLogos(){ logoRevision++;memory.evictAll() }
     private fun memoryKey(key:LogoKey,ch:Station,dark:Boolean)=
-        LogoMemoryKey(key,ch,dark,preferences.getString("editor.logo/"+key.pref(),null),logoRevision)
+        LogoMemoryKey(key,ch,dark,preferences.getString("editor.logo/"+key.pref(),null),preferences.getString(key.pref(),null),logoRevision)
     fun cachedLogo(key:LogoKey,ch:Station,dark:Boolean)=memory.get(memoryKey(key,ch,dark))
 
     suspend fun load(key:LogoKey,ch:Station,darkBackground:Boolean=false)=withContext(Dispatchers.IO){
@@ -166,7 +166,7 @@ internal class ChannelLogos(context:Context){
                 else -> 2
             } }
         } else origins
-        for(origin in (listOfNotNull(preferred)+order).distinct()){
+        for(origin in (listOf(Origin.MANUAL)+listOfNotNull(preferred)+order).distinct()){
             ensureActive()
             if(origin==Origin.CUSTOM)continue
             try {
