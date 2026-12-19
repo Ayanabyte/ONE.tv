@@ -340,7 +340,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void openPlaybackGuide(boolean editOpacity, boolean full) {
         playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
         if (editOpacity) playbackGuide.startOpacityEdit();
-        if (full) playbackGuide.startFullGuide();
+        if (full) playbackGuide.startTdtFullGuide(this);
         main.removeCallbacks(hideHud);
         hud.setVisibility(View.GONE);
         overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -349,9 +349,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         overlay.bringToFront();
     }
 
+    void positionGuideVideo(android.graphics.Rect bounds) {
+        if (tv == null) return;
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -1);
+        if (bounds != null && !bounds.isEmpty()) {
+            int[] origin = new int[2];
+            root.getLocationInWindow(origin);
+            params.width = bounds.width();
+            params.height = bounds.height();
+            params.leftMargin = bounds.left - origin[0];
+            params.topMargin = bounds.top - origin[1];
+        }
+        FrameLayout.LayoutParams old = (FrameLayout.LayoutParams) tv.getLayoutParams();
+        if (old.width != params.width || old.height != params.height ||
+                old.leftMargin != params.leftMargin || old.topMargin != params.topMargin) {
+            tv.setLayoutParams(params);
+        }
+    }
+
     void closePlaybackGuide() {
         if (playbackGuide == null) return;
         playbackGuide = null;
+        positionGuideVideo(null);
         overlay.removeAllViews();
         overlay.setVisibility(View.GONE);
         root.requestFocus();

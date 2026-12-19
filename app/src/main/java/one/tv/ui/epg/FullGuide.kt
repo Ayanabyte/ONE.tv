@@ -2,6 +2,7 @@ package one.tv
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.KeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -21,6 +22,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import one.tv.data.cache.ImageStore
@@ -37,7 +41,8 @@ internal class FullGuide(
     private val logos: ChannelLogos,
     private val playing: (Broadcast)->Boolean,
     private val tune: (Broadcast)->Unit,
-    private val dismiss: ()->Unit
+    private val dismiss: ()->Unit,
+    private val preview: (Rect?)->Unit
 ){
     private val halfHour=30*60000L
     private val tickCount=4
@@ -204,10 +209,9 @@ internal class FullGuide(
             ProgrammeDetail(selected,group,image,now,accent)
             return
         }
-        Column(Modifier.fillMaxSize().background(background).padding(horizontal=20.dp,vertical=10.dp)){
-            Box(Modifier.fillMaxWidth().height(174.dp)){
-                ProgrammeBackdrop(image,full=false)
-                Column(Modifier.fillMaxHeight().fillMaxWidth(.65f).padding(start=10.dp,top=4.dp,end=18.dp),
+        Column(Modifier.fillMaxSize().padding(horizontal=20.dp,vertical=10.dp)){
+            Row(Modifier.fillMaxWidth().height(174.dp),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f).fillMaxHeight().background(background).padding(start=10.dp,top=4.dp,end=16.dp),
                     verticalArrangement=Arrangement.spacedBy(4.dp)){
                     if(selected!=null){
                         ProgrammeHeading(selected,group?.preferred?.name.orEmpty(),now,full=false)
@@ -220,9 +224,26 @@ internal class FullGuide(
                         },14,Muted)
                     }
                 }
+                Box(Modifier.width(108.dp).fillMaxHeight().background(background).padding(7.dp),
+                    contentAlignment=Alignment.Center){
+                    image?.let { Image(it.bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
+                }
+                Column(Modifier.width(258.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    val liveChannel=groups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) }?.name.orEmpty()
+                    Label(listOf("EN DIRECTO",liveChannel).filter(String::isNotBlank).joinToString(" · "),11,Muted,true)
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).onGloballyPositioned { coordinates ->
+                        val position=coordinates.positionInWindow()
+                        val left=position.x.roundToInt()
+                        val top=position.y.roundToInt()
+                        preview(Rect(left,top,left+coordinates.size.width,top+coordinates.size.height))
+                    })
+                }
+                DisposableEffect(Unit){ onDispose { preview(null) } }
             }
-            if(columns)Columns(batch,now,accent)
-            else Timeline(batch,now,accent)
+            Box(Modifier.fillMaxWidth().weight(1f).background(background)){
+                if(columns)Columns(batch,now,accent)
+                else Timeline(batch,now,accent)
+            }
         }
     }
 
@@ -231,7 +252,7 @@ internal class FullGuide(
         Box(Modifier.fillMaxSize()){
             if(artwork.programme){
                 Image(artwork.bitmap.asImageBitmap(),null,Modifier.fillMaxHeight().fillMaxWidth(.70f)
-                    .align(Alignment.CenterEnd),contentScale=ContentScale.Crop)
+                    .align(Alignment.CenterEnd),contentScale=ContentScale.Fit)
                 Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                     0f to background,.30f to background,.54f to background.copy(alpha=.78f),
                     .82f to background.copy(alpha=.12f),1f to Color.Transparent)))

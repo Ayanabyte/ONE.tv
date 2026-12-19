@@ -34,6 +34,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
@@ -70,6 +75,7 @@ class StreamActivity : ComponentActivity() {
         }
     }
 
+    private var previewBounds by mutableStateOf<android.graphics.Rect?>(null)
     private var playbackGuide by mutableStateOf<PlaybackGuide?>(null)
     private val guideKeys=mutableSetOf<Int>()
 
@@ -111,9 +117,9 @@ class StreamActivity : ComponentActivity() {
                     finish()
                 }
             }
-        },{playbackGuide=null})
+        },{playbackGuide=null; previewBounds=null})
         if(editOpacity) playbackGuide?.startOpacityEdit()
-        if(full) playbackGuide?.startFullGuide()
+        if(full) playbackGuide?.startFullGuide { previewBounds=it }
     }
 
     private val directSource by lazy { intent.getStringExtra("liveSource") }
@@ -151,6 +157,7 @@ class StreamActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); resumed=true }
     override fun onPause() {
         playbackGuide=null
+        previewBounds=null
         guideKeys.clear()
         resumed=false
         engine?.let {
@@ -293,7 +300,16 @@ class StreamActivity : ComponentActivity() {
                     delay(60000)
                 }
             }
-            Box(Modifier.fillMaxSize()) {
+            var origin by remember { mutableStateOf(IntOffset.Zero) }
+            val bounds=previewBounds
+            val videoModifier=if(bounds==null)Modifier.fillMaxSize() else with(LocalDensity.current){
+                Modifier.offset { IntOffset(bounds.left-origin.x,bounds.top-origin.y) }
+                    .requiredSize(bounds.width().toDp(),bounds.height().toDp())
+            }
+            Box(Modifier.fillMaxSize().onGloballyPositioned {
+                val point=it.positionInWindow()
+                origin=IntOffset(point.x.roundToInt(),point.y.roundToInt())
+            }) {
                 AndroidView(factory={ ctx ->
                     PlayerView(ctx).apply {
                         this.player=player
@@ -302,7 +318,7 @@ class StreamActivity : ComponentActivity() {
                         controllerShowTimeoutMs=4000
                         requestFocus()
                     }
-                },modifier=Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
+                },modifier=videoModifier.focusRequester(focus).onPreviewKeyEvent { event ->
                     val key=event.nativeKeyEvent
                     when(key.keyCode) {
                         KeyEvent.KEYCODE_BACK -> {
@@ -326,8 +342,8 @@ class StreamActivity : ComponentActivity() {
                         }
                         else -> false
                     }
-                },onReset=null,onRelease={it.player=null},update={})
-                if(visible || status.isNotEmpty() || section=="Música") {
+                },onReset=null,onRelease={it.player=null},update={ it.useController=bounds==null })
+                if(bounds==null && (visible || status.isNotEmpty() || section=="Música")) {
                     Row(Modifier.fillMaxWidth().align(Alignment.TopStart).background(Color(0xE6101418)),
                         verticalAlignment=Alignment.CenterVertically) {
                         artwork?.let { Image(it.asImageBitmap(),null,Modifier.size(110.dp,64.dp)) }

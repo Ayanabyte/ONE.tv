@@ -49,10 +49,11 @@ public class CatalogTest {
  }
 
  @Test public void fullGuideMatchesTerrestrialAliasAndHonoursArtworkSetting()throws Exception{
-  add(2,guide("Programa","https://example.org/thumb.png").replace(">Tele<",">Antena 3<"));
+  add(2,guide("Programa [COLOR tomato]T3[/COLOR]","https://example.org/thumb.png").replace(">Tele<",">Antena 3<"));
   long start=Catalog.time("20261215113000 +0000"),end=Catalog.time("20261215133000 +0000");
   String[] channel={"","A3 UHD","",""};
   assertEquals("https://example.org/thumb.png",db.grid("tdt",channel,start,end).get(0).getImage());
+  assertEquals("Programa T3",db.grid("tdt",channel,start,end).get(0).getTitle());
   db.prefs.edit().putBoolean("epg",false).commit();
   assertEquals("",db.grid("tdt",channel,start,end).get(0).getImage());
  }

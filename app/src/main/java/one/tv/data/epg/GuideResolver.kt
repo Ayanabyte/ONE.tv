@@ -69,9 +69,12 @@ internal class GuideResolver(private val store:Catalog) {
         else -> key
     }
 
+    private val colourTag=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
+    private fun plain(value:String)=colourTag.replace(value,"").trim()
+
     private fun compatible(base:Array<String>,other:Array<String>):Boolean {
-        val title=Catalog.norm(base[2])
-        if(title.isEmpty() || Catalog.norm(other[2])!=title)return false
+        val title=Catalog.norm(plain(base[2]))
+        if(title.isEmpty() || Catalog.norm(plain(other[2]))!=title)return false
         if(base[5].isNotEmpty() && other[5].isNotEmpty() && base[5]!=other[5])return false
         val a=base[0].toLong()
         val b=base[1].toLong()
@@ -110,9 +113,9 @@ internal class GuideResolver(private val store:Catalog) {
                 }
                 return ""
             }
-            GridProgramme(row[0].toLong(),row[1].toLong(),row[2],enrichment(1,descriptions),
+            GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),plain(enrichment(1,descriptions)),
                 enrichment(2,images),row[6],row[7],row[8],row[9],row[10],
-                row[11],row[12],row[13],row[14],row[15],row[16],row[17])
+                plain(row[11]),row[12],row[13],row[14],row[15],row[16],row[17])
         }
     }
 
@@ -144,6 +147,8 @@ internal class GuideResolver(private val store:Catalog) {
                 break
             }
         }
+        result[2]=plain(result[2])
+        result[3]=plain(result[3])
         return result
     }
 }
