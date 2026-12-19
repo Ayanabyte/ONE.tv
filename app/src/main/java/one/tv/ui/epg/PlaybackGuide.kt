@@ -163,7 +163,7 @@ internal class PlaybackGuide(
                 for(item in nearby){
                     val previous=schedules[item.key]
                     if(previous!=null && now-previous.first<30000)continue
-                    try { schedules[item]=now to schedule(item,now) }
+                    try { schedules[item.key]=now to schedule(item,now) }
                     catch(_:SecurityException){ }
                     catch(_:android.database.SQLException){ }
                     catch(_:IllegalArgumentException){ }

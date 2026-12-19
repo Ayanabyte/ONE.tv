@@ -31,7 +31,7 @@ import one.tv.domain.models.Station
     }
 }
 
-@Composable internal fun ChannelBadge(logos:ChannelLogos,c:Channels.Channel,guide:Boolean=false){
+@Composable internal fun ChannelBadge(logos:ChannelLogos,c:Channels.Channel,guide:Boolean=false,revision:Int=0){
     val medium=if(c.service==Channels.Service.RADIO)Medium.RADIO_TDT else Medium.TDT
     ChannelBadge(logos,LogoKey(medium,c.input,c.id.toString()),Station("",c.name),guide,revision)
 }
