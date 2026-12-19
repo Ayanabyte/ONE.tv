@@ -46,7 +46,8 @@ internal class FullGuide(
     private val playing: (Broadcast)->Boolean,
     private val tune: (Broadcast)->Unit,
     private val dismiss: ()->Unit,
-    private val preview: (Rect?)->Unit
+    private val preview: (Rect?)->Unit,
+    private val edited: (Broadcast)->Unit
 ){
     private val halfHour=30*60000L
     private val tickCount=4
@@ -64,6 +65,9 @@ internal class FullGuide(
     private var cursor by mutableLongStateOf(opened)
     private var index by mutableIntStateOf(0)
     private var first by mutableIntStateOf(0)
+    private val editor=GuideChannelEditor(context,repository,edited)
+    private var editRevision by mutableIntStateOf(0)
+    private var confirmHeld=false
     private var details by mutableStateOf(false)
     private var columns by mutableStateOf(false)
     private var groups by mutableStateOf(emptyList<ChannelGroup>())
@@ -78,10 +82,14 @@ internal class FullGuide(
     private val selected get()=currentProgrammes.firstOrNull { cursor in it.start until it.end }
     private val selectedGroup get()=groups.getOrNull(index)
 
-    fun setChannels(value:List<ChannelGroup>){
+    fun setChannels(value:List<ChannelGroup>,editedChannel:Broadcast?=null){
         groups=value
-        index=value.indexOfFirst { it.broadcasts.any(playing) }.coerceAtLeast(0)
-        first=index.coerceAtMost((value.size-visibleCount).coerceAtLeast(0))
+        val match=if(editedChannel==null)value.indexOfFirst { it.broadcasts.any(playing) }
+            else value.indexOfFirst { group -> group.broadcasts.any { it.editorId()==editedChannel.editorId() } }
+        index=match.coerceAtLeast(0)
+        first=if(editedChannel==null) index.coerceAtMost((value.size-visibleCount).coerceAtLeast(0))
+            else first.coerceIn((index-visibleCount+1).coerceAtLeast(0),index)
+        if(editedChannel!=null){ rows.clear();rowOrder.clear();logos.invalidateLogos();editRevision++ }
     }
 
     private fun channel(step:Int){
@@ -103,11 +111,21 @@ internal class FullGuide(
     }
 
     fun key(event:KeyEvent):Boolean{
+        if(editor.open)return editor.key(event)
         val code=event.keyCode
         if(code !in setOf(KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_LEFT,
                 KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_BACK,
                 KeyEvent.KEYCODE_GUIDE,KeyEvent.KEYCODE_INFO,KeyEvent.KEYCODE_MENU,
                 KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN))return false
+        val confirm=code==KeyEvent.KEYCODE_DPAD_CENTER || code==KeyEvent.KEYCODE_ENTER
+        if(event.action==KeyEvent.ACTION_UP && confirm && !details && confirmHeld){
+            confirmHeld=false
+            if(!event.isCanceled){
+                if(event.eventTime-event.downTime>=500L)selectedGroup?.let { editor.show(it,groups) }
+                else if(selected!=null)details=true
+            }
+            return true
+        }
         if(event.action!=KeyEvent.ACTION_DOWN)return true
         if(details){
             when(code){
@@ -125,7 +143,13 @@ internal class FullGuide(
             KeyEvent.KEYCODE_DPAD_DOWN -> if(columns)time(1) else channel(1)
             KeyEvent.KEYCODE_DPAD_LEFT -> if(columns)channel(-1) else time(-1)
             KeyEvent.KEYCODE_DPAD_RIGHT -> if(columns)channel(1) else time(1)
-            KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER -> if(event.repeatCount==0 && selected!=null)details=true
+            KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER -> {
+                if(event.repeatCount==0)confirmHeld=true
+                else if(confirmHeld && event.eventTime-event.downTime>=500L){
+                    confirmHeld=false
+                    selectedGroup?.let { editor.show(it,groups) }
+                }
+            }
             KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN -> if(event.repeatCount==0){
                 val direction=if(code==KeyEvent.KEYCODE_CHANNEL_UP)1 else -1
                 val date=java.util.Calendar.getInstance().apply {
@@ -167,7 +191,7 @@ internal class FullGuide(
         }
         val prefetch=groups.drop((first-4).coerceAtLeast(0))
             .take(visibleCount+4+minOf(first,4))
-        LaunchedEffect(batch,from,prefetch){
+        LaunchedEffect(batch,from,prefetch,editRevision){
             failed=false
             val requested=(listOfNotNull(selectedGroup)+batch+prefetch).distinctBy { it.key }
             try {
@@ -185,6 +209,10 @@ internal class FullGuide(
                     rows.remove(oldest)
                 }
             } catch(_:android.database.SQLException){failed=true}
+        }
+        LaunchedEffect(groups,editRevision){
+            delay(1800)
+            try { repository.prepareGuide(groups) }catch(_:android.database.SQLException){ }
         }
         val selected=selected
         val image by produceState<Artwork?>(null,selected,selectedGroup){
@@ -215,6 +243,7 @@ internal class FullGuide(
         }
         var windowOrigin by remember { mutableStateOf(Offset.Zero) }
         var videoBounds by remember { mutableStateOf<Rect?>(null) }
+        Box(Modifier.fillMaxSize()){
         Column(Modifier.fillMaxSize()
             .onGloballyPositioned { windowOrigin=it.positionInWindow() }
             .drawBehind {
@@ -230,9 +259,9 @@ internal class FullGuide(
                 Column(Modifier.weight(1f).fillMaxHeight().background(background).padding(start=10.dp,top=4.dp,end=16.dp),
                     verticalArrangement=Arrangement.spacedBy(4.dp)){
                     if(selected!=null){
-                        ProgrammeHeading(selected,group?.preferred?.name.orEmpty(),now,full=false)
+                        ProgrammeHeading(selected,group?.name.orEmpty(),now,full=false)
                     }else{
-                        Label(group?.preferred?.name ?: "Guía TV",26,Paper,true)
+                        Label(group?.name ?: "Guía TV",26,Paper,true)
                         Label(when {
                             failed -> "No se pudo leer la programación"
                             group==null || currentRows.getOrNull(index-first)==null -> "Cargando programación…"
@@ -264,6 +293,8 @@ internal class FullGuide(
                 if(columns)Columns(batch,now,accent)
                 else Timeline(batch,now,accent)
             }
+        }
+        editor.Content()
         }
     }
 
@@ -344,7 +375,7 @@ internal class FullGuide(
                 Column(Modifier.weight(1f).fillMaxWidth(.61f).verticalScroll(scroll).padding(end=12.dp),
                     verticalArrangement=Arrangement.spacedBy(9.dp)){
                     Box(Modifier.height(36.dp),contentAlignment=Alignment.CenterStart){Logo(group.preferred)}
-                    ProgrammeHeading(show,group.preferred.name,now,full=true)
+                    ProgrammeHeading(show,group.name,now,full=true)
                 }
                 val live=now in show.start until show.end
                 val shape=RoundedCornerShape(8.dp)
@@ -470,10 +501,10 @@ internal class FullGuide(
 
     @Composable private fun Logo(channel:Broadcast){
         when(channel){
-            is Broadcast.Terrestrial -> ChannelBadge(logos,channel.channel,guide=true)
+            is Broadcast.Terrestrial -> ChannelBadge(logos,channel.channel,guide=true,revision=editRevision)
             is Broadcast.Internet -> {
                 val entry=channel.entry
-                ChannelBadge(logos,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel,guide=true)
+                ChannelBadge(logos,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel,guide=true,revision=editRevision)
             }
         }
     }

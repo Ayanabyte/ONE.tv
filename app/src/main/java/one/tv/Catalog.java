@@ -29,6 +29,7 @@ final class Catalog {
   prefs=one.tv.system.preferences.OnePreferences.sources(c);
   db=c.openOrCreateDatabase("catalog",0,null);
   db.enableWriteAheadLogging();
+  db.execSQL("CREATE TABLE IF NOT EXISTS prepared_epg(channel TEXT,day INTEGER,revision TEXT,payload TEXT,PRIMARY KEY(channel,day))");
   db.execSQL("CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY AUTOINCREMENT,k INTEGER,name TEXT,url TEXT,stamp INTEGER,status TEXT,embedded TEXT)");
   db.execSQL("CREATE TABLE IF NOT EXISTS channels(s INTEGER,id TEXT,name TEXT,alias TEXT,logo TEXT,url TEXT,PRIMARY KEY(s,id))");
   db.execSQL("CREATE TABLE IF NOT EXISTS shows(s INTEGER,id TEXT,a INTEGER,b INTEGER,title TEXT,description TEXT,image TEXT,uid TEXT,PRIMARY KEY(s,id,a))");

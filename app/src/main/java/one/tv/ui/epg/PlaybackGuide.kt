@@ -44,9 +44,17 @@ internal class PlaybackGuide(
     private var index by mutableIntStateOf(0)
 
     private var fullGuide:FullGuide?=null
+    private var localChannels=emptyList<Channels.Channel>()
+    private var internetChannels=emptyList<one.tv.domain.models.Entry>()
+    private val sourcePreferences=one.tv.system.preferences.OnePreferences.sources(context)
+
+    private fun reloadEditedChannels(channel:Broadcast){
+        groups=unifyChannels(localChannels,internetChannels,sourcePreferences)
+        fullGuide?.setChannels(groups,channel)
+    }
 
     fun startFullGuide(preview:(android.graphics.Rect?)->Unit) {
-        fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss,preview)
+        fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss,preview,::reloadEditedChannels)
     }
 
     private var synopsisScroll:ScrollState?=null
@@ -114,17 +122,14 @@ internal class PlaybackGuide(
     private data class Show(val title:String,val description:String,val start:Long,val end:Long)
     private data class Window(val previous:Show?,val current:Show?,val next:Show?)
 
-    private suspend fun schedule(channel:Broadcast,now:Long):Window? = repository.io {
-        val (list, station) = when(channel){
-            is Broadcast.Internet -> channel.entry.source to channel.entry.channel.columns()
-            is Broadcast.Terrestrial -> "tdt" to arrayOf("",channel.name,"","")
-        }
-        fun at(time:Long): Show? {
-            val data = current(list,station,time)
-            return Show(data[2],data[3],data[0].toLongOrNull() ?: return null,
-                data[1].toLongOrNull() ?: return null)
-        }
-        at(now)?.let { Window(at(it.start-1),it,at(it.end)) }
+
+    private suspend fun schedule(group:ChannelGroup,now:Long):Window? {
+        val programmes=repository.guideRows(listOf(group),maxOf(guideDay(now),now-8*3600000L),
+            minOf(guideDay(now,2),now+8*3600000L)).single()
+        fun GridProgramme.show()=Show(title,description,start,end)
+        val current=programmes.firstOrNull { now in it.start until it.end } ?: return null
+        return Window(programmes.lastOrNull { it.end<=current.start }?.show(),current.show(),
+            programmes.firstOrNull { it.start>=current.end }?.show())
     }
 
     @Composable fun GuidePanel(){
@@ -132,7 +137,9 @@ internal class PlaybackGuide(
             val online = try { repository.entries(one.tv.domain.models.SourceKind.TV) }
                 catch(_:android.database.SQLException){ emptyList() }
             val local = terrestrial()
-            val result = withContext(Dispatchers.Default){ unifyChannels(local,online) }
+            localChannels=local
+            internetChannels=online
+            val result = withContext(Dispatchers.Default){ unifyChannels(local,online,sourcePreferences) }
             index = result.indexOfFirst { it.broadcasts.any(playing) }.coerceAtLeast(0)
             groups = result
             fullGuide?.setChannels(result)
@@ -144,17 +151,17 @@ internal class PlaybackGuide(
         val group = groups.getOrNull(index)
         val channel = group?.broadcasts?.firstOrNull(playing) ?: group?.preferred
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-        val schedules=remember { mutableStateMapOf<Broadcast,Pair<Long,Window?>>() }
-        val schedule=channel?.let { schedules[it]?.second }
+        val schedules=remember { mutableStateMapOf<String,Pair<Long,Window?>>() }
+        val schedule=group?.let { schedules[it.key]?.second }
         LaunchedEffect(groups,index){
             if (groups.isEmpty()) return@LaunchedEffect
             val nearby=listOf(0,1,-1,2,-2,3,-3).mapNotNull { offset ->
-                groups.getOrNull(index+offset)?.let { it.broadcasts.firstOrNull(playing) ?: it.preferred }
+                groups.getOrNull(index+offset)
             }
             while(isActive){
                 now=System.currentTimeMillis()
                 for(item in nearby){
-                    val previous=schedules[item]
+                    val previous=schedules[item.key]
                     if(previous!=null && now-previous.first<30000)continue
                     try { schedules[item]=now to schedule(item,now) }
                     catch(_:SecurityException){ }
@@ -162,11 +169,15 @@ internal class PlaybackGuide(
                     catch(_:IllegalArgumentException){ }
                 }
                 while(schedules.size>64){
-                    val oldest=schedules.entries.filter { it.key !in nearby }.minByOrNull { it.value.first } ?: break
+                    val oldest=schedules.entries.filter { nearby.none { group -> group.key==it.key } }.minByOrNull { it.value.first } ?: break
                     schedules.remove(oldest.key)
                 }
                 delay(15000)
             }
+        }
+        LaunchedEffect(groups){
+            delay(1800)
+            try { repository.prepareGuide(groups) }catch(_:android.database.SQLException){ }
         }
         val synopsis=key(channel,schedule?.current?.start){ rememberScrollState() }
         DisposableEffect(synopsis){

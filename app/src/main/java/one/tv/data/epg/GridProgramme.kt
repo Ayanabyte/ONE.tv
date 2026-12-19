@@ -22,5 +22,5 @@ internal data class GridProgramme(
 
 internal fun Broadcast.guideStation(): Pair<String,Array<String>> = when(this){
     is Broadcast.Internet -> entry.source to entry.channel.columns()
-    is Broadcast.Terrestrial -> "tdt" to arrayOf("",name,"","")
+    is Broadcast.Terrestrial -> "tdt" to arrayOf(editorId(),name,"","")
 }

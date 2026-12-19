@@ -349,22 +349,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         overlay.bringToFront();
     }
 
+
     void positionGuideVideo(android.graphics.Rect bounds) {
         if (tv == null) return;
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -1);
-        if (bounds != null && !bounds.isEmpty()) {
-            int[] origin = new int[2];
-            root.getLocationInWindow(origin);
-            params.width = bounds.width();
-            params.height = bounds.height();
-            params.leftMargin = bounds.left - origin[0];
-            params.topMargin = bounds.top - origin[1];
+        if (bounds == null || bounds.isEmpty()) {
+            tv.setScaleX(1f);
+            tv.setScaleY(1f);
+            tv.setTranslationX(0f);
+            tv.setTranslationY(0f);
+            return;
         }
-        FrameLayout.LayoutParams old = (FrameLayout.LayoutParams) tv.getLayoutParams();
-        if (old.width != params.width || old.height != params.height ||
-                old.leftMargin != params.leftMargin || old.topMargin != params.topMargin) {
-            tv.setLayoutParams(params);
-        }
+        if (tv.getWidth() == 0 || tv.getHeight() == 0) return;
+        int[] origin = new int[2];
+        tv.getLocationInWindow(origin);
+        float left = origin[0] - tv.getTranslationX();
+        float top = origin[1] - tv.getTranslationY();
+        float scale = Math.min((float) bounds.width() / tv.getWidth(), (float) bounds.height() / tv.getHeight());
+        tv.setPivotX(0f);
+        tv.setPivotY(0f);
+        tv.setScaleX(scale);
+        tv.setScaleY(scale);
+        tv.setTranslationX(bounds.left - left + (bounds.width() - tv.getWidth() * scale) / 2f);
+        tv.setTranslationY(bounds.top - top + (bounds.height() - tv.getHeight() * scale) / 2f);
     }
 
     void closePlaybackGuide() {
@@ -469,17 +475,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     @Override public void onBackPressed(){back();}
-    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;if(nav.screen==Navigation.Screen.LIVE&&code==KeyEvent.KEYCODE_PROG_BLUE){
+    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(nav.screen==Navigation.Screen.LIVE&&code==KeyEvent.KEYCODE_PROG_BLUE){
             if(e.getAction()==KeyEvent.ACTION_DOWN){
                 if(consumed.contains(code))return true;
                 if(e.getRepeatCount()==0&&hbb.blue()){consumed.add(code);return true;}
             }
+            if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;
             return tv.dispatchKeyEvent(e);
         }
         if (playbackGuide != null && playbackGuide.key(e)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) consumed.add(code);
+            else if (e.getAction() == KeyEvent.ACTION_UP) consumed.remove(code);
             return true;
         }
+        if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;
         boolean guideKey = code == KeyEvent.KEYCODE_INFO || code == KeyEvent.KEYCODE_GUIDE
                 || ((code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_RIGHT) && playbackGuide == null
                     && !(hbb.interactive() && browserHost.hasFocus()));

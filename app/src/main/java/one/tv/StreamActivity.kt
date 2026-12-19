@@ -81,11 +81,12 @@ class StreamActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event:KeyEvent):Boolean {
         val code=event.keyCode
-        if(event.action==KeyEvent.ACTION_UP && guideKeys.remove(code)) return true
         if(playbackGuide?.key(event)==true){
             if(event.action==KeyEvent.ACTION_DOWN)guideKeys.add(code)
+            else if(event.action==KeyEvent.ACTION_UP)guideKeys.remove(code)
             return true
         }
+        if(event.action==KeyEvent.ACTION_UP && guideKeys.remove(code)) return true
         if(playing && section=="TV" && (code==KeyEvent.KEYCODE_DPAD_UP || code==KeyEvent.KEYCODE_DPAD_RIGHT) &&
             event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0){
             openPlaybackGuide(full=code==KeyEvent.KEYCODE_DPAD_RIGHT)

@@ -1,0 +1,204 @@
+package one.tv
+
+import android.app.AlertDialog
+import android.content.Context
+import android.view.KeyEvent
+import android.widget.EditText
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import one.tv.data.logos.*
+import one.tv.system.preferences.OnePreferences
+import one.tv.ui.theme.*
+
+internal class GuideChannelEditor(
+    private val context:Context,
+    private val repository:CatalogRepository,
+    private val changed:(Broadcast)->Unit
+){
+    private val prefs=OnePreferences.sources(context)
+    private data class Action(val title:String,val run:()->Unit)
+    private data class Page(val title:String,val actions:List<Action>,val index:Int)
+    private val history=ArrayDeque<Page>()
+    private var page by mutableStateOf<Page?>(null)
+    private var load by mutableStateOf<(suspend ()->List<Action>)?>(null)
+    private var serial by mutableIntStateOf(0)
+    val open get()=page!=null
+
+    fun show(group:ChannelGroup,groups:List<ChannelGroup>){
+        val channel=group.preferred
+        history.clear()
+        val key=when(channel){
+            is Broadcast.Terrestrial -> LogoKey(Medium.TDT,channel.channel.input,channel.channel.id.toString())
+            is Broadcast.Internet -> LogoKey(Medium.IPTV,channel.entry.source,channel.entry.channel.id)
+        }
+        page=Page(group.name,listOf(
+            Action("Asignar EPG"){ epg(channel) },
+            Action("Elegir logo"){
+                showPage("Origen del logotipo",listOf(
+                    "Automático" to null,"OneTV-Assets" to Origin.ASSETS,
+                    "EPG" to Origin.GUIDE,"Lista IPTV" to Origin.PLAYLIST
+                ).map { (label,origin)->Action(label){
+                    prefs.edit().putString("editor.logo/"+key.pref(),origin?.name).apply()
+                    finish(channel)
+                } })
+            },
+            Action("Cambiar nombre"){
+                val input=EditText(context).apply { setSingleLine();setText(group.name);selectAll() }
+                AlertDialog.Builder(context).setTitle("Nombre del canal").setView(input)
+                    .setNegativeButton("Cancelar",null)
+                    .setNeutralButton("Restablecer"){ _,_ ->
+                        prefs.edit().remove("editor.name/${group.key}").apply();finish(channel)
+                    }
+                    .setPositiveButton("Guardar"){ _,_ ->
+                        val title=input.text.toString().trim().take(80)
+                        if(title.isNotEmpty()){
+                            prefs.edit().putString("editor.name/${group.key}",title).apply();finish(channel)
+                        }
+                    }.show()
+            },
+            Action("Mover canal"){
+                showPage("Mover canal",listOf(Action("Subir"){move(group,groups,-1)},
+                    Action("Bajar"){move(group,groups,1)}))
+            },
+            Action("Agrupar con otro canal"){
+                showPage("Agrupar con…",groups.filter { it.key!=group.key }.map { target ->
+                    Action(target.name){
+                        val edit=prefs.edit()
+                        group.broadcasts.forEach { edit.putString("editor.group/"+it.editorId(),target.key) }
+                        edit.apply()
+                        finish(channel)
+                    }
+                })
+            },
+            Action("Separar emisiones"){
+                if(group.broadcasts.size>1)showPage("Separar emisión",group.broadcasts.map { item ->
+                    Action(item.name+" · "+if(item is Broadcast.Terrestrial)"TDT" else "IPTV"){
+                        prefs.edit().putString("editor.group/"+item.editorId(),"single:"+item.editorId()).apply()
+                        finish(item)
+                    }
+                }) else showPage("Este canal tiene una sola emisión",emptyList())
+            },
+            Action("Volver a agrupar automáticamente"){
+                prefs.edit().apply {
+                    group.broadcasts.forEach { remove("editor.group/"+it.editorId()) }
+                }.apply()
+                finish(channel)
+            },
+            Action("Cerrar editor"){close()}
+        ),0)
+    }
+
+    private fun move(group:ChannelGroup,groups:List<ChannelGroup>,step:Int){
+        val index=groups.indexOf(group)
+        val other=index+step
+        if(other !in groups.indices)return
+        val order=groups.map { it.key }.toMutableList()
+        java.util.Collections.swap(order,index,other)
+        prefs.edit().putString("editor.order",order.joinToString("|")).apply()
+        finish(group.preferred)
+    }
+
+    private fun epg(channel:Broadcast){
+        val (list,station)=channel.guideStation()
+        showQuery("Fuentes EPG"){
+            val sources=repository.sources(2).filter { prefs.getBoolean("on"+it.id,true) }
+            sources.map { source ->
+                Action(source.name){
+                    val key="map/$list/${source.id}/${station[0]}"
+                    showQuery(source.name){
+                        listOf(Action("Asignación automática"){
+                            prefs.edit().remove(key).apply();finish(channel)
+                        },Action("Sin asociación con esta fuente"){
+                            prefs.edit().putString(key,"-").apply();finish(channel)
+                        })+repository.stations(source.id).map { station ->
+                            Action(station.name){
+                                prefs.edit().putString(key,station.id).apply();finish(channel)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showPage(title:String,options:List<Action>){
+        page?.let { history.addLast(it) }
+        load=null
+        serial++
+        page=Page(title,options,0)
+    }
+
+    private fun showQuery(title:String,request:suspend ()->List<Action>){
+        showPage(title,emptyList())
+        load=request
+    }
+
+    private fun finish(channel:Broadcast){
+        close()
+        changed(channel)
+    }
+
+    private fun close(){ history.clear();load=null;page=null }
+    private fun back(){
+        load=null
+        page=history.removeLastOrNull()
+        serial++
+    }
+
+    fun key(event:KeyEvent):Boolean{
+        val current=page ?: return false
+        if(event.action==KeyEvent.ACTION_DOWN)when(event.keyCode){
+            KeyEvent.KEYCODE_BACK,KeyEvent.KEYCODE_DPAD_LEFT -> if(event.repeatCount==0)back()
+            KeyEvent.KEYCODE_DPAD_UP -> page=current.copy(index=(current.index-1).coerceAtLeast(0))
+            KeyEvent.KEYCODE_DPAD_DOWN -> page=current.copy(index=(current.index+1).coerceAtMost(current.actions.lastIndex.coerceAtLeast(0)))
+            KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_DPAD_CENTER ->
+                if(event.repeatCount==0)current.actions.getOrNull(current.index)?.run?.invoke()
+        }
+        return true
+    }
+
+    @Composable fun Content(){
+        val current=page ?: return
+        val request=load
+        LaunchedEffect(request){
+            if(request!=null){
+                val options=try{request()}catch(_:android.database.SQLException){emptyList()}
+                page=page?.copy(actions=options,index=0)
+                load=null
+            }
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.30f))){
+            Column(Modifier.fillMaxHeight().width(302.dp).background(Color.Black).padding(18.dp)){
+                Label("Editar canal",15,Highlight.current,true)
+                Spacer(Modifier.height(6.dp))
+                Label(current.title,21,Paper,true,2)
+                Spacer(Modifier.height(12.dp))
+                if(current.actions.isEmpty())Label(if(request!=null)"Cargando…" else "No hay opciones disponibles",15,Muted)
+                key(serial){
+                    val state=rememberLazyListState(current.index)
+                    LaunchedEffect(current.index,current.actions){
+                        if(current.actions.isNotEmpty())state.scrollToItem(current.index)
+                    }
+                    LazyColumn(state=state,verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        itemsIndexed(current.actions){i,action ->
+                            val selected=i==current.index
+                            Box(Modifier.fillMaxWidth().height(35.dp)
+                                .background(if(selected)Highlight.current else Color(0xff141414)).padding(horizontal=10.dp),
+                                contentAlignment=Alignment.CenterStart){
+                                Label(action.title,15,if(selected)Color.Black else Paper,selected)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

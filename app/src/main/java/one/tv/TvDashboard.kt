@@ -229,7 +229,7 @@ internal class TvDashboard(
                 failed=true
                 emptyList()
             }
-            value=withContext(Dispatchers.Default){ unifyChannels(channels,online) }
+            value=withContext(Dispatchers.Default){ unifyChannels(channels,online,one.tv.system.preferences.OnePreferences.sources(host)) }
         }
         val results=groups.orEmpty()
         Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically){
@@ -277,7 +277,7 @@ internal class TvDashboard(
                             val entry=internet.entry
                             ChannelBadge(badges,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel)
                         }
-                        Box(Modifier.weight(1f)){Label(broadcast.name,18,ink,true)}
+                        Box(Modifier.weight(1f)){Label(group.name,18,ink,true)}
                         if(i==start && last!=null && group.broadcasts.any { it is Broadcast.Terrestrial && it.index==last })
                             Label("Último canal",14,if(on)ink else Muted)
                     }

@@ -41,12 +41,28 @@ internal class CatalogRepository(context:Context):MediaRepository {
             .firstOrNull()?.let { Entry(source,it[5],Station(it[0],it[1],it[2],it[3]),it[4]) }
     }
 
+
     suspend fun guideRows(channels:List<ChannelGroup>,start:Long,end:Long)=io {
+        val now=System.currentTimeMillis()
+        val today=guideDay(now)
+        val tomorrow=guideDay(now,1)
+        val after=guideDay(now,2)
+        val prepared=PreparedGuide(this)
+        val revision=prepared.revision()
         channels.map { group ->
-            group.broadcasts.firstNotNullOfOrNull { channel ->
-                val (list,station)=channel.guideStation()
-                grid(list,station,start,end).takeIf { it.isNotEmpty() }
-            }.orEmpty()
+            if(start<today || end>after) prepared.raw(group,start,end)
+            else listOf(today,tomorrow).filter { day -> day<end && guideDay(day,1)>start }
+                .flatMap { day -> prepared.day(group,day,revision) }
+                .filter { it.start<end && it.end>start }.distinctBy { it.start }
+        }
+    }
+
+    suspend fun prepareGuide(channels:List<ChannelGroup>) {
+        val now=System.currentTimeMillis()
+        io { PreparedGuide(this).prune(now) }
+        for(group in channels){
+            guideRows(listOf(group),guideDay(now),guideDay(now,2))
+            yield()
         }
     }
 

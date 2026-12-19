@@ -58,6 +58,21 @@ public class CatalogTest {
   assertEquals("",db.grid("tdt",channel,start,end).get(0).getImage());
  }
 
+ @Test public void preparesGuideOnDiskAndHonoursManualTdtMapping()throws Exception{
+  String source=add(2,guide("Programa",""));
+  long time=Catalog.time("20261215123000 +0000");
+  String id="tdt/input/7";
+  db.prefs.edit().putString("map/tdt/"+source+"/"+id,"c").commit();
+  Channels.Channel channel=new Channels.Channel(7L,"input","7","A3 UHD",7,Channels.Service.TV);
+  ChannelGroup group=new ChannelGroup("antena3",Collections.singletonList(new Broadcast.Terrestrial(0,channel)),"");
+  PreparedGuide prepared=new PreparedGuide(db);
+  long day=PreparedGuideKt.guideDay(time,0);
+  assertEquals("Programa",prepared.day(group,day,prepared.revision()).get(0).getTitle());
+  assertEquals(1,db.rows("SELECT payload FROM prepared_epg").size());
+  db.prefs.edit().putString("map/tdt/"+source+"/"+id,"-").commit();
+  assertTrue(prepared.day(group,day,prepared.revision()).isEmpty());
+ }
+
  @Test public void mixAndRecover()throws Exception{
   String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
   String first=add(2,guide("Día","")),second=add(2,guide("Dia","photo"));

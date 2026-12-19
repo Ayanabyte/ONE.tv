@@ -12,9 +12,9 @@ import androidx.compose.ui.unit.dp
 import one.tv.data.logos.*
 import one.tv.domain.models.Station
 
-@Composable internal fun ChannelBadge(logos:ChannelLogos,key:LogoKey,station:Station,guide:Boolean=false){
-    androidx.compose.runtime.key(key,station){
-        val bitmap by produceState<android.graphics.Bitmap?>(null){
+@Composable internal fun ChannelBadge(logos:ChannelLogos,key:LogoKey,station:Station,guide:Boolean=false,revision:Int=0){
+    androidx.compose.runtime.key(key,station,guide,revision){
+        val bitmap by produceState<android.graphics.Bitmap?>(logos.cachedLogo(key,station,guide)){
             value=logos.load(key,station,darkBackground=guide)
         }
         if(guide){
@@ -33,5 +33,5 @@ import one.tv.domain.models.Station
 
 @Composable internal fun ChannelBadge(logos:ChannelLogos,c:Channels.Channel,guide:Boolean=false){
     val medium=if(c.service==Channels.Service.RADIO)Medium.RADIO_TDT else Medium.TDT
-    ChannelBadge(logos,LogoKey(medium,c.input,c.id.toString()),Station("",c.name),guide)
+    ChannelBadge(logos,LogoKey(medium,c.input,c.id.toString()),Station("",c.name),guide,revision)
 }

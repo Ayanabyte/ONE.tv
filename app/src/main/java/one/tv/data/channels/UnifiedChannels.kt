@@ -16,8 +16,9 @@ internal sealed interface Broadcast {
     }
 }
 
-internal data class ChannelGroup(val key: String, val broadcasts: List<Broadcast>) {
+internal data class ChannelGroup(val key: String, val broadcasts: List<Broadcast>,val label:String="") {
     val preferred get() = broadcasts.first()
+    val name get() = label.ifBlank { preferred.name }
 }
 
 private val qualitySuffix = Regex(
@@ -43,7 +44,7 @@ internal fun groupName(name: String): String {
         .replace(Regex("""[^\p{L}\p{N}]"""), "")
 }
 
-internal fun unifyChannels(tdt: List<Channels.Channel>, iptv: List<Entry>): List<ChannelGroup> {
+internal fun unifyChannels(tdt: List<Channels.Channel>, iptv: List<Entry>, prefs:android.content.SharedPreferences?=null): List<ChannelGroup> {
     val broadcasts = buildList<Broadcast> {
         tdt.forEachIndexed { index, channel ->
             if (channel.service == Channels.Service.TV) add(Broadcast.Terrestrial(index, channel))
@@ -51,10 +52,30 @@ internal fun unifyChannels(tdt: List<Channels.Channel>, iptv: List<Entry>): List
         iptv.forEach { add(Broadcast.Internet(it)) }
     }
     return broadcasts.withIndex()
-        .groupBy { (index, broadcast) -> groupName(broadcast.name).ifEmpty { "#$index" } }
+        .groupBy { (index, broadcast) -> prefs?.getString("editor.group/"+broadcast.editorId(),"")?.takeIf(String::isNotBlank)
+            ?: guideChannelName(broadcast.name).ifEmpty { "#$index" } }
         .map { (key, members) ->
             ChannelGroup(key, members.map { it.value }.sortedWith(
                 compareBy<Broadcast> { it is Broadcast.Internet }.thenByDescending { it.quality() }
-            ))
-        }
+            ),prefs?.getString("editor.name/$key","").orEmpty())
+        }.let { groups -> orderGuideChannels(groups,prefs) }
+}
+
+internal fun Broadcast.editorId()=when(this){
+    is Broadcast.Terrestrial -> "tdt/${channel.input}/${channel.id}"
+    is Broadcast.Internet -> "iptv/${entry.source}/${entry.channel.id}"
+}
+
+internal fun guideChannelName(name:String):String=when(val value=groupName(name)){
+    "a3","a3tv","a3uhd","antena3tv","antena3uhd" -> "antena3"
+    "tele5","t5","telecincouhd" -> "telecinco"
+    "la6","sexta","lasextauhd" -> "lasexta"
+    "tve1","la1tve","la1uhd" -> "la1"
+    "tdp","tdpuhd","teledeporteuhd" -> "teledeporte"
+    else -> value
+}
+
+private fun orderGuideChannels(groups:List<ChannelGroup>,prefs:android.content.SharedPreferences?):List<ChannelGroup>{
+    val order=prefs?.getString("editor.order","").orEmpty().split('|').withIndex().associate { it.value to it.index }
+    return groups.sortedBy { order[it.key] ?: Int.MAX_VALUE }
 }

@@ -22,10 +22,11 @@ internal class GuideResolver(private val store:Catalog) {
         return if(fill)available else available.take(1)
     }
     fun match(list:String,ch:Array<String>,source:String):String {
-        if(list=="tdt")return matchTerrestrial(ch[1],source)
+
         val manual=store.prefs.getString("map/$list/$source/${ch[0]}","").orEmpty()
         if(manual=="-")return ""
         if(manual.isNotBlank() || !store.flag("auto$list"))return manual
+        if(list=="tdt")return matchTerrestrial(ch[1],source)
         if(store.rows("SELECT id FROM channels WHERE s=? AND id=?",source,ch[0]).isNotEmpty())return ch[0]
         val names=setOf(Catalog.norm(ch[1]),Catalog.norm(ch[2]))-""
         var found=""

@@ -83,6 +83,17 @@ internal class ChannelLogos(context:Context){
     }
 
     private fun guide(key:LogoKey,ch:Station):String {
+        if(key.medium==Medium.TDT){
+            val resolver=GuideResolver(db)
+            val station=arrayOf("tdt/${key.list}/${key.channel}",ch.name,"","")
+            for(source in resolver.ranked("tdt",3)){
+                val id=resolver.match("tdt",station,source)
+                if(id.isBlank())continue
+                val url=db.rows("SELECT logo FROM channels WHERE s=? AND id=?",source,id)
+                    .firstOrNull()?.first().orEmpty()
+                if(url.isNotBlank())return url
+            }
+        }
         if(key.medium==Medium.TDT || key.medium==Medium.RADIO_TDT){
             val catalog=SourceCatalog(app)
             val kind=if(key.medium==Medium.TDT)SourceCatalog.Kind.EPG else SourceCatalog.Kind.EPG_RADIO
@@ -90,7 +101,7 @@ internal class ChannelLogos(context:Context){
                 val url=legacy(catalog,entry).get(ch.name)
                 if(url.isNotBlank())return url
             }
-            return lookup(2,ch.name)
+            return if(key.medium==Medium.RADIO_TDT)lookup(2,ch.name) else ""
         }
         for(source in GuideResolver(db).ranked(key.list,3)){
             val manual=db.prefs.getString("map/${key.list}/$source/${ch.id}","").orEmpty()
@@ -131,7 +142,21 @@ internal class ChannelLogos(context:Context){
         return repo.programme(key,LogoSources(),show,"player")
             ?: if(repo.playerFallback())load(key,ch) else null
     }
+    private data class LogoMemoryKey(val key:LogoKey,val station:Station,val dark:Boolean,val source:String?,val revision:Int)
+    private val preferences=one.tv.system.preferences.OnePreferences.sources(app)
+    private val memory=object:android.util.LruCache<LogoMemoryKey,android.graphics.Bitmap>(10*1024*1024){
+        override fun sizeOf(key:LogoMemoryKey,value:android.graphics.Bitmap)=value.allocationByteCount
+    }
+    private var logoRevision=0
+    fun invalidateLogos(){ logoRevision++;memory.evictAll() }
+    private fun memoryKey(key:LogoKey,ch:Station,dark:Boolean)=
+        LogoMemoryKey(key,ch,dark,preferences.getString("editor.logo/"+key.pref(),null),logoRevision)
+    fun cachedLogo(key:LogoKey,ch:Station,dark:Boolean)=memory.get(memoryKey(key,ch,dark))
+
     suspend fun load(key:LogoKey,ch:Station,darkBackground:Boolean=false)=withContext(Dispatchers.IO){
+        val cacheKey=memoryKey(key,ch,darkBackground)
+        memory.get(cacheKey)?.let { return@withContext it }
+        val preferred=Origin.entries.firstOrNull { it.name==cacheKey.source }
         val origins=repo.active()
         val darkVariant=if(darkBackground && Origin.ASSETS in origins)darkAssets[asset(ch)] else null
         val order=if(darkVariant!=null){
@@ -141,7 +166,7 @@ internal class ChannelLogos(context:Context){
                 else -> 2
             } }
         } else origins
-        for(origin in order){
+        for(origin in (listOfNotNull(preferred)+order).distinct()){
             ensureActive()
             if(origin==Origin.CUSTOM)continue
             try {
@@ -150,7 +175,14 @@ internal class ChannelLogos(context:Context){
                     repo.single(key,origin,values.copy(assetPath=darkVariant))
                         ?: repo.single(key,origin,values)
                 } else repo.single(key,origin,values)
-                if(image!=null)return@withContext image
+                if(image!=null){
+                    val ratio=192f/maxOf(image.width,image.height)
+                    val icon=if(ratio<1f)android.graphics.Bitmap.createScaledBitmap(image,
+                        (image.width*ratio).toInt().coerceAtLeast(1),(image.height*ratio).toInt().coerceAtLeast(1),true)
+                        else image
+                    memory.put(cacheKey,icon)
+                    return@withContext icon
+                }
             } catch(e:CancellationException){throw e}
             catch(_:Exception){continue}
         }
