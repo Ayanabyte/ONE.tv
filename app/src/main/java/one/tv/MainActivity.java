@@ -44,7 +44,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private List<Channels.Channel> channels = List.of();
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
-    private kotlinx.coroutines.Job guideWarmup;
     private PlaybackGuide playbackGuide;
     private NativeHbb hbb;
     private TextView hud;
@@ -167,7 +166,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         render();
         if (!preview) {
-            prepareGuide();
             if (checkSelfPermission(READ) == PackageManager.PERMISSION_GRANTED) load();
             else requestPermissions(new String[]{READ}, 31);
         }
@@ -227,12 +225,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if (channel.id == previous) index = channels.size();
             channels.add(channel);
         }
-        if (!preview) prepareGuide();
-    }
-
-    private void prepareGuide() {
-        if (guideWarmup != null) guideWarmup.cancel(null);
-        guideWarmup = GuideStartup.prepare(this, List.copyOf(channels), index);
     }
 
     private void refreshTerrestrialSettings() {

@@ -11,6 +11,7 @@ internal data class GuideSearchHit(val source:String,val sourceName:String,val i
 internal class CatalogRepository(context:Context):MediaRepository {
     private val app=context.applicationContext
     internal val store by lazy { Catalog.open(app) }
+    init { GuideRowsCache.observe(one.tv.system.preferences.OnePreferences.sources(app)) }
     private val serial=Catalog.worker.asCoroutineDispatcher()
     suspend fun <T> io(action:Catalog.()->T):T=withContext(serial){store.action()}
 
@@ -22,10 +23,12 @@ internal class CatalogRepository(context:Context):MediaRepository {
         rows("SELECT id,name,alias,logo FROM channels WHERE s=? ORDER BY name",id)
             .map { Station(it[0],it[1],it[2],it[3]) }
     }
-    override suspend fun entries(kind:SourceKind)=io {
+    override suspend fun entries(kind:SourceKind)=withContext(guideReader){ store.channelEntries(kind) }
+
+    private fun Catalog.channelEntries(kind:SourceKind):List<Entry> {
         require(kind!=SourceKind.GUIDE)
         val names=rows("SELECT id,name FROM sources WHERE k=?",kind.id.toString()).associate { it[0] to it[1] }
-        buildList<Entry> {
+        return buildList<Entry> {
             for(id in order(kind.id,-1)){
                 db.rawQuery("SELECT id,name,alias,logo,url FROM channels WHERE s=? ORDER BY rowid",arrayOf(id)).use { cursor ->
                     while(cursor.moveToNext()){
@@ -82,28 +85,29 @@ internal class CatalogRepository(context:Context):MediaRepository {
         count
     }
 
-    suspend fun guideRows(channels:List<ChannelGroup>,start:Long,end:Long)=io {
-        val now=System.currentTimeMillis()
-        val today=guideDay(now)
-        val tomorrow=guideDay(now,1)
-        val after=guideDay(now,2)
-        val prepared=PreparedGuide(this)
-        val revision=prepared.revision()
-        channels.map { group ->
-            if(start<today || end>after) prepared.raw(group,start,end)
-            else listOf(today,tomorrow).filter { day -> day<end && guideDay(day,1)>start }
-                .flatMap { day -> prepared.day(group,day,revision) }
-                .filter { it.start<end && it.end>start }.distinctBy { it.start }
+
+    fun cachedGuideRow(group:ChannelGroup,start:Long,end:Long):List<GridProgramme>? =
+        GuideRowsCache[GuideRowsCache.key(group,start,end)]
+
+    suspend fun guideRow(group:ChannelGroup,start:Long,end:Long):List<GridProgramme> {
+        val key=GuideRowsCache.key(group,start,end)
+        GuideRowsCache[key]?.let { return it }
+        return withContext(guideReader){
+            GuideRowsCache[key]?.let { return@withContext it }
+            val row=group.broadcasts.firstNotNullOfOrNull { broadcast ->
+                val (list,station)=broadcast.guideStation()
+                store.grid(list,station,start,end).takeIf { it.isNotEmpty() }
+            }.orEmpty()
+            GuideRowsCache.put(key,row)
+            row
         }
     }
 
-    suspend fun prepareGuide(channels:List<ChannelGroup>) {
-        val now=System.currentTimeMillis()
-        io { PreparedGuide(this).prune(now) }
-        for(group in channels){
-            guideRows(listOf(group),guideDay(now),guideDay(now,2))
-            yield()
-        }
+    suspend fun guideRows(channels:List<ChannelGroup>,start:Long,end:Long)=
+        channels.map { guideRow(it,start,end) }
+
+    private companion object {
+        val guideReader=Dispatchers.IO.limitedParallelism(2)
     }
 
     override suspend fun current(entry:Entry,time:Long)=io {

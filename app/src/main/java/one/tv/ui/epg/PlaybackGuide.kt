@@ -127,8 +127,8 @@ internal class PlaybackGuide(
 
 
     private suspend fun schedule(group:ChannelGroup,now:Long):Window? {
-        val programmes=repository.guideRows(listOf(group),maxOf(guideDay(now),now-8*3600000L),
-            minOf(guideDay(now,2),now+8*3600000L)).single()
+        val start=now/1800000L*1800000L
+        val programmes=repository.guideRow(group,start-2*3600000L,start+2*3600000L)
         fun GridProgramme.show()=Show(title,description,start,end)
         val current=programmes.firstOrNull { now in it.start until it.end } ?: return null
         return Window(programmes.lastOrNull { it.end<=current.start }?.show(),current.show(),
@@ -156,16 +156,18 @@ internal class PlaybackGuide(
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         val schedules=remember { mutableStateMapOf<String,Pair<Long,Window?>>() }
         val schedule=group?.let { schedules[it.key]?.second }
-        LaunchedEffect(groups,index){
+        val revision by GuideRowsCache.revision.collectAsState()
+        LaunchedEffect(groups,index,revision){
             if (groups.isEmpty()) return@LaunchedEffect
             val nearby=listOf(0,1,-1,2,-2,3,-3).mapNotNull { offset ->
                 groups.getOrNull(index+offset)
             }
+            var refresh=true
             while(isActive){
                 now=System.currentTimeMillis()
                 for(item in nearby){
                     val previous=schedules[item.key]
-                    if(previous!=null && now-previous.first<30000)continue
+                    if(!refresh && previous!=null && now-previous.first<30000)continue
                     try { schedules[item.key]=now to schedule(item,now) }
                     catch(_:SecurityException){ }
                     catch(_:android.database.SQLException){ }
@@ -175,12 +177,9 @@ internal class PlaybackGuide(
                     val oldest=schedules.entries.filter { nearby.none { group -> group.key==it.key } }.minByOrNull { it.value.first } ?: break
                     schedules.remove(oldest.key)
                 }
+                refresh=false
                 delay(15000)
             }
-        }
-        LaunchedEffect(groups){
-            delay(1800)
-            try { repository.prepareGuide(groups) }catch(_:android.database.SQLException){ }
         }
         val synopsis=key(channel,schedule?.current?.start){ rememberScrollState() }
         DisposableEffect(synopsis){

@@ -14,6 +14,7 @@ internal class SourceActions(private val repository:CatalogRepository){
             db.delete("sources","id=?",arrayOf(id))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        GuideRowsCache.invalidate()
     }
     suspend fun embedded(id:String,title:String,address:String)=repository.io {
         val source=rows("SELECT id FROM sources WHERE k=2 AND url=?",address).firstOrNull()?.get(0)

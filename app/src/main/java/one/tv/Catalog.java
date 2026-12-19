@@ -110,6 +110,7 @@ final class Catalog {
      db.setTransactionSuccessful();
     }finally{db.endTransaction();}
    }
+   GuideRowsCache.invalidate();
    return id;
   }catch(Exception e){
    if(existingOnly)db.execSQL("UPDATE sources SET status='Error de lectura o formato' WHERE id=? AND url=?",new Object[]{id,url});

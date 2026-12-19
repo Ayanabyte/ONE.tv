@@ -28,33 +28,45 @@ internal class GuideResolver(private val store:Catalog) {
         if(manual.isNotBlank() || !store.flag("auto$list"))return manual
         if(list=="tdt")return matchTerrestrial(ch[1],source)
         if(store.rows("SELECT id FROM channels WHERE s=? AND id=?",source,ch[0]).isNotEmpty())return ch[0]
+
         val names=setOf(Catalog.norm(ch[1]),Catalog.norm(ch[2]))-""
-        var found=""
+        val index=namesFor(source)
+        val hits=names.mapNotNull { index.exact[it] }
+        if(hits.any(String::isEmpty))return ""
+        return hits.distinct().singleOrNull().orEmpty()
+    }
+
+    private data class NameIndex(val exact:Map<String,String>,val aliases:Map<String,String>)
+    private data class SourceVersion(val source:String,val stamp:String)
+    private val sourceNames=object:android.util.LruCache<SourceVersion,NameIndex>(60000){
+        override fun sizeOf(key:SourceVersion,value:NameIndex)=value.exact.size+value.aliases.size+1
+    }
+
+    @Synchronized private fun namesFor(source:String):NameIndex {
+        val version=SourceVersion(source,store.rows("SELECT stamp FROM sources WHERE id=?",source)
+            .firstOrNull()?.first().orEmpty())
+        sourceNames.get(version)?.let { return it }
+        val exact=HashMap<String,String>()
+        val aliases=HashMap<String,String>()
+        fun remember(index:MutableMap<String,String>,name:String,id:String){
+            if(name.isEmpty())return
+            val previous=index.putIfAbsent(name,id)
+            if(previous!=null && previous!=id)index[name]=""
+        }
         store.db.rawQuery("SELECT id,name FROM channels WHERE s=?",arrayOf(source)).use { cursor ->
             while(cursor.moveToNext()){
-                if(Catalog.norm(cursor.getString(1).orEmpty()) in names){
-                    if(found.isNotEmpty())return ""
-                    found=cursor.getString(0)
-                }
+                val id=cursor.getString(0)
+                val display=cursor.getString(1).orEmpty()
+                remember(exact,Catalog.norm(display),id)
+                remember(aliases,epgName(display),id)
             }
         }
-        return found
+        return NameIndex(exact,aliases).also { sourceNames.put(version,it) }
     }
 
     private fun matchTerrestrial(name:String,source:String):String {
-        val exact=Catalog.norm(name)
-        val group=epgName(name)
-        if(group.isEmpty())return ""
-        val exactIds=mutableSetOf<String>()
-        val groupIds=mutableSetOf<String>()
-        store.db.rawQuery("SELECT id,name FROM channels WHERE s=?",arrayOf(source)).use { cursor ->
-            while(cursor.moveToNext()){
-                val display=cursor.getString(1).orEmpty()
-                if(Catalog.norm(display)==exact)exactIds.add(cursor.getString(0))
-                else if(epgName(display)==group)groupIds.add(cursor.getString(0))
-            }
-        }
-        return (if(exactIds.isNotEmpty())exactIds else groupIds).singleOrNull().orEmpty()
+        val index=namesFor(source)
+        return index.exact[Catalog.norm(name)] ?: index.aliases[epgName(name)].orEmpty()
     }
 
     private fun epgName(name:String):String = when(val key=groupName(name)){

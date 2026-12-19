@@ -80,7 +80,7 @@ internal class FullGuide(
     private var failed by mutableStateOf(false)
     private val visibleCount get()=if(columns)4 else 8
     private val visible get()=groups.drop(first).take(visibleCount)
-    private val currentRows get()=visible.map { rows[RowKey(start,it.key)] }
+    private val currentRows get()=visible.map { rows[RowKey(start,it.key)] ?: repository.cachedGuideRow(it,start,start+duration) }
     private val currentProgrammes get()=currentRows.getOrNull(index-first).orEmpty()
     private val selected get()=currentProgrammes.firstOrNull { cursor in it.start until it.end }
     private val selectedGroup get()=groups.getOrNull(index)
@@ -213,30 +213,29 @@ internal class FullGuide(
         LaunchedEffect(Unit){
             while(true){delay(15000); now=System.currentTimeMillis()}
         }
-        val prefetch=groups.drop((first-4).coerceAtLeast(0))
-            .take(visibleCount+4+minOf(first,4))
-        LaunchedEffect(batch,from,prefetch,editRevision){
+
+        val revision by GuideRowsCache.revision.collectAsState()
+        LaunchedEffect(batch,from,revision,editRevision){
             failed=false
-            val requested=(listOfNotNull(selectedGroup)+batch+prefetch).distinctBy { it.key }
+            val requested=(listOfNotNull(selectedGroup)+batch).distinctBy { it.key }
             try {
                 for(group in requested){
                     val key=RowKey(from,group.key)
-                    if(key !in rows){
-                        rows[key]=repository.guideRows(listOf(group),from,from+duration).single()
-                        rowOrder.add(key)
-                    }
+                    rows[key]=repository.guideRow(group,from,from+duration)
+                    rowOrder.remove(key)
+                    rowOrder.add(key)
                 }
-                while(rowOrder.size>256){
+                while(rowOrder.size>64){
                     val oldest=rowOrder.firstOrNull { it.start!=from || requested.none { group -> group.key==it.channel } }
                         ?: break
                     rowOrder.remove(oldest)
                     rows.remove(oldest)
                 }
+                delay(180)
+                val neighbours=groups.drop(first+batch.size).take(4)+
+                    groups.subList((first-2).coerceAtLeast(0),first).asReversed()
+                for(group in neighbours)repository.guideRow(group,from,from+duration)
             } catch(_:android.database.SQLException){failed=true}
-        }
-        LaunchedEffect(groups,editRevision){
-            delay(1800)
-            try { repository.prepareGuide(groups) }catch(_:android.database.SQLException){ }
         }
         val selected=selected
         val image by produceState<Artwork?>(null,selected,selectedGroup){
