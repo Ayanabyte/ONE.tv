@@ -44,6 +44,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private List<Channels.Channel> channels = List.of();
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
+    private kotlinx.coroutines.Job guideWarmup;
     private PlaybackGuide playbackGuide;
     private NativeHbb hbb;
     private TextView hud;
@@ -166,6 +167,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         render();
         if (!preview) {
+            prepareGuide();
             if (checkSelfPermission(READ) == PackageManager.PERMISSION_GRANTED) load();
             else requestPermissions(new String[]{READ}, 31);
         }
@@ -225,6 +227,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if (channel.id == previous) index = channels.size();
             channels.add(channel);
         }
+        if (!preview) prepareGuide();
+    }
+
+    private void prepareGuide() {
+        if (guideWarmup != null) guideWarmup.cancel(null);
+        guideWarmup = GuideStartup.prepare(this, List.copyOf(channels), index);
     }
 
     private void refreshTerrestrialSettings() {
@@ -340,7 +348,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void openPlaybackGuide(boolean editOpacity, boolean full) {
         playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
         if (editOpacity) playbackGuide.startOpacityEdit();
-        if (full) playbackGuide.startTdtFullGuide(this);
+        if (full) playbackGuide.startTdtFullGuide(tv);
         main.removeCallbacks(hideHud);
         hud.setVisibility(View.GONE);
         overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -350,33 +358,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
 
-    void positionGuideVideo(android.graphics.Rect bounds) {
-        if (tv == null) return;
-        if (bounds == null || bounds.isEmpty()) {
-            tv.setScaleX(1f);
-            tv.setScaleY(1f);
-            tv.setTranslationX(0f);
-            tv.setTranslationY(0f);
-            return;
-        }
-        if (tv.getWidth() == 0 || tv.getHeight() == 0) return;
-        int[] origin = new int[2];
-        tv.getLocationInWindow(origin);
-        float left = origin[0] - tv.getTranslationX();
-        float top = origin[1] - tv.getTranslationY();
-        float scale = Math.min((float) bounds.width() / tv.getWidth(), (float) bounds.height() / tv.getHeight());
-        tv.setPivotX(0f);
-        tv.setPivotY(0f);
-        tv.setScaleX(scale);
-        tv.setScaleY(scale);
-        tv.setTranslationX(bounds.left - left + (bounds.width() - tv.getWidth() * scale) / 2f);
-        tv.setTranslationY(bounds.top - top + (bounds.height() - tv.getHeight() * scale) / 2f);
-    }
-
     void closePlaybackGuide() {
         if (playbackGuide == null) return;
         playbackGuide = null;
-        positionGuideVideo(null);
         overlay.removeAllViews();
         overlay.setVisibility(View.GONE);
         root.requestFocus();

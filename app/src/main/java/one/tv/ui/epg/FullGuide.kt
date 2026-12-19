@@ -47,7 +47,8 @@ internal class FullGuide(
     private val tune: (Broadcast)->Unit,
     private val dismiss: ()->Unit,
     private val preview: (Rect?)->Unit,
-    private val edited: (Broadcast)->Unit
+    private val edited: (Broadcast)->Unit,
+    private val tdtPreview:TdtGuidePreview?=null
 ){
     private val halfHour=30*60000L
     private val tickCount=4
@@ -276,6 +277,21 @@ internal class FullGuide(
                 Column(Modifier.width(258.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     val liveChannel=groups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) }?.name.orEmpty()
                     Label(listOf("EN DIRECTO",liveChannel).filter(String::isNotBlank).joinToString(" · "),11,Muted,true)
+                    if(tdtPreview!=null){
+                        val frame by produceState<Bitmap?>(null,tdtPreview){
+                            while(true){
+                                val image=tdtPreview.frame()
+                                value=image
+                                delay(if(image==null)1000 else 150)
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Color.Black),
+                            contentAlignment=Alignment.Center){
+                            val image=frame
+                            if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                            else Label("Vista previa no disponible",12,Muted)
+                        }
+                    } else {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).onGloballyPositioned { coordinates ->
                         val position=coordinates.positionInWindow()
                         val left=position.x.roundToInt()
@@ -286,6 +302,7 @@ internal class FullGuide(
                             preview(bounds)
                         }
                     })
+                    }
                 }
                 DisposableEffect(Unit){ onDispose { preview(null) } }
             }

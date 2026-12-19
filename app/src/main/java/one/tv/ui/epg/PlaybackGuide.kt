@@ -59,7 +59,10 @@ internal class PlaybackGuide(
 
     private var synopsisScroll:ScrollState?=null
 
-    fun startTdtFullGuide(host:MainActivity) = startFullGuide(host::positionGuideVideo)
+    fun startTdtFullGuide(video:android.view.View){
+        fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss,{},::reloadEditedChannels,
+            TdtGuidePreview(video))
+    }
 
     fun startOpacityEdit() { editingOpacity = true }
 
