@@ -25,7 +25,10 @@ public class CatalogTest {
   add(2,guide("Programa","https://example.org/thumb.png").replace("</programme>",
     "<rating system='ES'><value>12</value></rating><star-rating><value>7/10</value></star-rating>"
     + "<video><quality>UHD</quality></video><audio><stereo>Dolby Audio</stereo></audio>"
-    + "<subtitles type='teletext'/><desc>Sinopsis</desc></programme>"));
+    + "<subtitles type='teletext'/><desc>Sinopsis</desc><sub-title>Marbella</sub-title>"
+    + "<episode-num system='xmltv_ns'>1.3.0</episode-num><category>Serie</category>"
+    + "<date>20211215</date><country>España</country><credits><director>Ana</director><actor>Luis</actor></credits>"
+    + "<content-descriptor>Violencia</content-descriptor></programme>"));
   long start=Catalog.time("20261215113000 +0000"),end=Catalog.time("20261215133000 +0000");
   List<GridProgramme> results=db.grid(tv,new String[]{"c","Tele","",""},start,end);
   assertEquals(1,results.size());
@@ -35,6 +38,13 @@ public class CatalogTest {
   assertEquals("UHD",programme.getQuality());
   assertEquals("SUB",programme.getAccessibility());
   assertEquals("Sinopsis",programme.getDescription());
+  assertEquals("Marbella",programme.getSubtitle());
+  assertEquals("T2 E4",programme.getEpisode());
+  assertEquals("Serie",programme.getGenre());
+  assertEquals("2021",programme.getYear());
+  assertEquals("España",programme.getCountry());
+  assertEquals("Dirección · Ana\nReparto · Luis",programme.getCredits());
+  assertEquals("Violencia",programme.getDescriptors());
   assertEquals("https://example.org/thumb.png",programme.getImage());
  }
 

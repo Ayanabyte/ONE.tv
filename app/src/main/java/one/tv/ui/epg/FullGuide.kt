@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -37,7 +42,14 @@ internal class FullGuide(
     private val halfHour=30*60000L
     private val tickCount=4
     private val duration=tickCount*halfHour
-    private val rowHeight=39.dp
+    private val rowHeight=38.dp
+    private val channelWidth=96.dp
+    private val background=Color(0xff080b10)
+    private val block=Color(0xff171e28)
+    private val liveBlock=Color(0xff253847)
+    private val nowRed=Color(0xffff484b)
+    private val amber=Color(0xffffc45c)
+    private var detailScroll:ScrollState?=null
     private val opened=System.currentTimeMillis()
     private var start by mutableLongStateOf(opened/halfHour*halfHour)
     private var cursor by mutableLongStateOf(opened)
@@ -89,16 +101,12 @@ internal class FullGuide(
                 KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN))return false
         if(event.action!=KeyEvent.ACTION_DOWN)return true
         if(details){
-            if(event.repeatCount==0)when(code){
-                KeyEvent.KEYCODE_BACK -> details=false
-                KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER -> {
-                    val group=selectedGroup
-                    val show=selected
-                    if(group!=null && show!=null && System.currentTimeMillis() in show.start until show.end){
-                        dismiss()
-                        if(group.broadcasts.none(playing))tune(group.preferred)
-                    }else details=false
-                }
+            when(code){
+                KeyEvent.KEYCODE_DPAD_UP -> detailScroll?.dispatchRawDelta(-90f)
+                KeyEvent.KEYCODE_DPAD_DOWN -> detailScroll?.dispatchRawDelta(90f)
+                KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0)details=false
+                KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER ->
+                    if(event.repeatCount==0) activateDetail()
             }
             return true
         }
@@ -130,6 +138,17 @@ internal class FullGuide(
         return true
     }
 
+    private fun activateDetail(){
+        val group=selectedGroup
+        val show=selected
+        if(group!=null && show!=null && System.currentTimeMillis() in show.start until show.end){
+            dismiss()
+            if(group.broadcasts.none(playing))tune(group.preferred)
+        }else details=false
+    }
+
+    private data class Artwork(val bitmap:Bitmap,val programme:Boolean)
+
     @Composable fun Screen(){
         val batch=visible
         val from=start
@@ -159,12 +178,12 @@ internal class FullGuide(
             } catch(_:android.database.SQLException){failed=true}
         }
         val selected=selected
-        val image by produceState<Bitmap?>(null,selected,selectedGroup){
+        val image by produceState<Artwork?>(null,selected,selectedGroup){
             value=null
             val url=selected?.image.orEmpty()
             val prefs=OnePreferences.sources(context)
             if(selected!=null && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
-                if(url.isNotBlank())value=ImageStore.load(context,listOf(url),prefs.getBoolean("cache",true))
+                if(url.isNotBlank())value=ImageStore.load(context,listOf(url),prefs.getBoolean("cache",true))?.let { Artwork(it,true) }
                 if(value==null && prefs.getBoolean("fallback",true)){
                     value=when(val broadcast=selectedGroup?.preferred){
                         is Broadcast.Terrestrial -> logos.load(
@@ -174,46 +193,137 @@ internal class FullGuide(
                             LogoKey(Medium.IPTV,broadcast.entry.source,broadcast.entry.channel.id),
                             broadcast.entry.channel,darkBackground=true)
                         null -> null
-                    }
+                    }?.let { Artwork(it,false) }
                 }
             }
         }
+
         val accent=Highlight.current
-        Box(Modifier.fillMaxSize().background(Color.Black)){
-            image?.let {
-                Image(it.asImageBitmap(),null,Modifier.fillMaxWidth().height(220.dp),contentScale=ContentScale.Crop,alpha=0.25f)
-                Box(Modifier.fillMaxWidth().height(220.dp).background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black))))
-            }
-            Column(Modifier.fillMaxSize().padding(horizontal=28.dp,vertical=14.dp)){
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                    Label("Guía TV",18)
-                    Label(clock(now),16)
-                }
-                Row(Modifier.fillMaxWidth().height(130.dp).padding(top=8.dp,bottom=8.dp),
-                    horizontalArrangement=Arrangement.spacedBy(24.dp)){
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                        Label(selected?.title ?: selectedGroup?.preferred?.name ?: "Cargando canales…",27,Paper,true)
-                        val subtitle=selected?.let { "${selectedGroup?.preferred?.name.orEmpty()}  ·  ${clock(it.start)}–${clock(it.end)}" }
-                        if(subtitle!=null)Label(subtitle,15,Muted)
-                        if(!selected?.description.isNullOrBlank())Label(selected?.description.orEmpty(),15,Paper,false,2)
-                        if(selected!=null) Metadata(selected)
-                        else if(failed)Label("No se pudo leer la programación",15,Muted)
+        val group=selectedGroup
+        if(details && selected!=null && group!=null){
+            ProgrammeDetail(selected,group,image,now,accent)
+            return
+        }
+        Column(Modifier.fillMaxSize().background(background).padding(horizontal=20.dp,vertical=10.dp)){
+            Box(Modifier.fillMaxWidth().height(174.dp)){
+                ProgrammeBackdrop(image,full=false)
+                Column(Modifier.fillMaxHeight().fillMaxWidth(.65f).padding(start=10.dp,top=4.dp,end=18.dp),
+                    verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    if(selected!=null){
+                        ProgrammeHeading(selected,group?.preferred?.name.orEmpty(),now,full=false)
+                    }else{
+                        Label(group?.preferred?.name ?: "Guía TV",26,Paper,true)
+                        Label(when {
+                            failed -> "No se pudo leer la programación"
+                            group==null || currentRows.getOrNull(index-first)==null -> "Cargando programación…"
+                            else -> "Sin programación disponible a esta hora"
+                        },14,Muted)
                     }
-                    image?.let { Image(it.asImageBitmap(),null,Modifier.width(214.dp).fillMaxHeight()
-                        .clip(RoundedCornerShape(8.dp)),contentScale=ContentScale.Crop) }
                 }
-                if(columns)Columns(batch,now,accent)
-                else Timeline(batch,now,accent)
             }
-            if(details && selected!=null){
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.65f)),contentAlignment=Alignment.Center){
-                    Column(Modifier.width(480.dp).background(Surface,RoundedCornerShape(12.dp)).padding(24.dp),
-                        verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Label(selected.title,24,Paper,true,2)
-                        Label("${clock(selected.start)}–${clock(selected.end)}",16,Muted)
-                        Label(selected.description.ifBlank { "Sin sinopsis disponible" },16,Paper,false,8)
-                        Metadata(selected)
-                        Label(if(now in selected.start until selected.end)"OK · Ver en directo" else "OK · Cerrar ficha",16,accent,true)
+            if(columns)Columns(batch,now,accent)
+            else Timeline(batch,now,accent)
+        }
+    }
+
+    @Composable private fun ProgrammeBackdrop(artwork:Artwork?,full:Boolean){
+        if(artwork==null)return
+        Box(Modifier.fillMaxSize()){
+            if(artwork.programme){
+                Image(artwork.bitmap.asImageBitmap(),null,Modifier.fillMaxHeight().fillMaxWidth(.70f)
+                    .align(Alignment.CenterEnd),contentScale=ContentScale.Crop)
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                    0f to background,.30f to background,.54f to background.copy(alpha=.78f),
+                    .82f to background.copy(alpha=.12f),1f to Color.Transparent)))
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    if(full) .45f to Color.Transparent else .72f to Color.Transparent,1f to background)))
+            }else{
+                Image(artwork.bitmap.asImageBitmap(),null,Modifier.size(if(full)230.dp else 148.dp,
+                    if(full)112.dp else 72.dp).align(Alignment.CenterEnd).padding(end=20.dp),
+                    contentScale=ContentScale.Fit)
+            }
+        }
+    }
+
+    @Composable private fun ProgrammeHeading(show:GridProgramme,name:String,now:Long,full:Boolean){
+        val live=now in show.start until show.end
+        val heading=if(live) listOf("EN DIRECTO",name).filter(String::isNotBlank).joinToString(" · ") else name
+        if(heading.isNotBlank()){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                if(live)Box(Modifier.size(7.dp).background(nowRed,CircleShape))
+                Label(heading,12,if(live)Highlight.current else Muted,true)
+            }
+        }
+        Label(show.title,if(full)37 else 26,Paper,true,if(full)2 else 1)
+        val episode=listOf(show.episode,show.subtitle).filter(String::isNotBlank).joinToString(" · ")
+        if(episode.isNotBlank())Label(episode,if(full)18 else 14,Muted)
+        val metadata=listOf(show.genre,show.year,"${(show.end-show.start)/60000} min",show.country)
+            .filter(String::isNotBlank).joinToString(" · ")
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Label(metadata,13,Muted)
+            Score(show.score)
+        }
+        Metadata(show,full)
+        if(show.description.isNotBlank())Label(show.description,if(full)16 else 14,Muted,false,if(full)Int.MAX_VALUE else 2)
+        if(full && show.credits.isNotBlank())Label(show.credits,14,Muted,false,6)
+        Progress(show,now)
+    }
+
+    @Composable private fun Progress(show:GridProgramme,now:Long){
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Label(clock(show.start),12,Muted)
+            if(now in show.start until show.end){
+                val fraction=((now-show.start).toFloat()/(show.end-show.start).coerceAtLeast(1)).coerceIn(0f,1f)
+                Box(Modifier.width(180.dp).height(4.dp).background(Color.White.copy(alpha=.20f),CircleShape)){
+                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Paper,CircleShape))
+                }
+            }else Label("–",12,Muted)
+            Label(clock(show.end),12,Muted)
+            if(now in show.start until show.end)
+                Label("Quedan ${(show.end-now+59999)/60000} min",12,Muted)
+        }
+    }
+
+    @Composable private fun ProgrammeDetail(show:GridProgramme,group:ChannelGroup,artwork:Artwork?,now:Long,accent:Color){
+        val scroll=key(group.key,show.start){rememberScrollState()}
+        DisposableEffect(scroll){
+            detailScroll=scroll
+            onDispose { if(detailScroll===scroll)detailScroll=null }
+        }
+        val upcoming by produceState<List<GridProgramme>>(emptyList(),group,show.end){
+            value=emptyList()
+            try {
+                value=repository.guideRows(listOf(group),show.end,show.end+12*60*60000L)
+                    .single().filter { it.start>=show.end }.take(3)
+            }catch(_:android.database.SQLException){ }
+        }
+        Box(Modifier.fillMaxSize().background(background)){
+            ProgrammeBackdrop(artwork,full=true)
+            Column(Modifier.fillMaxSize().padding(horizontal=38.dp,vertical=26.dp)){
+                Column(Modifier.weight(1f).fillMaxWidth(.61f).verticalScroll(scroll).padding(end=12.dp),
+                    verticalArrangement=Arrangement.spacedBy(9.dp)){
+                    Box(Modifier.height(36.dp),contentAlignment=Alignment.CenterStart){Logo(group.preferred)}
+                    ProgrammeHeading(show,group.preferred.name,now,full=true)
+                }
+                val live=now in show.start until show.end
+                val shape=RoundedCornerShape(8.dp)
+                Box(Modifier.padding(top=10.dp,bottom=14.dp).clip(shape).background(accent)
+                    .border(1.dp,Paper,shape).clickable(onClick=::activateDetail)
+                    .padding(horizontal=22.dp,vertical=10.dp)){
+                    Label(if(live)"▶  Ver ahora" else "Volver a la guía",17,Color.Black,true)
+                }
+                if(upcoming.isNotEmpty()){
+                    Label("A continuación",14,Muted,true)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        upcoming.forEach { next ->
+                            Row(Modifier.weight(1f).height(48.dp).background(block,shape).padding(horizontal=10.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                                Label(clock(next.start),13,Muted)
+                                Box(Modifier.weight(1f)){Label(next.title,14,Paper,false,2)}
+                                if(next.age.isNotBlank())AgeBadge(next.age)
+                            }
+                        }
                     }
                 }
             }
@@ -222,12 +332,19 @@ internal class FullGuide(
 
     @Composable private fun Timeline(batch:List<ChannelGroup>,now:Long,accent:Color){
         Row(Modifier.fillMaxWidth()){
-            Column(Modifier.width(66.dp)){
+            Column(Modifier.width(channelWidth).padding(end=5.dp)){
                 val date=remember(start){DateFormat.getDateInstance(DateFormat.SHORT).format(Date(start))}
                 Box(Modifier.height(30.dp),contentAlignment=Alignment.CenterStart){Label(date,12,Muted)}
-                batch.forEach { group ->
-                    Box(Modifier.fillMaxWidth().height(rowHeight),contentAlignment=Alignment.Center){
-                        Logo(group.preferred)
+                batch.forEachIndexed { row,group ->
+                    key(group.key){
+                        val broadcast=group.preferred
+                        val number=(broadcast as? Broadcast.Terrestrial)?.channel?.number.orEmpty()
+                        Row(Modifier.fillMaxWidth().height(rowHeight).padding(vertical=2.dp)
+                            .background(block,RoundedCornerShape(6.dp)).padding(horizontal=6.dp),
+                            verticalAlignment=Alignment.CenterVertically){
+                            Box(Modifier.width(25.dp)){Label(number.ifBlank { (first+row+1).toString() },12,Muted)}
+                            Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Logo(broadcast)}
+                        }
                     }
                 }
             }
@@ -238,11 +355,11 @@ internal class FullGuide(
                     Box(Modifier.fillMaxWidth().height(30.dp)){
                         for(tick in 0 until tickCount){
                             val time=start+tick*halfHour
-                            Box(Modifier.offset(x=x(time))){Label(clock(time),13,Muted)}
+                            Box(Modifier.offset(x=x(time)+5.dp).padding(top=3.dp)){Label(clock(time),12,Muted)}
                         }
                     }
                     batch.forEachIndexed { row,_ ->
-                        Box(Modifier.fillMaxWidth().height(50.dp)){
+                        Box(Modifier.fillMaxWidth().height(rowHeight)){
                             val programmes=currentRows.getOrNull(row).orEmpty()
                             if(programmes.isEmpty()){
                                 val focus=row+first==index
@@ -260,10 +377,11 @@ internal class FullGuide(
                                 val cell=(x(show.end)-x0-3.dp).coerceAtLeast(0.dp)
                                 if(cell>2.dp){
                                     Box(Modifier.offset(x=x0).width(cell).fillMaxHeight().padding(vertical=2.dp)
-                                        .background(if(now in show.start until show.end)Color(0xff1d353f) else Surface,shape)
+                                        .background(if(now in show.start until show.end)liveBlock else block,shape)
                                         .then(if(focus)Modifier.border(1.dp,accent,shape) else Modifier)
                                          .padding(horizontal=if(cell<65.dp)3.dp else 7.dp),contentAlignment=Alignment.CenterStart){
-                                        if(cell>=40.dp)Label(show.title,13,Paper,focus,2)
+                                        val ink=if(!focus && show.end<=now)Muted else Paper
+                                        if(cell>=40.dp)Label(show.title,13,ink,focus,2)
                                         else if(cell>=15.dp)Label("…",12,Muted)
                                     }
                                 }
@@ -272,8 +390,14 @@ internal class FullGuide(
                     }
                 }
                 if(now in start until start+duration && batch.isNotEmpty()){
-                    Box(Modifier.offset(x=x(now)).padding(top=27.dp).width(1.dp)
-                        .height(rowHeight*batch.size).background(accent.copy(alpha=.75f)))
+                    val currentX=x(now)
+                    Box(Modifier.offset(x=currentX).padding(top=24.dp).width(1.dp)
+                        .height(rowHeight*batch.size+6.dp).background(nowRed.copy(alpha=.85f)))
+                    Box(Modifier.offset(x=(currentX-22.dp).coerceIn(0.dp,(width-44.dp).coerceAtLeast(0.dp)))
+                        .width(44.dp).height(21.dp).background(nowRed,RoundedCornerShape(5.dp)),
+                        contentAlignment=Alignment.Center){
+                        Label(clock(now),11,Paper,true)
+                    }
                 }
             }
         }
@@ -313,24 +437,82 @@ internal class FullGuide(
         }
     }
 
-    @Composable private fun Metadata(show:GridProgramme){
-        val age=show.age.trim().lowercase(Locale.ROOT).replace("+","")
-        val ageIcon=age.takeIf { it in setOf("0","7","12","16","18","tp","x","infantil") }
+
+    @Composable private fun Score(raw:String){
+        if(raw.isBlank())return
+        val parts=raw.split('/').map { it.trim().replace(',','.').toFloatOrNull() }
+        val value=parts.firstOrNull()
+        val maximum=parts.getOrNull(1)
+        if(parts.size==2 && value!=null && maximum!=null && maximum>0 && value in 0f..maximum){
+            val stars=kotlin.math.round(value/maximum*5f).toInt().coerceIn(0,5)
+            Label("★".repeat(stars)+"☆".repeat(5-stars)+"  "+raw,13,amber)
+        }else Label("★ $raw",13,amber)
+    }
+
+    private fun ageKey(age:String)=age.trim().lowercase(Locale.ROOT).replace("+","")
+    private fun supportedAge(age:String)=ageKey(age).takeIf { it in setOf("0","7","12","16","18","tp","x","infantil") }
+
+    @Composable private fun AgeBadge(age:String){
+        val icon=supportedAge(age)
+        Badge(age,icon?.let { "clasificaciones/es/series-tv/alternativas/04-edades-colores-boe/$it.svg" })
+    }
+
+    private data class Warning(val label:String,val asset:String)
+    private fun warnings(value:String):List<Warning> = value.split('|').mapNotNull { description ->
+        when(Catalog.norm(description)){
+            "violencia" -> Warning("Violencia","violencia")
+            "sexo" -> Warning("Sexo","sexo")
+            "miedo","miedooangustia" -> Warning("Miedo o angustia","miedo-o-angustia")
+            "drogas","drogasysustanciastoxicas" -> Warning("Drogas","drogas-y-sustancias-toxicas")
+            "discriminacion" -> Warning("Discriminación","discriminacion")
+            "conductasimitables" -> Warning("Conductas imitables","conductas-imitables")
+            "lenguaje" -> Warning("Lenguaje","lenguaje")
+            else -> null
+        }
+    }.distinct()
+
+    @Composable private fun Warnings(items:List<Warning>){
+        items.forEach { item ->
+            Badge(item.label,"clasificaciones/es/series-tv/alternativas/03-descriptores-transparentes/${item.asset}.svg")
+        }
+    }
+
+    @Composable private fun Metadata(show:GridProgramme,full:Boolean){
+        val warnings=remember(show.descriptors){warnings(show.descriptors)}
         val quality=show.quality.uppercase(Locale.ROOT)
         val audio=show.audio.lowercase(Locale.ROOT)
-        Row(horizontalArrangement=Arrangement.spacedBy(9.dp),verticalAlignment=Alignment.CenterVertically){
-            if(ageIcon!=null) Badge(age.uppercase(Locale.ROOT),"clasificaciones/es/series-tv/alternativas/04-edades-colores-boe/$ageIcon.svg")
-            else if(age.isNotBlank())Badge(age,null)
-            if(show.score.isNotBlank())Label("★ ${show.score}",14)
-            if(quality.isNotBlank())Badge(quality,if(quality in setOf("4K","UHD","2160P"))"tecnicos/minimalista/resolucion/4k.svg" else null)
-            if(audio.isNotBlank())Badge(show.audio,when {
-                "atmos" in audio -> "tecnicos/minimalista/audio/dolby-atmos.svg"
-                "dolby" in audio -> "tecnicos/minimalista/audio/dolby-audio.svg"
-                else -> null
-            })
-            if("SUB" in show.accessibility)Badge("SUB","accesibilidad/subtitles-svgrepo-com.svg")
-            if("SIGN" in show.accessibility)Badge("LSE","accesibilidad/lengua-de-signos.svg")
-            if("AD" in show.accessibility.split(','))Badge("AD",null)
+        val hasTechnical=quality.isNotBlank() || audio.isNotBlank() || show.accessibility.isNotBlank()
+        if(full && show.age.isNotBlank()){
+            val age=ageKey(show.age)
+            val note=when(age){
+                "0","tp" -> "Apto para todos los públicos"
+                "7","12","16","18" -> "No recomendado para menores de $age años"
+                else -> ""
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                AgeBadge(show.age)
+                if(note.isNotEmpty())Label(note,13,Muted)
+            }
+        }
+        if(full && warnings.isNotEmpty()){
+            warnings.chunked(5).forEach { line ->
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){Warnings(line)}
+            }
+        }
+        if(hasTechnical || (!full && (show.age.isNotBlank() || warnings.isNotEmpty()))){
+            Row(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
+                if(!full && show.age.isNotBlank())AgeBadge(show.age)
+                if(!full)Warnings(warnings.take(4))
+                if(quality.isNotBlank())Badge(quality,if(quality in setOf("4K","UHD","2160P"))"tecnicos/minimalista/resolucion/4k.svg" else null)
+                if(audio.isNotBlank())Badge(show.audio,when {
+                    "atmos" in audio -> "tecnicos/minimalista/audio/dolby-atmos.svg"
+                    "dolby" in audio -> "tecnicos/minimalista/audio/dolby-audio.svg"
+                    else -> null
+                })
+                if("SUB" in show.accessibility)Badge("SUB","accesibilidad/subtitles-svgrepo-com.svg")
+                if("SIGN" in show.accessibility)Badge("LSE","accesibilidad/lengua-de-signos.svg")
+                if("AD" in show.accessibility.split(','))Badge("AD",null)
+            }
         }
     }
 
@@ -346,5 +528,5 @@ internal class FullGuide(
         }
     }
 
-    private fun clock(time:Long)=DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time))
+    private fun clock(time:Long)=java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(time))
 }

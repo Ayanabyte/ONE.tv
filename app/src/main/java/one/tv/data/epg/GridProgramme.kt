@@ -10,7 +10,14 @@ internal data class GridProgramme(
     val score: String,
     val quality: String,
     val audio: String,
-    val accessibility: String
+    val accessibility: String,
+    val subtitle: String = "",
+    val episode: String = "",
+    val genre: String = "",
+    val year: String = "",
+    val country: String = "",
+    val credits: String = "",
+    val descriptors: String = ""
 )
 
 internal fun Broadcast.guideStation(): Pair<String,Array<String>> = when(this){

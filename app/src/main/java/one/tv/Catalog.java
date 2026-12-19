@@ -32,6 +32,7 @@ final class Catalog {
   db.execSQL("CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY AUTOINCREMENT,k INTEGER,name TEXT,url TEXT,stamp INTEGER,status TEXT,embedded TEXT)");
   db.execSQL("CREATE TABLE IF NOT EXISTS channels(s INTEGER,id TEXT,name TEXT,alias TEXT,logo TEXT,url TEXT,PRIMARY KEY(s,id))");
   db.execSQL("CREATE TABLE IF NOT EXISTS shows(s INTEGER,id TEXT,a INTEGER,b INTEGER,title TEXT,description TEXT,image TEXT,uid TEXT,PRIMARY KEY(s,id,a))");
+  db.execSQL("CREATE TABLE IF NOT EXISTS show_editorial(s INTEGER,id TEXT,a INTEGER,subtitle TEXT,episode TEXT,genre TEXT,year TEXT,country TEXT,credits TEXT,descriptors TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_details(s INTEGER,id TEXT,a INTEGER,age TEXT,score TEXT,quality TEXT,audio TEXT,accessibility TEXT,PRIMARY KEY(s,id,a))");
  }
  static final String[] fields={"Programación","Descripciones","Miniaturas","Logotipos"};
@@ -50,7 +51,7 @@ final class Catalog {
  private final GuideResolver guides=new GuideResolver(this);
  List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
-  for(String table:new String[]{"channels","shows","show_details"})db.delete(table,"s=?",new String[]{id});
+  for(String table:new String[]{"channels","shows","show_details","show_editorial"})db.delete(table,"s=?",new String[]{id});
  }
  static String attr(String line,String key){
   Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=\"([^\"]+)\"").matcher(line);
@@ -172,6 +173,8 @@ final class Catalog {
    String id=p.getAttributeValue(null,show?"channel":"id"),name="",desc="",icon="",uid="";
    String age="",score="",quality="",audio="";
    Set<String> accessibility=new LinkedHashSet<>();
+   Set<String> descriptors=new LinkedHashSet<>();
+   String subtitle="",episode="",genre="",year="",country="",credits="";
    String a=p.getAttributeValue(null,"start"),b=p.getAttributeValue(null,"stop");
    while(p.next()!=1&&!(p.getEventType()==3&&p.getDepth()==2)){
     if(p.getEventType()!=2||p.getDepth()!=3)continue;
@@ -184,6 +187,20 @@ final class Catalog {
      if(src==null||src.isEmpty())src=p.getAttributeValue(null,"href");
      icon=src==null||src.isEmpty()?p.nextText():src;
     }
+    else if(show&&tag.equals("sub-title")&&subtitle.isEmpty())subtitle=p.nextText().trim();
+    else if(show&&tag.equals("category")&&genre.isEmpty())genre=p.nextText().trim();
+    else if(show&&tag.equals("country")&&country.isEmpty())country=p.nextText().trim();
+    else if(show&&tag.equals("date")&&year.isEmpty()){
+     String date=p.nextText().trim();
+     if(date.matches("[0-9]{4}([0-9]{4})?"))year=date.substring(0,4);
+    }
+    else if(show&&tag.equals("credits"))credits=credits(p);
+    else if(show&&tag.equals("content-descriptor")){
+     String descriptor=p.nextText().trim();
+     if(!descriptor.isEmpty()&&descriptor.length()<=80&&descriptors.size()<7)descriptors.add(descriptor);
+    }
+    else if(show&&tag.equals("episode-num")&&"xmltv_ns".equals(p.getAttributeValue(null,"system")))
+     episode=episode(p.nextText());
     else if(show&&tag.equals("rating")&&age.isEmpty())age=detail(p,"value");
     else if(show&&tag.equals("star-rating")&&score.isEmpty())score=detail(p,"value");
     else if(show&&tag.equals("video"))quality=detail(p,"quality");
@@ -202,11 +219,38 @@ final class Catalog {
     db.execSQL("INSERT OR IGNORE INTO shows VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,end,name,desc,icon,uid});
     if(!age.isEmpty()||!score.isEmpty()||!quality.isEmpty()||!audio.isEmpty()||!accessibility.isEmpty())
      db.execSQL("INSERT OR IGNORE INTO show_details VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,age,score,quality,audio,String.join(",",accessibility)});
+    if(!subtitle.isEmpty()||!episode.isEmpty()||!genre.isEmpty()||!year.isEmpty()||!country.isEmpty()||!credits.isEmpty()||!descriptors.isEmpty())
+     db.execSQL("INSERT OR IGNORE INTO show_editorial VALUES(?,?,?,?,?,?,?,?,?,?)",
+        new Object[]{s,id,start,subtitle,episode,genre,year,country,credits,String.join("|",descriptors)});
     db.execSQL("INSERT OR IGNORE INTO channels VALUES(?,?,?,'','','')",new Object[]{s,id,id});
    }else db.execSQL("INSERT OR REPLACE INTO channels VALUES(?,?,?,'',?,'')",new Object[]{s,id,name,icon});
    count++;
   }
   if(count==0)throw new IOException();
+ }
+ private static String episode(String value){
+  Matcher match=Pattern.compile("^(\\d{0,6})(?:/\\d+)?\\s*\\.\\s*(\\d{0,6})(?:/\\d+)?").matcher(value.trim());
+  if(!match.find())return "";
+  List<String> bits=new ArrayList<>(2);
+  if(!match.group(1).isEmpty())bits.add("T"+(Integer.parseInt(match.group(1))+1));
+  if(!match.group(2).isEmpty())bits.add("E"+(Integer.parseInt(match.group(2))+1));
+  return String.join(" ",bits);
+ }
+ private static String credits(XmlPullParser p)throws Exception{
+  int depth=p.getDepth();
+  List<String> directors=new ArrayList<>(),actors=new ArrayList<>();
+  while(p.next()!=XmlPullParser.END_DOCUMENT){
+   if(p.getEventType()==XmlPullParser.END_TAG&&p.getDepth()==depth)break;
+   if(p.getEventType()!=XmlPullParser.START_TAG||p.getDepth()!=depth+1)continue;
+   List<String> target="director".equals(p.getName())?directors:"actor".equals(p.getName())?actors:null;
+   if(target==null)continue;
+   String name=p.nextText().trim();
+   if(!name.isEmpty()&&name.length()<=100&&target.size()<6)target.add(name);
+  }
+  List<String> result=new ArrayList<>(2);
+  if(!directors.isEmpty())result.add("Dirección · "+String.join(", ",directors));
+  if(!actors.isEmpty())result.add("Reparto · "+String.join(", ",actors));
+  return String.join("\n",result);
  }
  private static String detail(XmlPullParser p,String tag)throws Exception{
   int depth=p.getDepth();

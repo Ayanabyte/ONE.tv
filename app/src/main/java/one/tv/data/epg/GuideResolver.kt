@@ -86,8 +86,10 @@ internal class GuideResolver(private val store:Catalog) {
             val id=ids.getOrPut(source){match(list,ch,source)}
             if(id.isEmpty()) emptyList() else store.rows(
                 """SELECT p.a,p.b,p.title,p.description,p.image,p.uid,
-                    d.age,d.score,d.quality,d.audio,d.accessibility FROM shows p
+                    d.age,d.score,d.quality,d.audio,d.accessibility,
+                    e.subtitle,e.episode,e.genre,e.year,e.country,e.credits,e.descriptors FROM shows p
                     LEFT JOIN show_details d ON d.s=p.s AND d.id=p.id AND d.a=p.a
+                    LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
                     WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a LIMIT 600""",
                 source,id,end.toString(),start.toString())
         }
@@ -109,7 +111,8 @@ internal class GuideResolver(private val store:Catalog) {
                 return ""
             }
             GridProgramme(row[0].toLong(),row[1].toLong(),row[2],enrichment(1,descriptions),
-                enrichment(2,images),row[6],row[7],row[8],row[9],row[10])
+                enrichment(2,images),row[6],row[7],row[8],row[9],row[10],
+                row[11],row[12],row[13],row[14],row[15],row[16],row[17])
         }
     }
 
