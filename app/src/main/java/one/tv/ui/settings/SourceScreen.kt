@@ -156,7 +156,7 @@ class SourceScreen:ComponentActivity(){
     }
     private suspend fun detail(id:String):Panel {
         val s=repo.sources(kind).first { it.id==id }
-        val guides=if(kind==0)listOf(0,2).associateWith { actions.ranked(2,it) } else emptyMap()
+        val guides=if(kind==0)listOf(0,2,4).associateWith { actions.ranked(2,it) } else emptyMap()
         return Panel(s.name,buildList {
             add(toggle("Activada","on$id"))
             if(s.url.isNotBlank()){
@@ -177,15 +177,7 @@ class SourceScreen:ComponentActivity(){
             add(Option("Sustituir por archivo"){file(id,s.name)})
             if(kind==2)Catalog.fields.forEachIndexed { i,title->add(toggle(title,"$i/$id")) }
             if(kind==0){
-                guides.forEach { (field,available)->
-                    val title=if(field==0)"EPG principal" else "Miniaturas"
-                    val key=(if(field==0)"guide" else "thumb")+id
-                    val values=listOf("" to "Automático","-" to (if(field==0)"Sin EPG" else "Sin miniaturas"))+available
-                    val value=values.firstOrNull { it.first==prefs.getString(key,"") }?.second?:"No disponible"
-                    add(Option(title,value,submenu=true){
-                        choose(title,values.map { it.second }){prefs.edit().putString(key,values[it].first).apply();render()}
-                    })
-                }
+                guides.forEach { (field,available)->add(guideChoice(id,field,available)) }
                 add(toggle("Completar con otras fuentes","fill$id"))
                 add(toggle("Asignar automáticamente","auto$id"))
                 if(s.embedded.matches(Regex("""https?://\S+""")))add(Option("Usar EPG incluido"){
@@ -230,10 +222,33 @@ class SourceScreen:ComponentActivity(){
             }
         },message=if(entries.isEmpty())"Sin fuentes activas para este apartado" else "")
     }
-    private fun images()=Panel("Miniaturas",listOf(toggle("Activadas","images"),toggle("Live TV","live"),
-        toggle("Guía EPG","epg"),toggle("Información del reproductor","player"),
-        toggle("Usar logotipo si falta la miniatura","fallback"),toggle("Guardar en caché","cache"),
-        Option("Limpiar caché"){render { one.tv.data.cache.ImageStore.clear(applicationContext);toast("Caché vaciada") }}))
+    private fun guideChoice(id:String,field:Int,available:List<Pair<String,String>>):Option{
+        val title=when(field){0 -> "EPG principal";2 -> "EPG para póster";else -> "EPG para fanart"}
+        val key=(when(field){0 -> "guide";2 -> "thumb";else -> "fanart"})+id
+        val values=listOf("" to "Automático","-" to (if(field==0)"Sin EPG" else "Desactivado"))+available
+        val value=values.firstOrNull { it.first==prefs.getString(key,"") }?.second?:"No disponible"
+        return Option(title,value,submenu=true){
+            choose(title,values.map { it.second }){prefs.edit().putString(key,values[it].first).apply();render()}
+        }
+    }
+    private suspend fun images():Panel{
+        val wide=prefs.getString("epg_artwork","poster")=="fanart"
+        return Panel("Imágenes de programas",listOf(toggle("Activadas","images"),toggle("Live TV","live"),
+            toggle("Guía EPG","epg"),
+            Option("Imagen en la guía EPG",if(wide)"Fanart (horizontal)" else "Póster (vertical)",submenu=true){
+                choose("Imagen en la guía EPG",listOf("Póster (vertical)","Fanart (horizontal)")){
+                    prefs.edit().putString("epg_artwork",if(it==1)"fanart" else "poster").apply();render()
+                }
+            },
+            option("Fuentes de imágenes TDT"){Panel("Imágenes TDT",listOf(
+                guideChoice("tdt",2,actions.ranked(2,2)),
+                guideChoice("tdt",4,actions.ranked(2,4)),
+                toggle("Completar con otras fuentes","filltdt")
+            ))},
+            toggle("Información del reproductor","player"),
+            toggle("Usar logotipo si falta la miniatura","fallback"),toggle("Guardar en caché","cache"),
+            Option("Limpiar caché"){render { one.tv.data.cache.ImageStore.clear(applicationContext);toast("Caché vaciada") }}))
+    }
     private fun closeQr(){
         qrJob?.cancel();qrJob=null
         transfer?.close();transfer=null;qr=null
@@ -259,3 +274,4 @@ class SourceScreen:ComponentActivity(){
         }
     }
 }
+

@@ -33,10 +33,11 @@ final class Catalog {
   db.execSQL("CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY AUTOINCREMENT,k INTEGER,name TEXT,url TEXT,stamp INTEGER,status TEXT,embedded TEXT)");
   db.execSQL("CREATE TABLE IF NOT EXISTS channels(s INTEGER,id TEXT,name TEXT,alias TEXT,logo TEXT,url TEXT,PRIMARY KEY(s,id))");
   db.execSQL("CREATE TABLE IF NOT EXISTS shows(s INTEGER,id TEXT,a INTEGER,b INTEGER,title TEXT,description TEXT,image TEXT,uid TEXT,PRIMARY KEY(s,id,a))");
+  db.execSQL("CREATE TABLE IF NOT EXISTS show_artwork(s INTEGER,id TEXT,a INTEGER,poster TEXT,fanart TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_editorial(s INTEGER,id TEXT,a INTEGER,subtitle TEXT,episode TEXT,genre TEXT,year TEXT,country TEXT,credits TEXT,descriptors TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_details(s INTEGER,id TEXT,a INTEGER,age TEXT,score TEXT,quality TEXT,audio TEXT,accessibility TEXT,PRIMARY KEY(s,id,a))");
  }
- static final String[] fields={"Programación","Descripciones","Miniaturas","Logotipos"};
+ static final String[] fields={"Programación","Descripciones","Póster","Logotipos","Fanart"};
  boolean flag(String key){return prefs.getBoolean(key,true);}
  List<String[]> rows(String sql,String...args){
   List<String[]> out=new ArrayList<>();
@@ -53,7 +54,7 @@ final class Catalog {
  GuideResolver guideResolver(){return guides;}
  List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
-  for(String table:new String[]{"channels","shows","show_details","show_editorial"})db.delete(table,"s=?",new String[]{id});
+  for(String table:new String[]{"channels","shows","show_details","show_editorial","show_artwork"})db.delete(table,"s=?",new String[]{id});
  }
  static String attr(String line,String key){
   Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=\"([^\"]+)\"").matcher(line);
@@ -173,7 +174,7 @@ final class Catalog {
    if(p.getEventType()!=2||p.getDepth()!=2)continue;
    boolean show="programme".equals(p.getName());
    if(!show&&!"channel".equals(p.getName()))continue;
-   String id=p.getAttributeValue(null,show?"channel":"id"),name="",desc="",icon="",uid="";
+   String id=p.getAttributeValue(null,show?"channel":"id"),name="",desc="",icon="",uid="",poster="",fanart="";
    String age="",score="",quality="",audio="";
    Set<String> accessibility=new LinkedHashSet<>();
    Set<String> descriptors=new LinkedHashSet<>();
@@ -184,11 +185,18 @@ final class Catalog {
     String tag=p.getName();
     if(tag.equals(show?"title":"display-name")&&name.isEmpty())name=p.nextText();
     else if(tag.equals("desc"))desc=p.nextText();
-    else if(tag.equals("icon"))icon=p.getAttributeValue(null,"src");
-    else if(tag.equals("image")&&(icon==null||icon.isEmpty())){
+    else if(tag.equals("icon")||tag.equals("image")){
+     String type=artworkType(p);
      String src=p.getAttributeValue(null,"src");
      if(src==null||src.isEmpty())src=p.getAttributeValue(null,"href");
-     icon=src==null||src.isEmpty()?p.nextText():src;
+     if((src==null||src.isEmpty())&&tag.equals("image"))src=p.nextText();
+     if(src!=null&&!src.trim().isEmpty()){
+      src=src.trim();
+      if(show&&type.isEmpty())type=artworkUrlType(src);
+      if(show&&type.equals("poster")){if(poster.isEmpty())poster=src;}
+      else if(show&&type.equals("fanart")){if(fanart.isEmpty())fanart=src;}
+      else if(icon.isEmpty())icon=src;
+     }
     }
     else if(show&&tag.equals("sub-title")&&subtitle.isEmpty())subtitle=p.nextText().trim();
     else if(show&&tag.equals("category")&&genre.isEmpty())genre=p.nextText().trim();
@@ -220,6 +228,7 @@ final class Catalog {
     if(a==null||b==null)continue;
     long start=time(a),end=time(b);if(end<=start)continue;
     db.execSQL("INSERT OR IGNORE INTO shows VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,end,name,desc,icon,uid});
+    if(!poster.isEmpty()||!fanart.isEmpty())db.execSQL("INSERT OR IGNORE INTO show_artwork VALUES(?,?,?,?,?)",new Object[]{s,id,start,poster,fanart});
     if(!age.isEmpty()||!score.isEmpty()||!quality.isEmpty()||!audio.isEmpty()||!accessibility.isEmpty())
      db.execSQL("INSERT OR IGNORE INTO show_details VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,age,score,quality,audio,String.join(",",accessibility)});
     if(!subtitle.isEmpty()||!episode.isEmpty()||!genre.isEmpty()||!year.isEmpty()||!country.isEmpty()||!credits.isEmpty()||!descriptors.isEmpty())
@@ -230,6 +239,25 @@ final class Catalog {
    count++;
   }
   if(count==0)throw new IOException();
+ }
+ private static String artworkUrlType(String url){
+  String path=url.toLowerCase(Locale.ROOT).split("[?#]",2)[0];
+  if(path.matches(".*(?:^|[/_.-])(?:poster|posters|portrait)(?:[/_.-]|$).*"))return "poster";
+  if(path.matches(".*(?:^|[/_.-])(?:fanart|backdrop|backdrops|landscape)(?:[/_.-]|$).*"))return "fanart";
+  return "";
+ }
+ private static String artworkType(XmlPullParser p){
+  String type=Objects.toString(p.getAttributeValue(null,"type"),"").toLowerCase(Locale.ROOT);
+  String orient=Objects.toString(p.getAttributeValue(null,"orient"),Objects.toString(p.getAttributeValue(null,"orientation"),"")).toLowerCase(Locale.ROOT);
+  if(Arrays.asList("poster","portrait","cover","vertical").contains(type))return "poster";
+  if(Arrays.asList("fanart","backdrop","background","landscape","horizontal","banner").contains(type))return "fanart";
+  if(Arrays.asList("p","portrait","vertical").contains(orient))return "poster";
+  if(Arrays.asList("l","landscape","horizontal").contains(orient))return "fanart";
+  try{
+   int w=Integer.parseInt(p.getAttributeValue(null,"width")),h=Integer.parseInt(p.getAttributeValue(null,"height"));
+   if(w>0&&h>0){if(w<h)return "poster";if(w>h)return "fanart";}
+  }catch(NumberFormatException ignored){}
+  return "";
  }
  private static String episode(String value){
   Matcher match=Pattern.compile("^(\\d{0,6})(?:/\\d+)?\\s*\\.\\s*(\\d{0,6})(?:/\\d+)?").matcher(value.trim());
@@ -272,3 +300,4 @@ final class Catalog {
  List<GridProgramme> grid(String list,String[] ch,long start,long end){return guides.grid(list,ch,start,end);}
  String[] current(String list,String[] ch,long now){return guides.current(list,ch,now);}
 }
+

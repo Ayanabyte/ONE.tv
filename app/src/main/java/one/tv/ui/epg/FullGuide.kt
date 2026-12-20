@@ -446,7 +446,7 @@ internal class FullGuide(
                         },14,Muted)
                     }
                 }
-                Box(Modifier.width(108.dp).fillMaxHeight().background(background).padding(7.dp),
+                Box(Modifier.width(if(OnePreferences.sources(context).getString("epg_artwork","poster")=="fanart") 176.dp else 108.dp).fillMaxHeight().background(background).padding(7.dp),
                     contentAlignment=Alignment.Center){
                     image?.let { Image(it.bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
                 }
@@ -824,3 +824,4 @@ internal class FullGuide(
 
     private fun clock(time:Long)=java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(time))
 }
+

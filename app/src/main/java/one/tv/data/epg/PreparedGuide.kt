@@ -15,7 +15,7 @@ internal fun guideDay(time:Long,offset:Int=0):Long=Calendar.getInstance().apply 
 
 internal class PreparedGuide(private val catalog:Catalog){
     fun revision():String{
-        val state=catalog.rows("SELECT id,k,stamp FROM sources WHERE k IN (0,2) ORDER BY id")
+        val state="artwork-v2|"+catalog.rows("SELECT id,k,stamp FROM sources WHERE k IN (0,2) ORDER BY id")
             .joinToString("|"){it.joinToString(":")}+catalog.prefs.all.toSortedMap().entries.joinToString("|")
         return java.security.MessageDigest.getInstance("SHA-256").digest(state.toByteArray())
             .joinToString(""){ "%02x".format(it.toInt() and 255) }
@@ -67,3 +67,4 @@ internal class PreparedGuide(private val catalog:Catalog){
         a.getString(4),a.getString(5),a.getString(6),a.getString(7),a.getString(8),a.getString(9),a.getString(10),
         a.getString(11),a.getString(12),a.getString(13),a.getString(14),a.getString(15),a.getString(16))
 }
+

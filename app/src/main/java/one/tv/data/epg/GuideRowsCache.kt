@@ -21,10 +21,10 @@ internal object GuideRowsCache {
     val revision=version.asStateFlow()
 
     private val listener=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
-        if(key==null || key=="images" || key=="epg" || key.startsWith("on") ||
+        if(key==null || key=="images" || key=="epg" || key=="epg_artwork" || key.startsWith("fanart") || key.startsWith("on") ||
             key.startsWith("map/") || key.startsWith("guide") || key.startsWith("thumb") ||
             key.startsWith("fill") || key.startsWith("auto") || key.startsWith("2rank") ||
-            (key.length>2 && key[0] in '0'..'3' && key[1]=='/')) invalidate()
+            (key.length>2 && key[0] in '0'..'4' && key[1]=='/')) invalidate()
     }
     private var observed:SharedPreferences?=null
     @Synchronized fun observe(prefs:SharedPreferences){
@@ -51,3 +51,4 @@ internal object GuideRowsCache {
         if(rows.isNotEmpty() && key.revision==revision.value)cache.put(key,rows)
     }
 }
+

@@ -10,8 +10,8 @@ internal class GuideResolver(private val store:Catalog) {
     }
     fun ranked(list:String,field:Int):List<String>{
         val available=order(2,field)
-        if(list=="tdt")return available
-        val key=if(field==2)"thumb" else "guide"
+        if(list=="tdt" && field!=2 && field!=4)return available
+        val key=when(field){2 -> "thumb";4 -> "fanart";else -> "guide"}
         val chosen=store.prefs.getString(key+list,"").orEmpty()
         if(chosen=="-")return emptyList()
         val fill=store.flag("fill$list")
@@ -87,6 +87,12 @@ internal class GuideResolver(private val store:Catalog) {
 
     fun rankedChannel(list:String,field:Int,station:Array<String>):List<String>{
         if(store.prefs.getString("map/block/$list/${station[0]}","")=="1")return emptyList()
+        // An explicitly selected image feed (or disabled artwork) takes precedence
+        // over manual channel links; those links still resolve channel IDs.
+        if(field==2 || field==4){
+            val key=(if(field==2)"thumb" else "fanart")+list
+            if(store.prefs.getString(key,"").orEmpty().isNotEmpty())return ranked(list,field)
+        }
         val linked=order(2,field).filter { source ->
             prefsMapping(list,source,station[0]).let { it.isNotBlank() && it!="-" }
         }
@@ -115,7 +121,8 @@ internal class GuideResolver(private val store:Catalog) {
             if(id.isEmpty()) emptyList() else store.rows(
                 """SELECT p.a,p.b,p.title,p.description,p.image,p.uid,
                     d.age,d.score,d.quality,d.audio,d.accessibility,
-                    e.subtitle,e.episode,e.genre,e.year,e.country,e.credits,e.descriptors FROM shows p
+                    e.subtitle,e.episode,e.genre,e.year,e.country,e.credits,e.descriptors,art.poster,art.fanart FROM shows p
+                    LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a
                     LEFT JOIN show_details d ON d.s=p.s AND d.id=p.id AND d.a=p.a
                     LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
                     WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a LIMIT 600""",
@@ -129,7 +136,8 @@ internal class GuideResolver(private val store:Catalog) {
             }
         }
         val descriptions=rankedChannel(list,1,ch)
-        val images=if(store.flag("images")&&store.flag("epg"))rankedChannel(list,2,ch) else emptyList()
+        val fanart=store.prefs.getString("epg_artwork","poster")=="fanart"
+        val images=if(store.flag("images")&&store.flag("epg"))rankedChannel(list,if(fanart)4 else 2,ch) else emptyList()
         return schedule.sortedBy { it[0].toLong() }.map { row ->
             fun enrichment(field:Int, sources:List<String>):String {
                 for(source in sources){
@@ -138,8 +146,16 @@ internal class GuideResolver(private val store:Catalog) {
                 }
                 return ""
             }
+            fun artwork(base:Array<String>,sources:List<String>,wide:Boolean):String {
+                for(source in sources){
+                    val candidate=rows(source).singleOrNull { compatible(base,it) } ?: continue
+                    val url=candidate[if(wide)19 else 18].ifBlank { candidate[4] }
+                    if(url.isNotBlank())return url
+                }
+                return ""
+            }
             GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),plain(enrichment(1,descriptions)),
-                enrichment(2,images),row[6],row[7],row[8],row[9],row[10],
+                artwork(row,images,fanart),row[6],row[7],row[8],row[9],row[10],
                 plain(row[11]),row[12],row[13],row[14],row[15],row[16],row[17])
         }
     }
@@ -160,7 +176,7 @@ internal class GuideResolver(private val store:Catalog) {
                 }
                 val start=if(field==0)now.toString() else result[0]
                 val end=if(field==0)(now+1).toString() else result[1]
-                val hits=store.rows("SELECT a,b,title,description,image,uid FROM shows WHERE s=? AND id=? AND a<? AND b>? ORDER BY a DESC",source,id,end,start)
+                val hits=store.rows("SELECT p.a,p.b,p.title,p.description,COALESCE(NULLIF(art.poster,''),p.image),p.uid FROM shows p LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a DESC",source,id,end,start)
                 if(field==0){
                     val anchor=hits.firstOrNull() ?: continue
                     for(i in listOf(0,1,2,5))result[i]=anchor[i]
@@ -177,3 +193,4 @@ internal class GuideResolver(private val store:Catalog) {
         return result
     }
 }
+

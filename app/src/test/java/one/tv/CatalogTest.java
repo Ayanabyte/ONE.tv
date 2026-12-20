@@ -105,6 +105,29 @@ public class CatalogTest {
  long nowWithPriority(String source,long now){
   db.prefs.edit().putString("guideother",source).commit();return now;
  }
+ @Test public void independentPosterAndFanartFeeds()throws Exception{
+  String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
+  String first=add(2,guide("Programa","").replace("</programme>",
+    "<icon src='poster-a' width='300' height='450'/><image type='fanart'>wide-a</image></programme>"));
+  String second=add(2,guide("Programa","").replace("</programme>",
+    "<image type='poster' src='poster-b'/><icon src='wide-b' width='1280' height='720'/></programme>"));
+  long now=Catalog.time("20261215123000 +0000");
+  String[] channel={"c","Tele","",""};
+  db.prefs.edit().putString("guide"+tv,first).putString("thumb"+tv,first)
+    .putString("fanart"+tv,second).putBoolean("fill"+tv,false)
+    .putBoolean("0/"+second,false).putString("map/"+tv+"/"+first+"/c","c").commit();
+  assertEquals("poster-a",db.grid(tv,channel,now-60000,now+60000).get(0).getImage());
+  assertEquals("poster-a",db.current(tv,channel,now)[4]);
+  db.prefs.edit().putString("epg_artwork","fanart").commit();
+  assertEquals("wide-b",db.grid(tv,channel,now-60000,now+60000).get(0).getImage());
+  db.prefs.edit().putString("fanart"+tv,first).commit();
+  assertEquals("wide-a",db.grid(tv,channel,now-60000,now+60000).get(0).getImage());
+  db.prefs.edit().putString("fanart"+tv,"-").commit();
+  assertEquals("",db.grid(tv,channel,now-60000,now+60000).get(0).getImage());
+  db.prefs.edit().putString("fanarttdt",second).putBoolean("filltdt",false).commit();
+  assertEquals("wide-b",db.grid("tdt",channel,now-60000,now+60000).get(0).getImage());
+ }
+
  @Test public void mobileUploads()throws Exception{
   String[] bodies={"#EXTM3U\n#EXTINF:-1,Tele\nhttps://example.org/tv","[playlist]\nFile1=https://example.org/radio",guide("News","")};
   for(int k=0;k<3;k++){
@@ -133,3 +156,4 @@ public class CatalogTest {
   try{add(0,"invalid");fail();}catch(IOException expected){}
  }
 }
+
