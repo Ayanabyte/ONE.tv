@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import java.lang.reflect.InvocationTargetException
 import java.text.Normalizer
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -71,6 +74,7 @@ class TclNativeEpgProbe {
             if(!active(token))return STOP
             val saved=NativeGuideStore.save(catalog,listOf(NativeStation(target.key,target.name,events)),now)
             Log.i(TAG,"Imported "+saved+" programmes for "+target.name+" index="+current.index)
+            if(active(token) && isTextChannel(target.name))logText(target.name,events)
 
             // TCL's vendor API may terminate this process when queried for an
             // non-tuned channel. Only the verified current channel is read.
@@ -82,6 +86,20 @@ class TclNativeEpgProbe {
             Log.w(TAG,"Native EPG library unavailable")
             return STOP
         }
+    }
+
+    private fun logText(name:String,events:List<NativeProgramme>){
+        val channel=clean(name,100)
+        val format=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss XXX",Locale.ROOT)
+            .withZone(ZoneId.systemDefault())
+        Log.i(TEXT_TAG,"=== "+channel+" | "+events.size+" programas ===")
+        if(events.isEmpty())Log.i(TEXT_TAG,channel+" | Sin programación recibida")
+        for(event in events){
+            Log.i(TEXT_TAG,channel+" | "+format.format(Instant.ofEpochMilli(event.start))+
+                " | "+format.format(Instant.ofEpochMilli(event.end))+" | "+event.title+
+                (if(event.description.isNotBlank())" | "+event.description else ""))
+        }
+        Log.i(TEXT_TAG,"=== FIN "+channel+" ===")
     }
 
     private fun events(epg:Any,index:Int,now:Long,token:Long):List<NativeProgramme>{
@@ -141,12 +159,16 @@ class TclNativeEpgProbe {
 
     companion object{
         private const val TAG="OneEpgNative"
+        private const val TEXT_TAG="OneEpgText"
         private const val HOUR=3_600_000L
         private const val OK=1
         private const val EMPTY=0
         private const val STOP=-1
         internal fun nameKey(name:String)=Normalizer.normalize(name,Normalizer.Form.NFD)
             .replace(Regex("\\p{M}+"),"").lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]"),"")
+        internal fun isTextChannel(name:String):Boolean =
+            nameKey(name).replace(Regex("(uhd|hd|sd)$"),"") in setOf(
+                "tvsantcugat","santcugat","televisiosantcugat","canal4","hittv","molahitstv","molahits")
         internal fun sameName(first:String,second:String):Boolean {
             val a=nameKey(first);val b=nameKey(second)
             return a.isNotBlank() && a==b

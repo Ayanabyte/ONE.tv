@@ -12,6 +12,17 @@ class TclNativeEpgProbeTest {
         assertFalse(TclNativeEpgProbe.sameName("",""))
     }
 
+    @Test fun textExportOnlyIncludesRequestedChannels(){
+        assertTrue(TclNativeEpgProbe.isTextChannel("TV Sant Cugat HD"))
+        assertTrue(TclNativeEpgProbe.isTextChannel("CANAL 4"))
+        assertTrue(TclNativeEpgProbe.isTextChannel("HIT TV"))
+        assertTrue(TclNativeEpgProbe.isTextChannel("molahitstv"))
+        assertTrue(TclNativeEpgProbe.isTextChannel("Mola Hits TV HD"))
+        assertFalse(TclNativeEpgProbe.isTextChannel("Canal Terrassa HD"))
+        assertFalse(TclNativeEpgProbe.isTextChannel("TV Sabadell-Vallès"))
+        assertFalse(TclNativeEpgProbe.isTextChannel("TV3"))
+    }
+
     @Test fun refusesInvalidEventIntervals() {
         val now = 1797782400000L
         assertTrue(TclNativeEpgProbe.validInterval(now - 60000, now + 60000, now))
