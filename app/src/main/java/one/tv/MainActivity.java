@@ -39,6 +39,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService epgIo = Executors.newSingleThreadExecutor();
+    private final TclNativeEpgProbe nativeEpgProbe = new TclNativeEpgProbe();
     private final HashSet<Integer> consumed=new HashSet<>();
     private List<Channels.Channel> terrestrial = List.of();
     private List<Channels.Channel> channels = List.of();
@@ -427,17 +428,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return hbb != null && hbb.interactive() && browserHost.hasFocus();
     }
 
-    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;syncInteractiveTv(true);if(hbb!=null)hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
+    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}nativeEpgProbe.cancel();index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;syncInteractiveTv(true);if(hbb!=null)hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
-            @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());if(tdtGuideVideo!=null)tdtGuideVideo.refresh();show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
-            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;if(hbb!=null)hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
-            @Override public void onConnectionFailed(String input){if(current(input)){if(hbb!=null)hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
-            @Override public void onDisconnected(String input){if(current(input)){if(hbb!=null)hbb.video(false,-1);show("Sintonizador desconectado",false);}}
+            @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());if(tdtGuideVideo!=null)tdtGuideVideo.refresh();show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);nativeEpgProbe.schedule(MainActivity.this,c.input,c.id,c.name,c.serviceId);}
+            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;nativeEpgProbe.cancel();if(hbb!=null)hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
+            @Override public void onConnectionFailed(String input){if(current(input)){nativeEpgProbe.cancel();if(hbb!=null)hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
+            @Override public void onDisconnected(String input){if(current(input)){nativeEpgProbe.cancel();if(hbb!=null)hbb.video(false,-1);show("Sintonizador desconectado",false);}}
         });
         try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);stopPlayback();show("Error de sintonización",false);}
     }
 
     private void stopPlayback() {
+        nativeEpgProbe.cancel();
         if (!tuning) return;
         if (tdtGuideVideo != null) tdtGuideVideo.restore();
         tuning = false;
@@ -581,6 +583,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         io.shutdownNow();
         epgIo.shutdownNow();
         stopPlayback();
+        nativeEpgProbe.close();
         if (hbb != null) hbb.close();
         super.onDestroy();
     }
