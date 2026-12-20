@@ -149,7 +149,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         browserHost = new FrameLayout(this);
         browserHost.setBackgroundColor(Color.TRANSPARENT);
         root.addView(browserHost, new FrameLayout.LayoutParams(-1, -1));
-        if (!preview) hbb = new NativeHbb(this, browserHost);
         hud = label("", 20);
         hud.setPadding(dp(24), dp(12), dp(24), dp(12));
         hud.setBackgroundColor(0xDD141A20);
@@ -267,6 +266,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void closeSettings() {
+        syncInteractiveTv(false);
         returningFromSettings = true;
         nav.show(settingsOrigin);
         render();
@@ -392,12 +392,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         View dashboard = new TvDashboard(this, hp(), active, channels, index, returningFromSettings, status, loading).view();
         overlay.addView(dashboard, new FrameLayout.LayoutParams(-1, -1));
     }
-    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
+    private void syncInteractiveTv(boolean startingTdt) {
+        if (preview || browserHost == null) return;
+        boolean enabled = getSharedPreferences("playback", MODE_PRIVATE).getBoolean("interactive_tv", true);
+        if (!enabled && hbb != null) {
+            NativeHbb previous = hbb;
+            hbb = null;
+            previous.close();
+        } else if (enabled && startingTdt && hbb == null) {
+            hbb = new NativeHbb(this, browserHost);
+        }
+    }
+
+    private boolean interactiveTvHasFocus() {
+        return hbb != null && hbb.interactive() && browserHost.hasFocus();
+    }
+
+    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;syncInteractiveTv(true);if(hbb!=null)hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
-            @Override public void onVideoAvailable(String input){if(!current(input))return;hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
-            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
-            @Override public void onConnectionFailed(String input){if(current(input)){hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
-            @Override public void onDisconnected(String input){if(current(input)){hbb.video(false,-1);show("Sintonizador desconectado",false);}}
+            @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
+            @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;if(hbb!=null)hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
+            @Override public void onConnectionFailed(String input){if(current(input)){if(hbb!=null)hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
+            @Override public void onDisconnected(String input){if(current(input)){if(hbb!=null)hbb.video(false,-1);show("Sintonizador desconectado",false);}}
         });
         try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);stopPlayback();show("Error de sintonización",false);}
     }
@@ -408,7 +424,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         generation++;
         main.removeCallbacks(hideHud);
         tv.setCallback(null);
-        hbb.video(false, -1);
+        if (hbb != null) hbb.video(false, -1);
         try {
             tv.setStreamVolume(0f);
         } catch (RuntimeException failure) {
@@ -437,7 +453,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             render();
             return;
         }
-        if (nav.screen == Navigation.Screen.LIVE && hbb.interactive() && !hbb.atresBroadcast()
+        if (nav.screen == Navigation.Screen.LIVE && hbb != null && hbb.interactive() && !hbb.atresBroadcast()
                 && hbb.key(KeyEvent.KEYCODE_BACK)) return;
         switch (nav.back(SystemClock.elapsedRealtime())) {
             case WARN_EXIT:
@@ -451,7 +467,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     @Override public void onBackPressed(){back();}
-    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(nav.screen==Navigation.Screen.LIVE&&code==KeyEvent.KEYCODE_PROG_BLUE){
+    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(nav.screen==Navigation.Screen.LIVE && hbb==null && code>=KeyEvent.KEYCODE_PROG_RED && code<=KeyEvent.KEYCODE_PROG_BLUE)return true;if(nav.screen==Navigation.Screen.LIVE&&hbb!=null&&code==KeyEvent.KEYCODE_PROG_BLUE){
             if(e.getAction()==KeyEvent.ACTION_DOWN){
                 if(consumed.contains(code))return true;
                 if(e.getRepeatCount()==0&&hbb.blue()){consumed.add(code);return true;}
@@ -467,7 +483,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(e.getAction()==KeyEvent.ACTION_UP&&consumed.remove(code))return true;
         boolean guideKey = code == KeyEvent.KEYCODE_INFO || code == KeyEvent.KEYCODE_GUIDE
                 || ((code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_RIGHT) && playbackGuide == null
-                    && !(hbb.interactive() && browserHost.hasFocus()));
+                    && !interactiveTvHasFocus());
         if (guideKey && e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
                 && nav.screen == Navigation.Screen.LIVE && index >= 0 && index < channels.size()) {
             if (playbackGuide != null) {
@@ -494,10 +510,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         if(nav.screen!=Navigation.Screen.LIVE)return super.dispatchKeyEvent(e);
         if(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_CHANNEL_DOWN){select(index+(code==KeyEvent.KEYCODE_CHANNEL_UP?1:-1));consumed.add(code);return true;}
-        if(hbb.key(code)){consumed.add(code);return true;}
+        if(hbb!=null&&hbb.key(code)){consumed.add(code);return true;}
         if(code>=183&&code<=185)return super.dispatchKeyEvent(e);
-        if(code==KeyEvent.KEYCODE_DPAD_LEFT&&!hbb.interactive()){screen(Navigation.Screen.CHANNELS);consumed.add(code);return true;}
-        if(code==KeyEvent.KEYCODE_DPAD_CENTER&&hbb.onHook()){hbb.blue();consumed.add(code);return true;}
+        if(code==KeyEvent.KEYCODE_DPAD_LEFT&&(hbb==null||!hbb.interactive())){screen(Navigation.Screen.CHANNELS);consumed.add(code);return true;}
+        if(code==KeyEvent.KEYCODE_DPAD_CENTER&&hbb!=null&&hbb.onHook()){hbb.blue();consumed.add(code);return true;}
         if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER){if(index>=0)show(channels.get(index).label(),true);consumed.add(code);return true;}
         return super.dispatchKeyEvent(e);
     }

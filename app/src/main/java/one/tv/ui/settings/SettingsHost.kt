@@ -122,11 +122,20 @@ internal class SettingsHost(
                     page("EPG",listOf(link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
                 },link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){logoSettings()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
-            else -> listOf(Option("Actualizaciones","Versión y novedades",submenu=true){
+            else -> listOf(interactiveTv(),Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
             })
         })
     }
+    private fun interactiveTv():Option {
+        val settings=host.getSharedPreferences("playback",Context.MODE_PRIVATE)
+        val enabled=settings.getBoolean("interactive_tv",true)
+        return Option("LOVEStv y HbbTV","Servicios interactivos de los canales TDT",checked=enabled){
+            settings.edit().putBoolean("interactive_tv",!enabled).apply()
+            refresh()
+        }
+    }
+
     private fun logoSettings(){
         val repo=LogoRepository(host)
         val labels=mapOf(Origin.GUIDE to "EPG · XMLTV",Origin.PLAYLIST to "Lista IPTV · tvg-logo",
