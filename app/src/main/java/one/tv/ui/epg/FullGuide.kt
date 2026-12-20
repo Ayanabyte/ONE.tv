@@ -146,7 +146,8 @@ internal class FullGuide(
             confirmHeld=false
             if(!event.isCanceled){
                 if(mode!=null)applyBatchAction()
-                else openMenu()
+                else if(event.eventTime-event.downTime>=500L)openMenu()
+                else watchSelectedChannel()
             }
             return true
         }
@@ -202,6 +203,12 @@ internal class FullGuide(
             }
         }
         return true
+    }
+
+    private fun watchSelectedChannel(){
+        val group=selectedGroup ?: return
+        dismiss()
+        if(group.broadcasts.none(playing))tune(group.preferred)
     }
 
     private fun openMenu(){
@@ -491,7 +498,7 @@ internal class FullGuide(
             GuideBatch.Order -> if(heldChannel)"↑ ↓ Mover · OK Soltar · Atrás Finalizar" else "Reordenar · OK Coger canal · Atrás Finalizar"
             GuideBatch.Move -> "↑ ↓ Mover canal · OK Guardar · Atrás Cancelar"
             null -> if(filterNoGuide){
-                if(missingGuide==null)"Comprobando EPG…" else "Solo canales sin EPG · OK Opciones"
+                if(missingGuide==null)"Comprobando EPG…" else "Solo canales sin EPG · Mantén OK para opciones"
             }else ""
         }
         if(hint.isNotEmpty()){

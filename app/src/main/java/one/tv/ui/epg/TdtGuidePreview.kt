@@ -16,15 +16,19 @@ internal class TdtGuidePreview(private val video:View){
     private val callbacks=Handler(Looper.getMainLooper())
     private var lastResult:Int?=null
     private var emptyFrames=0
+    private var reportedMissing=false
 
     suspend fun frame():Bitmap?=suspendCancellableCoroutine { continuation ->
         val surface=findSurfaces(video)
             .filter { it.isShown && it.holder.surface.isValid && !it.holder.surfaceFrame.isEmpty }
             .maxByOrNull { it.holder.surfaceFrame.let { frame -> frame.width().toLong()*frame.height() } }
         if(surface==null){
+            if(!reportedMissing)Log.d("OneTdt","EPG preview: no hay superficie TDT válida")
+            reportedMissing=true
             continuation.resume(null)
             return@suspendCancellableCoroutine
         }
+        reportedMissing=false
         val frame=surface.holder.surfaceFrame
         val scale=minOf(320f/frame.width(),240f/frame.height(),1f)
         val bitmap=Bitmap.createBitmap((frame.width()*scale).roundToInt().coerceAtLeast(1),
@@ -38,7 +42,10 @@ internal class TdtGuidePreview(private val video:View){
                 }
                 if(continuation.isActive){
                     if(result==PixelCopy.SUCCESS && hasPicture(bitmap))emptyFrames=0
-                    else emptyFrames++
+                    else {
+                        emptyFrames++
+                        if(emptyFrames==3 && result==PixelCopy.SUCCESS)Log.d("OneTdt","EPG preview: superficie sin imagen visible")
+                    }
                     continuation.resume(if(result==PixelCopy.SUCCESS && emptyFrames<3)bitmap else null)
                 }
             },callbacks)
