@@ -85,11 +85,13 @@ internal class GuideResolver(private val store:Catalog) {
     private val colourTag=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
     private fun plain(value:String)=colourTag.replace(value,"").trim()
 
-    private fun rankedChannel(list:String,field:Int,station:Array<String>):List<String>{
+    fun rankedChannel(list:String,field:Int,station:Array<String>):List<String>{
+        if(store.prefs.getString("map/block/$list/${station[0]}","")=="1")return emptyList()
         val linked=order(2,field).filter { source ->
             prefsMapping(list,source,station[0]).let { it.isNotBlank() && it!="-" }
         }
-        return (linked+ranked(list,field)).distinct()
+        val primary=store.prefs.getString("map/primary/$list/${station[0]}","").orEmpty()
+        return (linked.sortedBy { it!=primary }+ranked(list,field)).distinct()
     }
 
     private fun prefsMapping(list:String,source:String,id:String)=

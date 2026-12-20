@@ -73,6 +73,19 @@ public class CatalogTest {
   assertTrue(prepared.day(group,day,prepared.revision()).isEmpty());
  }
 
+ @Test public void explicitEpgAssignmentAndUnassignmentControlGuide()throws Exception{
+  String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
+  String first=add(2,guide("Primero","")),second=add(2,guide("Segundo",""));
+  long now=Catalog.time("20261215123000 +0000");
+  String[] channel={"c","Tele","",""};
+  db.prefs.edit().putString("map/"+tv+"/"+first+"/c","c")
+    .putString("map/"+tv+"/"+second+"/c","c").putString("map/primary/"+tv+"/c",second).commit();
+  assertEquals("Segundo",db.current(tv,channel,now)[2]);
+  db.prefs.edit().putString("map/block/"+tv+"/c","1").commit();
+  assertTrue(db.grid(tv,channel,now-60000,now+60000).isEmpty());
+  assertEquals("",db.current(tv,channel,now)[2]);
+ }
+
  @Test public void mixAndRecover()throws Exception{
   String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
   String first=add(2,guide("Día","")),second=add(2,guide("Dia","photo"));

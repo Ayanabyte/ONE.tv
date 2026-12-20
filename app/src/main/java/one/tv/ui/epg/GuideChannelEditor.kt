@@ -26,7 +26,9 @@ internal class GuideChannelEditor(
     private val context:Context,
     private val repository:CatalogRepository,
     private val changed:(Broadcast)->Unit,
-    private val startBatch:()->Unit
+    private val startBatch:(GuideBatch)->Unit,
+    private val toggleFilter:()->Unit,
+    private val showProgramme:()->Unit
 ){
     private val prefs=OnePreferences.sources(context)
     private val logos=LogoRepository(context)
@@ -38,16 +40,37 @@ internal class GuideChannelEditor(
     private var serial by mutableIntStateOf(0)
     val open get()=page!=null
 
-    fun show(group:ChannelGroup,groups:List<ChannelGroup>){
+    fun showMenu(group:ChannelGroup,groups:List<ChannelGroup>,filtered:Boolean,hasProgramme:Boolean){
+        close()
+        page=Page("Opciones de la parrilla",buildList {
+            add(Action("Editar canal"){showChannel(group,groups)})
+            add(Action("Gestionar visibilidad"){close();startBatch(GuideBatch.Visibility)})
+            add(Action("Asignar EPG por lotes"){close();startBatch(GuideBatch.Epg)})
+            add(Action("Reordenar canales"){close();startBatch(GuideBatch.Order)})
+            add(Action("Gestionar favoritos"){close();startBatch(GuideBatch.Favourites)})
+            add(Action(if(filtered)"Mostrar todos los canales" else "Solo canales sin EPG"){close();toggleFilter()})
+            if(hasProgramme)add(Action("Ver ficha del programa"){close();showProgramme()})
+            add(Action("Cerrar"){close()})
+        },0)
+    }
+
+    private fun showChannel(group:ChannelGroup,groups:List<ChannelGroup>){
         val channel=group.preferred
-        history.clear()
         val key=when(channel){
             is Broadcast.Terrestrial -> LogoKey(Medium.TDT,channel.channel.input,channel.channel.id.toString())
             is Broadcast.Internet -> LogoKey(Medium.IPTV,channel.entry.source,channel.entry.channel.id)
         }
-        page=Page(group.name,listOf(
-            Action("Buscar EPG"){ searchEpg(channel) },
-            Action("Buscar EPG por lotes"){ close();startBatch() },
+        showPage(group.name,listOf(
+            Action("Asignar EPG"){ searchEpg(group) },
+            Action("Ocultar canal"){
+                prefs.edit().putStringSet("editor.hidden",GuideChannelSettings.hidden(prefs)+group.key).apply()
+                finish(channel)
+            },
+            Action(if(group.key in GuideChannelSettings.favourites(prefs))"Quitar de favoritos" else "Añadir a favoritos"){
+                val current=GuideChannelSettings.favourites(prefs)
+                prefs.edit().putStringSet("editor.favourites",GuideChannelSettings.toggle(current,group.key)).apply()
+                finish(channel)
+            },
             Action("Elegir logo"){ logoPicker(channel,key,"") },
             Action("Cambiar nombre"){
                 val input=EditText(context).apply { setSingleLine();setText(group.name);selectAll() }
@@ -63,10 +86,7 @@ internal class GuideChannelEditor(
                         }
                     }.show()
             },
-            Action("Mover canal"){
-                showPage("Mover canal",listOf(Action("Subir"){move(group,groups,-1)},
-                    Action("Bajar"){move(group,groups,1)}))
-            },
+            Action("Mover canal"){close();startBatch(GuideBatch.Move)},
             Action("Agrupar con otro canal"){
                 showPage("Agrupar con…",groups.filter { it.key!=group.key }.map { target ->
                     Action(target.name){
@@ -91,8 +111,8 @@ internal class GuideChannelEditor(
                 }.apply()
                 finish(channel)
             },
-            Action("Cerrar editor"){close()}
-        ),0)
+            Action("Volver al menú"){back()}
+        ))
     }
 
     private fun logoPicker(channel:Broadcast,key:LogoKey,query:String){
@@ -134,34 +154,39 @@ internal class GuideChannelEditor(
         }
     }
 
-    private fun move(group:ChannelGroup,groups:List<ChannelGroup>,step:Int){
-        val index=groups.indexOf(group)
-        val other=index+step
-        if(other !in groups.indices)return
-        val order=groups.map { it.key }.toMutableList()
-        java.util.Collections.swap(order,index,other)
-        prefs.edit().putString("editor.order",order.joinToString("|")).apply()
-        finish(group.preferred)
-    }
 
-
-    private fun searchEpg(channel:Broadcast){
-        val input=EditText(context).apply { setSingleLine();setText(channel.name);selectAll() }
-        AlertDialog.Builder(context).setTitle("Buscar en todos los EPG").setView(input)
-            .setNegativeButton("Cancelar",null)
-            .setPositiveButton("Buscar"){ _,_ ->
-                val query=input.text.toString().trim()
-                if(query.isNotBlank())showQuery("EPG · $query"){
-                    val (list,station)=channel.guideStation()
-                    repository.searchGuide(query).map { hit ->
-                        Action("${hit.name} · ${hit.sourceName}"){
-                            prefs.edit().putString("map/$list/${hit.source}/${station[0]}",hit.id).apply()
-                            finish(channel)
-                        }
-                    }
+    private fun searchEpg(group:ChannelGroup,query:String?=null,topLevel:Boolean=false,
+                          select:(Map<String,String?>)->Unit={
+                              GuideChannelSettings.apply(prefs,it)
+                              finish(group.preferred)
+                          }){
+        if(topLevel)close()
+        showQuery("Asignar EPG · "+(query ?: group.name)){
+            val matches=repository.searchGuide(group,query)
+            val actions=buildList {
+                add(Action("⌕  Buscar por otro nombre"){
+                    val input=EditText(context).apply { setSingleLine();setText(query ?: group.name);selectAll() }
+                    AlertDialog.Builder(context).setTitle("Buscar en todos los EPG").setView(input)
+                        .setNegativeButton("Cancelar",null)
+                        .setPositiveButton("Buscar"){ _,_ ->
+                            searchEpg(group,input.text.toString().trim().ifBlank { null },false,select)
+                        }.show()
+                })
+                add(Action("Desasignar EPG"){select(group.broadcasts.associate { GuideChannelSettings.blocked(it) to "1" })})
+                add(Action("Volver a automático"){select(GuideChannelSettings.automatic(prefs,group))})
+                matches.forEach { hit ->
+                    add(Action((if(hit.selected)"✓ " else "")+"${hit.name} · ${hit.sourceName}"){
+                        select(GuideChannelSettings.assignment(group,hit))
+                    })
                 }
-            }.show()
+                if(matches.isEmpty())add(Action("Sin coincidencias · Volver"){back()})
+            }
+            actions
+        }
     }
+
+    fun reviewEpg(group:ChannelGroup,selected:(Map<String,String?>)->Unit) =
+        searchEpg(group,topLevel=true,select={ close();selected(it) })
 
     private fun showPage(title:String,options:List<Action>){
         page?.let { history.addLast(it) }

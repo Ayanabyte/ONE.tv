@@ -50,6 +50,7 @@ final class Catalog {
   return out;
  }
  private final GuideResolver guides=new GuideResolver(this);
+ GuideResolver guideResolver(){return guides;}
  List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
   for(String table:new String[]{"channels","shows","show_details","show_editorial"})db.delete(table,"s=?",new String[]{id});

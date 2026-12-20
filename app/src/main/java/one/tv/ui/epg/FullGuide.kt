@@ -66,14 +66,30 @@ internal class FullGuide(
     private var cursor by mutableLongStateOf(opened)
     private var index by mutableIntStateOf(0)
     private var first by mutableIntStateOf(0)
-    private var batchMode by mutableStateOf(false)
+    private val prefs=OnePreferences.sources(context)
+    private var mode by mutableStateOf<GuideBatch?>(null)
     private var batchRequest by mutableStateOf<ChannelGroup?>(null)
-    private val editor=GuideChannelEditor(context,repository,edited){batchMode=true}
+    private var heldChannel by mutableStateOf(false)
+    private var orderDraft by mutableStateOf<List<ChannelGroup>?>(null)
+    private var marksDraft by mutableStateOf<Set<String>>(emptySet())
+    private var savedHidden by mutableStateOf(GuideChannelSettings.hidden(prefs).toSet())
+    private var savedFavourites by mutableStateOf(GuideChannelSettings.favourites(prefs).toSet())
+    private val epgDraft=mutableStateMapOf<String,String?>()
+    private val mappedRows=mutableStateMapOf<String,Boolean>()
+    private var filterNoGuide by mutableStateOf(false)
+    private var missingGuide by mutableStateOf<Set<String>?>(null)
+    private val editor=GuideChannelEditor(context,repository,edited,::startBatch,::toggleEpgFilter){ details=true }
     private var editRevision by mutableIntStateOf(0)
     private var confirmHeld=false
     private var details by mutableStateOf(false)
     private var columns by mutableStateOf(false)
-    private var groups by mutableStateOf(emptyList<ChannelGroup>())
+    private var allGroups by mutableStateOf(emptyList<ChannelGroup>())
+    private val groups:List<ChannelGroup> get() {
+        val ordered=orderDraft ?: allGroups
+        if(mode==GuideBatch.Visibility)return ordered
+        val missing=missingGuide.takeIf { filterNoGuide }
+        return ordered.filter { it.key !in savedHidden && (missing==null || it.key in missing) }
+    }
     private data class RowKey(val start:Long,val channel:String)
     private val rows=mutableStateMapOf<RowKey,List<GridProgramme>>()
     private val rowOrder=LinkedHashSet<RowKey>()
@@ -86,18 +102,23 @@ internal class FullGuide(
     private val selectedGroup get()=groups.getOrNull(index)
 
     fun setChannels(value:List<ChannelGroup>,editedChannel:Broadcast?=null){
-        groups=value
-        val match=if(editedChannel==null)value.indexOfFirst { it.broadcasts.any(playing) }
-            else value.indexOfFirst { group -> group.broadcasts.any { it.editorId()==editedChannel.editorId() } }
-        index=match.coerceAtLeast(0)
-        first=if(editedChannel==null) index.coerceAtMost((value.size-visibleCount).coerceAtLeast(0))
+        allGroups=value
+        savedHidden=GuideChannelSettings.hidden(prefs).toSet()
+        savedFavourites=GuideChannelSettings.favourites(prefs).toSet()
+        val visibleGroups=groups
+        val match=if(editedChannel==null)visibleGroups.indexOfFirst { it.broadcasts.any(playing) }
+            else visibleGroups.indexOfFirst { group -> group.broadcasts.any { it.editorId()==editedChannel.editorId() } }
+        index=if(match>=0)match else index.coerceIn(0,visibleGroups.lastIndex.coerceAtLeast(0))
+        first=if(editedChannel==null) index.coerceAtMost((visibleGroups.size-visibleCount).coerceAtLeast(0))
             else first.coerceIn((index-visibleCount+1).coerceAtLeast(0),index)
         if(editedChannel!=null){ rows.clear();rowOrder.clear();logos.invalidateLogos();editRevision++ }
     }
 
     private fun channel(step:Int){
-        index=(index+step).coerceIn(0,groups.lastIndex.coerceAtLeast(0))
+        val count=groups.size
+        index=(index+step).coerceIn(0,(count-1).coerceAtLeast(0))
         first=first.coerceIn((index-visibleCount+1).coerceAtLeast(0),index)
+            .coerceAtMost((count-visibleCount).coerceAtLeast(0))
     }
 
     private fun time(step:Int){
@@ -124,14 +145,21 @@ internal class FullGuide(
         if(event.action==KeyEvent.ACTION_UP && confirm && !details && confirmHeld){
             confirmHeld=false
             if(!event.isCanceled){
-                if(event.eventTime-event.downTime>=500L)selectedGroup?.let { editor.show(it,groups) }
-                else if(batchMode){
-                    if(batchRequest==null)batchRequest=selectedGroup
-                } else if(selected!=null)details=true
+                if(mode!=null)applyBatchAction()
+                else openMenu()
             }
             return true
         }
         if(event.action!=KeyEvent.ACTION_DOWN)return true
+        if(mode!=null){
+            when(code){
+                KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0 && batchRequest==null)finishBatch()
+                KeyEvent.KEYCODE_DPAD_UP -> moveSelection(-1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> moveSelection(1)
+                KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER -> if(event.repeatCount==0)confirmHeld=true
+            }
+            return true
+        }
         if(details){
             when(code){
                 KeyEvent.KEYCODE_DPAD_UP -> detailScroll?.dispatchRawDelta(-90f)
@@ -143,11 +171,7 @@ internal class FullGuide(
             return true
         }
         when(code){
-            KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0){
-                if(batchMode){
-                    batchMode=false
-                }else dismiss()
-            }
+            KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0)dismiss()
             KeyEvent.KEYCODE_DPAD_UP -> if(columns)time(-1) else channel(-1)
             KeyEvent.KEYCODE_DPAD_DOWN -> if(columns)time(1) else channel(1)
             KeyEvent.KEYCODE_DPAD_LEFT -> if(columns)channel(-1) else time(-1)
@@ -156,7 +180,7 @@ internal class FullGuide(
                 if(event.repeatCount==0)confirmHeld=true
                 else if(confirmHeld && event.eventTime-event.downTime>=500L){
                     confirmHeld=false
-                    selectedGroup?.let { editor.show(it,groups) }
+                    openMenu()
                 }
             }
             KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN -> if(event.repeatCount==0){
@@ -180,6 +204,115 @@ internal class FullGuide(
         return true
     }
 
+    private fun openMenu(){
+        val group=selectedGroup ?: allGroups.firstOrNull() ?: return
+        editor.showMenu(group,groups,filterNoGuide,selected!=null)
+    }
+
+    private fun toggleEpgFilter(){
+        filterNoGuide=!filterNoGuide
+        missingGuide=null
+        channel(0)
+    }
+
+    private fun startBatch(next:GuideBatch){
+        val selection=selectedGroup?.key
+        columns=false
+        mode=next
+        heldChannel=next==GuideBatch.Move
+        orderDraft=if(next==GuideBatch.Order || next==GuideBatch.Move)allGroups else null
+        marksDraft=when(next){
+            GuideBatch.Visibility -> savedHidden
+            GuideBatch.Favourites -> savedFavourites
+            else -> emptySet()
+        }
+        epgDraft.clear()
+        mappedRows.clear()
+        restoreSelection(selection)
+    }
+
+    private fun restoreSelection(key:String?){
+        val i=groups.indexOfFirst { it.key==key }
+        if(i>=0)index=i
+        channel(0)
+    }
+
+    private fun moveSelection(step:Int){
+        if(batchRequest!=null)return
+        val current=selectedGroup
+        val target=groups.getOrNull(index+step)
+        val order=orderDraft
+        if(heldChannel && current!=null && target!=null && order!=null){
+            orderDraft=order.toMutableList().apply {
+                java.util.Collections.swap(this,indexOf(current),indexOf(target))
+            }
+            restoreSelection(current.key)
+        }else channel(step)
+    }
+
+    private fun applyBatchAction(){
+        val group=selectedGroup ?: return
+        when(mode){
+            GuideBatch.Visibility,GuideBatch.Favourites ->
+                marksDraft=GuideChannelSettings.toggle(marksDraft,group.key)
+            GuideBatch.Order -> heldChannel=!heldChannel
+            GuideBatch.Move -> endBatch(save=true)
+            GuideBatch.Epg -> if(batchRequest==null)batchRequest=group
+            null -> Unit
+        }
+    }
+
+    private fun finishBatch(){
+        val changed=when(mode){
+            GuideBatch.Visibility -> marksDraft!=savedHidden
+            GuideBatch.Favourites -> marksDraft!=savedFavourites
+            GuideBatch.Epg -> epgDraft.isNotEmpty()
+            GuideBatch.Order,GuideBatch.Move -> orderDraft!=allGroups
+            null -> false
+        }
+        if(!changed || mode==GuideBatch.Move){
+            endBatch(save=false)
+            return
+        }
+        android.app.AlertDialog.Builder(context).setTitle("¿Guardar los cambios?")
+            .setPositiveButton("Guardar"){ _,_->endBatch(save=true) }
+            .setNegativeButton("Descartar"){ _,_->endBatch(save=false) }
+            .setNeutralButton("Seguir editando",null).show()
+    }
+
+    private fun endBatch(save:Boolean){
+        val key=selectedGroup?.key
+        if(save)when(mode){
+            GuideBatch.Visibility -> {
+                savedHidden=marksDraft
+                prefs.edit().putStringSet("editor.hidden",savedHidden).apply()
+            }
+            GuideBatch.Favourites -> {
+                savedFavourites=marksDraft
+                prefs.edit().putStringSet("editor.favourites",savedFavourites).apply()
+            }
+            GuideBatch.Order,GuideBatch.Move -> orderDraft?.let {
+                GuideChannelSettings.order(prefs,it.map(ChannelGroup::key))
+                allGroups=it
+            }
+            GuideBatch.Epg -> GuideChannelSettings.apply(prefs,epgDraft)
+            null -> Unit
+        }
+        mode=null
+        heldChannel=false
+        orderDraft=null
+        epgDraft.clear()
+        mappedRows.clear()
+        restoreSelection(key)
+    }
+
+    private fun stageEpg(group:ChannelGroup,values:Map<String,String?>){
+        epgDraft.putAll(values)
+        mappedRows[group.key]=values.values.any { it!=null && it!="1" }
+        restoreSelection(group.key)
+        channel(1)
+    }
+
     private fun activateDetail(){
         val group=selectedGroup
         val show=selected
@@ -192,19 +325,34 @@ internal class FullGuide(
     private data class Artwork(val bitmap:Bitmap,val programme:Boolean)
 
     @Composable fun Screen(){
+
         val assignment=batchRequest
+        val cacheRevision by GuideRowsCache.revision.collectAsState()
         LaunchedEffect(assignment){
             if(assignment!=null){
-                val count=try { repository.autoAssignGuide(assignment) }catch(_:android.database.SQLException){ -1 }
-                if(count>0)edited(assignment.preferred)
-                val message=when {
-                    count>0 -> "${assignment.name} · $count fuentes asociadas"
-                    count==0 -> "${assignment.name} · Sin coincidencia nueva y única"
-                    else -> "No se pudo consultar el EPG"
-                }
-                android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_SHORT).show()
-                if(batchMode)channel(1)
-                batchRequest=null
+                try {
+                    val matches=repository.searchGuide(assignment)
+                    val exact=matches.filter { it.exact }
+                    if(exact.size==1)stageEpg(assignment,GuideChannelSettings.assignment(assignment,exact.single()))
+                    else editor.reviewEpg(assignment){ values -> stageEpg(assignment,values) }
+                }catch(_:android.database.SQLException){
+                    android.widget.Toast.makeText(context,"No se pudo consultar el EPG",android.widget.Toast.LENGTH_SHORT).show()
+                }finally{ batchRequest=null }
+            }
+        }
+        val filterChannels=allGroups
+        LaunchedEffect(filterNoGuide,filterChannels,cacheRevision){
+            if(filterNoGuide){
+                val selectedKey=selectedGroup?.key
+                val without=mutableSetOf<String>()
+                try {
+                    for(group in filterChannels){
+                        if(!repository.hasGuide(group))without.add(group.key)
+                        kotlinx.coroutines.yield()
+                    }
+                    missingGuide=without
+                    restoreSelection(selectedKey)
+                }catch(_:android.database.SQLException){ }
             }
         }
         val batch=visible
@@ -214,8 +362,7 @@ internal class FullGuide(
             while(true){delay(15000); now=System.currentTimeMillis()}
         }
 
-        val revision by GuideRowsCache.revision.collectAsState()
-        LaunchedEffect(batch,from,revision,editRevision){
+        LaunchedEffect(batch,from,cacheRevision,editRevision){
             failed=false
             val requested=(listOfNotNull(selectedGroup)+batch).distinctBy { it.key }
             try {
@@ -297,7 +444,8 @@ internal class FullGuide(
                     image?.let { Image(it.bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
                 }
                 Column(Modifier.width(258.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                    val liveChannel=groups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) }?.name.orEmpty()
+                    val playingBroadcast=allGroups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) }
+                    val liveChannel=playingBroadcast?.name.orEmpty()
                     Label(listOf("EN DIRECTO",liveChannel).filter(String::isNotBlank).joinToString(" · "),11,Muted,true)
                     if(tdtPreview!=null){
                         val frame by produceState<Bitmap?>(null,tdtPreview){
@@ -311,7 +459,10 @@ internal class FullGuide(
                             contentAlignment=Alignment.Center){
                             val image=frame
                             if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-                            else Label("Vista previa no disponible",12,Muted)
+                            else Column(horizontalAlignment=Alignment.CenterHorizontally){
+                                if(playingBroadcast!=null)Logo(playingBroadcast)
+                                Label("Vista previa no disponible",12,Muted)
+                            }
                         }
                     } else {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).onGloballyPositioned { coordinates ->
@@ -333,9 +484,19 @@ internal class FullGuide(
                 else Timeline(batch,now,accent)
             }
         }
-        if(batchMode){
+        val hint=when(mode){
+            GuideBatch.Visibility -> "Visibilidad · OK Mostrar u ocultar · Atrás Finalizar"
+            GuideBatch.Favourites -> "Favoritos · OK Añadir o quitar · Atrás Finalizar"
+            GuideBatch.Epg -> if(batchRequest==null)"EPG por lotes · OK Buscar · Atrás Finalizar" else "Buscando EPG…"
+            GuideBatch.Order -> if(heldChannel)"↑ ↓ Mover · OK Soltar · Atrás Finalizar" else "Reordenar · OK Coger canal · Atrás Finalizar"
+            GuideBatch.Move -> "↑ ↓ Mover canal · OK Guardar · Atrás Cancelar"
+            null -> if(filterNoGuide){
+                if(missingGuide==null)"Comprobando EPG…" else "Solo canales sin EPG · OK Opciones"
+            }else ""
+        }
+        if(hint.isNotEmpty()){
             Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).background(Color.Black).padding(8.dp)){
-                Label(if(batchRequest==null)"Por lotes · OK Buscar y bajar · Atrás Salir" else "Buscando EPG…",13,Paper)
+                Label(hint,13,Paper)
             }
         }
         editor.Content()
@@ -456,10 +617,20 @@ internal class FullGuide(
                         val broadcast=group.preferred
                         val number=(broadcast as? Broadcast.Terrestrial)?.channel?.number.orEmpty()
                         Row(Modifier.fillMaxWidth().height(rowHeight).padding(vertical=2.dp)
-                            .background(block,RoundedCornerShape(6.dp)).padding(horizontal=6.dp),
+                            .background(block,RoundedCornerShape(6.dp))
+                            .then(if(row+first==index)Modifier.border(1.dp,accent,RoundedCornerShape(6.dp)) else Modifier)
+                            .padding(horizontal=6.dp),
                             verticalAlignment=Alignment.CenterVertically){
                             Box(Modifier.width(25.dp)){Label(number.ifBlank { (first+row+1).toString() },12,Muted)}
                             Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Logo(broadcast)}
+                            val mark=when(mode){
+                                GuideBatch.Visibility -> if(group.key in marksDraft)"×" else "✓"
+                                GuideBatch.Favourites -> if(group.key in marksDraft)"★" else "☆"
+                                GuideBatch.Epg -> when(mappedRows[group.key]){true -> "✓";false -> "–";null -> ""}
+                                GuideBatch.Order,GuideBatch.Move -> if(heldChannel && row+first==index)"↕" else ""
+                                null -> if(group.key in savedFavourites)"★" else ""
+                            }
+                            if(mark.isNotEmpty())Label(mark,13,accent,true)
                         }
                     }
                 }

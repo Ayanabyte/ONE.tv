@@ -6,7 +6,7 @@ import one.tv.domain.models.*
 import one.tv.domain.repositories.MediaRepository
 
 // Keep the Java package bridge until SQLite and the streaming parsers can be split safely.
-internal data class GuideSearchHit(val source:String,val sourceName:String,val id:String,val name:String)
+internal data class GuideSearchHit(val source:String,val sourceName:String,val id:String,val name:String,val selected:Boolean=false,val exact:Boolean=false)
 
 internal class CatalogRepository(context:Context):MediaRepository {
     private val app=context.applicationContext
@@ -56,35 +56,43 @@ internal class CatalogRepository(context:Context):MediaRepository {
         }
     }
 
-    suspend fun searchGuide(text:String):List<GuideSearchHit> = io {
-        val wanted=Catalog.norm(text)
-        if(wanted.isBlank())emptyList()
-        else guideCandidates().asSequence().filter {
-            Catalog.norm(it.name).contains(wanted) || Catalog.norm(it.id).contains(wanted)
-        }.sortedBy { Catalog.norm(it.name)!=wanted }.take(250).toList()
+
+    suspend fun searchGuide(group:ChannelGroup,query:String?=null):List<GuideSearchHit> = withContext(guideReader){
+        val words=if(query!=null)listOf(query) else group.broadcasts.flatMap {
+            when(it){
+                is Broadcast.Terrestrial -> listOf(it.name)
+                is Broadcast.Internet -> listOf(it.name,it.entry.channel.alias,it.entry.channel.id)
+            }
+        }+group.name
+        val normalized=words.map(Catalog::norm).filter(String::isNotBlank).toSet()
+        val canonical=words.map(::guideChannelName).filter(String::isNotBlank).toSet()
+        val (list,station)=group.preferred.guideStation()
+        val catalog=store
+        val resolver=catalog.guideResolver()
+        val active=resolver.rankedChannel(list,0,station)
+        val linked=active.associateWith { resolver.match(list,station,it) }
+        catalog.guideCandidates().asSequence().mapNotNull { item ->
+            val name=Catalog.norm(item.name)
+            val id=Catalog.norm(item.id)
+            val exact=name in normalized || id in normalized || guideChannelName(item.name) in canonical
+            val selected=linked[item.source]==item.id
+            if(exact || (query==null && selected) || normalized.any { name.contains(it) || id.contains(it) })
+                item.copy(selected=selected,exact=exact) else null
+        }.sortedWith(compareByDescending<GuideSearchHit>{it.selected}.thenByDescending { it.exact })
+            .take(250).toList()
     }
 
-    suspend fun autoAssignGuide(group:ChannelGroup):Int=io {
-        val broadcast=group.preferred
-        val (list,station)=broadcast.guideStation()
-        val names=group.broadcasts.map { guideChannelName(it.name) }.filter(String::isNotBlank).toSet()
-        val displayNames=group.broadcasts.map { Catalog.norm(it.name) }.filter(String::isNotBlank).toSet()
-        val edit=prefs.edit()
-        var count=0
-        for((source,candidates) in guideCandidates().groupBy { it.source }){
-            val key="map/$list/$source/${station[0]}"
-            if(!prefs.getString(key,"").isNullOrEmpty())continue
-            val exact=candidates.filter { Catalog.norm(it.name) in displayNames }
-            val byId=if(broadcast is Broadcast.Internet)candidates.firstOrNull { it.id==station[0] } else null
-            val matched=byId ?: (if(exact.isNotEmpty())exact else
-                candidates.filter { guideChannelName(it.name) in names }).singleOrNull() ?: continue
-            edit.putString(key,matched.id)
-            count++
+    suspend fun hasGuide(group:ChannelGroup):Boolean=withContext(guideReader){
+        val catalog=store
+        val resolver=catalog.guideResolver()
+        group.broadcasts.any { broadcast ->
+            val (list,station)=broadcast.guideStation()
+            resolver.rankedChannel(list,0,station).any { source ->
+                val id=resolver.match(list,station,source)
+                id.isNotEmpty() && catalog.rows("SELECT 1 FROM shows WHERE s=? AND id=? AND b>? LIMIT 1",source,id,System.currentTimeMillis().toString()).isNotEmpty()
+            }
         }
-        edit.apply()
-        count
     }
-
 
     fun cachedGuideRow(group:ChannelGroup,start:Long,end:Long):List<GridProgramme>? =
         GuideRowsCache[GuideRowsCache.key(group,start,end)]

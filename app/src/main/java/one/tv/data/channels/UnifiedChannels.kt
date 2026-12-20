@@ -44,7 +44,7 @@ internal fun groupName(name: String): String {
         .replace(Regex("""[^\p{L}\p{N}]"""), "")
 }
 
-internal fun unifyChannels(tdt: List<Channels.Channel>, iptv: List<Entry>, prefs:android.content.SharedPreferences?=null): List<ChannelGroup> {
+internal fun unifyChannels(tdt: List<Channels.Channel>, iptv: List<Entry>, prefs:android.content.SharedPreferences?=null, includeHidden:Boolean=false): List<ChannelGroup> {
     val broadcasts = buildList<Broadcast> {
         tdt.forEachIndexed { index, channel ->
             if (channel.service == Channels.Service.TV) add(Broadcast.Terrestrial(index, channel))
@@ -59,6 +59,7 @@ internal fun unifyChannels(tdt: List<Channels.Channel>, iptv: List<Entry>, prefs
                 compareBy<Broadcast> { it is Broadcast.Internet }.thenByDescending { it.quality() }
             ),prefs?.getString("editor.name/$key","").orEmpty())
         }.let { groups -> orderGuideChannels(groups,prefs) }
+        .filter { includeHidden || it.key !in GuideChannelSettings.hidden(prefs) }
 }
 
 internal fun Broadcast.editorId()=when(this){
