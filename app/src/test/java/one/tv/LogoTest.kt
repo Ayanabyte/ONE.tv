@@ -48,6 +48,18 @@ class LogoTest {
         }
     }
 
+    @Test fun xmltvIdGroupsNumberedAndLegacyVariants(){
+        val assets=AssetCatalog(RuntimeEnvironment.getApplication())
+        val matches=assets.channelEntries(listOf("Atreseries.es"),"Atreseries.es")
+        Assert.assertEquals(listOf(1,2,3),matches.map { it.variant })
+        Assert.assertTrue(matches.all { it.channelId=="Atreseries.es" })
+        Assert.assertTrue(matches[1].path.endsWith("/Atreseries.es-2.svg"))
+        Assert.assertEquals(matches.map { it.path },assets.channelEntries(listOf("A3Series"),"A3Series").map { it.path })
+        val squirrel=assets.channelEntries(listOf("Squirrel2.es"),"Squirrel2.es")
+        Assert.assertTrue(squirrel.isNotEmpty())
+        Assert.assertTrue(squirrel.all { it.channelId=="Squirrel2.es" })
+    }
+
     @Test fun bundledAssetCatalogIncludesAllNewLogoVariants(){
         val entries=AssetCatalog(RuntimeEnvironment.getApplication()).entries()
         Assert.assertEquals(entries.size,entries.map { it.path }.distinct().size)

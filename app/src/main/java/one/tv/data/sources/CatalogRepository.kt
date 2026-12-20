@@ -93,6 +93,13 @@ internal class CatalogRepository(context:Context):MediaRepository {
             }.toList()
     }
 
+    suspend fun logoGuideIds(broadcast:Broadcast):List<String> = withContext(guideReader){
+        val (list,station)=broadcast.guideStation()
+        val resolver=store.guideResolver()
+        val sources=resolver.rankedChannel(list,0,station)+resolver.rankedChannel(list,3,station)
+        sources.distinct().map { resolver.match(list,station,it) }.filter(String::isNotBlank).distinct()
+    }
+
     suspend fun hasGuide(group:ChannelGroup):Boolean=withContext(guideReader){
         val catalog=store
         val resolver=catalog.guideResolver()

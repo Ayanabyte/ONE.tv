@@ -119,19 +119,11 @@ internal class GuideChannelEditor(
 
     private fun logoPicker(channel:Broadcast,key:LogoKey,query:String){
         showQuery(if(query.isBlank()) "Elegir logo" else "Logos · $query"){
-            val entries=withContext(kotlinx.coroutines.Dispatchers.IO){
-                val catalog=AssetCatalog(context)
-                val deleted=catalog.deletedPaths()
-                catalog.entries().filter { it.category=="canales" && it.path !in deleted }
+            val identities=repository.logoGuideIds(channel)+channel.name+
+                (if(channel is Broadcast.Internet)listOf(channel.entry.channel.id,channel.entry.channel.alias) else emptyList())
+            val actions=withContext(kotlinx.coroutines.Dispatchers.IO){
+                AssetCatalog(context).channelEntries(identities,query)
             }
-            val needle=Catalog.norm(query)
-            val name=guideChannelName(channel.name)
-            val actions=entries.filter { entry ->
-                needle.isEmpty() || Catalog.norm(entry.label).contains(needle) || Catalog.norm(entry.path).contains(needle)
-            }.sortedWith(compareBy<AssetEntry> {
-                val asset=Catalog.norm(it.label)
-                if(name.isNotEmpty() && (asset.contains(name) || name.contains(asset))) 0 else 1
-            }.thenBy { it.label })
             val current=prefs.getString(key.pref(),"")
             listOf(
                 Action("Buscar logo"){
@@ -148,7 +140,8 @@ internal class GuideChannelEditor(
             )+actions.map { entry ->
                 val url=AssetCatalog.url(entry.path).orEmpty()
                 val selected=AssetCatalog.pathFromUrl(current.orEmpty())==entry.path
-                Action(if(selected) "✓ ${entry.label}" else entry.label,entry.previewUrl){
+                val identity=if(entry.channelId.isNotBlank())" · ${entry.channelId} #${entry.variant}" else ""
+                Action((if(selected)"✓ " else "")+entry.label+identity,entry.previewUrl){
                     logos.assign(key,url)
                     prefs.edit().remove("editor.logo/"+key.pref()).apply()
                     finish(channel)

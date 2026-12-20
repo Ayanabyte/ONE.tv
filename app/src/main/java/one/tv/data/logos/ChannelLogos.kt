@@ -60,8 +60,10 @@ internal class ChannelLogos(context:Context){
             lines.associate { it.substringBefore('\t') to it.substringAfter('\t') }
         }
     }
+    private val assetCatalog=AssetCatalog(app)
     fun asset(channel:Station)=sequenceOf(channel.name,channel.alias,channel.id)
-        .mapNotNull { assets[logoName(it)] }.firstOrNull().orEmpty()
+        .mapNotNull { assets[logoName(it)] }.firstOrNull()
+        ?: assetCatalog.channelAsset(listOf(channel.id,channel.alias,channel.name))
 
     private val darkAssets by lazy {
         app.assets.open("channel-logos-dark.tsv").bufferedReader().useLines { lines ->

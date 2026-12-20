@@ -9,9 +9,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import one.tv.system.preferences.OnePreferences
 import org.json.JSONObject
+import one.tv.logoName
 
 /** The asset paths are stable identifiers, independent of their file version. */
-internal data class AssetEntry(val path:String,val sha:String,val label:String){
+internal data class AssetEntry(val path:String,val sha:String,val label:String,val channelId:String="",val variant:Int=0){
     val category:String get()=path.substringBefore('/')
     val previewUrl:String get()=AssetCatalog.url(path).orEmpty()+"?v="+sha
 }
@@ -29,6 +30,43 @@ internal class AssetCatalog(context:Context){
         return parse(bundled)
     }
 
+    private val aliases by lazy {
+        app.assets.open("channel-logos.tsv").bufferedReader().useLines { lines ->
+            lines.associate { it.substringBefore('\t') to it.substringAfter('\t') }
+        }
+    }
+
+    private fun idsFor(entries:List<AssetEntry>,names:List<String>):Set<String>{
+        val keys=names.map(::logoName).filter(String::isNotBlank).toSet()
+        val paths=keys.mapNotNull { aliases[it] }.toSet()
+        return entries.filter { it.channelId.isNotBlank() &&
+            (it.path in paths || logoName(it.channelId) in keys ||
+                logoName(it.channelId.substringBeforeLast('.')) in keys) }
+            .map { it.channelId }.toSet()
+    }
+
+    /** Exact XMLTV IDs and known aliases group logo variants before fuzzy text hits. */
+    fun channelEntries(names:List<String>,query:String=""):List<AssetEntry>{
+        val all=entries().filter { it.category=="canales" }
+        val deleted=deletedPaths()
+        val ids=idsFor(all,names)
+        val queryIds=idsFor(all,listOf(query))
+        val needle=logoName(query)
+        return all.filter { it.path !in deleted && (needle.isBlank() || it.channelId in queryIds ||
+            logoName(it.label).contains(needle) || logoName(it.path).contains(needle) ||
+            logoName(it.channelId).contains(needle)) }
+            .sortedWith(compareBy<AssetEntry> { if(it.channelId in ids)0 else if(it.channelId in queryIds)1 else 2 }
+                .thenBy { it.channelId.ifBlank { it.label } }.thenBy { it.variant }.thenBy { it.label })
+    }
+
+    fun channelAsset(names:List<String>):String {
+        val all=entries().filter { it.category=="canales" }
+        val ids=idsFor(all,names)
+        val deleted=deletedPaths()
+        return all.filter { it.channelId in ids && it.path !in deleted }
+            .minByOrNull { it.variant }?.path.orEmpty()
+    }
+
     fun deletedPaths():Set<String> = prefs.getStringSet(DELETED,emptySet()).orEmpty().toSet()
 
     fun setDeleted(path:String,deleted:Boolean){
@@ -42,7 +80,7 @@ internal class AssetCatalog(context:Context){
     }
 
     suspend fun refresh():Int = withContext(Dispatchers.IO){
-        val labels=entries().associate { it.path to it.label }
+        val previous=entries().associateBy { it.path }
         val connection=URL(TREE_URL).openConnection() as HttpURLConnection
         val index=try {
             connection.connectTimeout=8000
@@ -59,22 +97,29 @@ internal class AssetCatalog(context:Context){
                     val path=item.optString("path")
                     val sha=item.optString("sha")
                     if(item.optString("type")=="blob" && validPath(path) && SHA.matches(sha)){
-                        add(AssetEntry(path,sha,labels[path] ?: labelFor(path)))
+                        val old=previous[path]
+                        val (id,variant)=numberedId(path)
+                        add(AssetEntry(path,sha,old?.label ?: labelFor(path),
+                            old?.channelId?.ifBlank { id } ?: id,old?.variant?.takeIf { it>0 } ?: variant))
                     }
                 }
             }.distinctBy { it.path }
         }finally{connection.disconnect()}
         if(index.isEmpty())throw IOException("Catálogo vacío")
-        val content=index.joinToString("\n"){ "${it.path}\t${it.sha}\t${it.label}" }
+        val content=index.joinToString("\n"){ "${it.path}\t${it.sha}\t${it.label}\t${it.channelId}\t${it.variant}" }
         prefs.edit().putString(CACHE,content)
             .putString(CACHE_BASE,bundled.lineSequence().first()).apply()
         index.size
     }
 
     private fun parse(content:String):List<AssetEntry> = content.lineSequence().mapNotNull { line ->
-        val parts=line.split('\t',limit=3)
-        if(parts.size!=3 || !validPath(parts[0]) || !SHA.matches(parts[1]))null
-        else AssetEntry(parts[0],parts[1],parts[2].ifBlank { labelFor(parts[0]) })
+        val parts=line.split('\t',limit=5)
+        if(parts.size<3 || !validPath(parts[0]) || !SHA.matches(parts[1]))null
+        else {
+            val (id,variant)=numberedId(parts[0])
+            AssetEntry(parts[0],parts[1],parts[2].ifBlank { labelFor(parts[0]) },
+                parts.getOrNull(3)?.ifBlank { id } ?: id,parts.getOrNull(4)?.toIntOrNull()?.takeIf { it>0 } ?: variant)
+        }
     }.distinctBy { it.path }.toList()
 
     companion object {
@@ -106,6 +151,13 @@ internal class AssetCatalog(context:Context){
         }
 
         fun revision(context:Context)=OnePreferences.sources(context).getInt(REVISION,0)
+
+        private val numbered=Regex("^(.+\\.[A-Za-z]{2,8})-(\\d+)$")
+        private fun numberedId(path:String):Pair<String,Int>{
+            if(!path.startsWith("canales/"))return "" to 0
+            val match=numbered.matchEntire(path.substringAfterLast('/').substringBeforeLast('.')) ?: return "" to 0
+            return match.groupValues[1] to (match.groupValues[2].toIntOrNull() ?: 0)
+        }
 
         private fun labelFor(path:String)=path.substringAfterLast('/').substringBeforeLast('.')
             .replace('-',' ').replace('_',' ')
