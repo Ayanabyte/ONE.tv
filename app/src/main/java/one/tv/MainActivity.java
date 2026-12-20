@@ -49,6 +49,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private FrameLayout.LayoutParams tdtFullscreenLayout;
     private SurfaceView tdtPreviewSurface;
     private PlaybackGuide playbackGuide;
+    private boolean fullPlaybackGuide;
     private NativeHbb hbb;
     private TextView hud;
     private int index=-1;
@@ -344,15 +345,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void openPlaybackGuide(boolean editOpacity, boolean full) {
         playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
         if (editOpacity) playbackGuide.startOpacityEdit();
+        fullPlaybackGuide = full;
         if (full) {
-            if (getSharedPreferences("playback", MODE_PRIVATE).getBoolean("interactive_tv", true)) {
-                playbackGuide.startTdtFullGuide(tv);
-            } else {
-                playbackGuide.startFullGuide(bounds -> {
-                    positionTdtGuideVideo(bounds);
-                    return kotlin.Unit.INSTANCE;
-                });
-            }
+            if (hbb != null) hbb.menu(true);
+            playbackGuide.startFullGuide(bounds -> {
+                positionTdtGuideVideo(bounds);
+                return kotlin.Unit.INSTANCE;
+            });
         }
         main.removeCallbacks(hideHud);
         hud.setVisibility(View.GONE);
@@ -399,6 +398,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         positionTdtGuideVideo(null);
         overlay.removeAllViews();
         overlay.setVisibility(View.GONE);
+        if (fullPlaybackGuide && hbb != null && nav.screen == Navigation.Screen.LIVE) {
+            hbb.menu(false);
+        }
+        fullPlaybackGuide = false;
         root.requestFocus();
     }
 
@@ -511,7 +514,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     @Override public void onBackPressed(){back();}
-    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if(nav.screen==Navigation.Screen.LIVE && hbb==null && code>=KeyEvent.KEYCODE_PROG_RED && code<=KeyEvent.KEYCODE_PROG_BLUE)return true;if(nav.screen==Navigation.Screen.LIVE&&hbb!=null&&code==KeyEvent.KEYCODE_PROG_BLUE){
+    @Override public boolean dispatchKeyEvent(KeyEvent e){int code=e.getKeyCode();if(e.getAction()==KeyEvent.ACTION_DOWN)Log.i(TAG,"keycode="+code);if (nav.screen == Navigation.Screen.LIVE && (hbb == null || fullPlaybackGuide)
+                && code >= KeyEvent.KEYCODE_PROG_RED && code <= KeyEvent.KEYCODE_PROG_BLUE) return true;if(nav.screen==Navigation.Screen.LIVE&&hbb!=null&&code==KeyEvent.KEYCODE_PROG_BLUE){
             if(e.getAction()==KeyEvent.ACTION_DOWN){
                 if(consumed.contains(code))return true;
                 if(e.getRepeatCount()==0&&hbb.blue()){consumed.add(code);return true;}
