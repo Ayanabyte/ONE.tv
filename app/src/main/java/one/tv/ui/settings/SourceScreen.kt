@@ -170,7 +170,7 @@ class SourceScreen:ComponentActivity(){
             add(toggle("Activada","on$id"))
             if(s.url==NativeGuideStore.URL){
                 add(Option("Actualización automática","Al sintonizar · cada 10 min",action={
-                    toast("ONE.tv recoge la guía TDT durante la reproducción, sin cambiar de canal")
+                    toast("ONE.tv recoge y guarda el EPG del canal TDT sintonizado. Cambia de canal para cargar otra guía.")
                 }))
                 add(option("Canales recibidos"){ stations(id){toast(it.name)} })
             }else if(s.url.isNotBlank()){

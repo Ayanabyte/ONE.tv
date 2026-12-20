@@ -18,7 +18,6 @@ class TclNativeEpgProbe {
     private val generation=AtomicLong()
     private var activeId:Long?=null
     private var pending:ScheduledFuture<*>?=null
-    private var lastSweep=0L
     private data class Target(val input:String,val id:Long,val name:String){
         val key get()="tdt/$input/$id"
     }
@@ -68,19 +67,13 @@ class TclNativeEpgProbe {
             }
             val epg=manager(context,"TTvEpgManager")
             val now=System.currentTimeMillis()
-            val events=events(epg,current.index,now,token,true)
+            val events=events(epg,current.index,now,token)
             if(!active(token))return STOP
             val saved=NativeGuideStore.save(catalog,listOf(NativeStation(target.key,target.name,events)),now)
             Log.i(TAG,"Imported "+saved+" programmes for "+target.name+" index="+current.index)
 
-            // Optional passive lookup of cached EIT for other channels. Never
-            // assume an Android channel id or service id equals a TCL index.
-            if(active(token) && now-lastSweep>=30*60_000L){
-                lastSweep=now
-                try { sweep(context,catalog,channels,epg,target,current,now,token) }
-                catch(e:Exception){Log.w(TAG,"Passive EPG sweep unavailable: "+root(e).javaClass.simpleName)}
-                catch(e:LinkageError){Log.w(TAG,"Passive EPG API unavailable")}
-            }
+            // TCL's vendor API may terminate this process when queried for an
+            // non-tuned channel. Only the verified current channel is read.
             return if(saved>0)OK else EMPTY
         }catch(e:Exception){
             Log.w(TAG,"Native EPG stopped: "+root(e).javaClass.simpleName+" "+clean(root(e).message.orEmpty(),200))
@@ -91,44 +84,10 @@ class TclNativeEpgProbe {
         }
     }
 
-    private fun sweep(context:Context,catalog:Catalog,channels:Any,epg:Any,target:Target,
-                      current:NativeChannel,now:Long,token:Long){
-        if(!active(token) || !NativeGuideStore.wantsRead(catalog))return
-        val listMethod=channels.javaClass.methods.firstOrNull {
-            it.name=="getChannelList" && it.parameterTypes.size==1 && it.parameterTypes[0].isEnum
-        }?:return
-        val all=listMethod.parameterTypes[0].enumConstants.firstOrNull {
-            (it as Enum<*>).name=="EN_CHANNEL_ALL_COMPLETE"
-        }?:return
-        val native=asList(listMethod.invoke(channels,all)).take(1000).mapNotNull {
-            try { it?.let(::nativeChannel) }catch(_:Exception){null}
-        }
-        val byName=native.groupBy { nameKey(it.name) }
-        val stationList=Channels.load(context).filter { it.input==target.input && it.service==Channels.Service.TV }
-        val unique=stationList.groupBy { nameKey(it.name) }
-        val deadline=android.os.SystemClock.elapsedRealtime()+12_000L
-        val collected=mutableListOf<NativeStation>()
-        for(channel in stationList.take(250)){
-            if(!active(token)||android.os.SystemClock.elapsedRealtime()>deadline)break
-            if(channel.id==target.id)continue
-            val key=nameKey(channel.name)
-            if(key.isBlank()||unique[key]?.size!=1)continue
-            val match=byName[key]?.singleOrNull()?:continue
-            if(match.locked||match.index<0||match.index==current.index)continue
-            val programs=events(epg,match.index,now,token,false)
-            if(programs.isNotEmpty())collected.add(NativeStation(
-                Target(channel.input,channel.id,channel.name).key,channel.name,programs))
-        }
-        if(active(token)){
-            val count=NativeGuideStore.save(catalog,collected,now)
-            Log.i(TAG,"Passive native EPG: "+collected.size+" channels, "+count+" programmes")
-        }
-    }
-
-    private fun events(epg:Any,index:Int,now:Long,token:Long,includeCurrent:Boolean):List<NativeProgramme>{
+    private fun events(epg:Any,index:Int,now:Long,token:Long):List<NativeProgramme>{
         val type=epg.javaClass
         val result=mutableListOf<NativeProgramme>()
-        if(includeCurrent && active(token)){
+        if(active(token)){
             val pf=sequenceOf("getPresentFollowingEventInfoEx","getPresentFollowingEventInfo").mapNotNull { name ->
                 type.methods.firstOrNull { it.name==name && it.parameterTypes.size==3 &&
                     it.parameterTypes[0]==java.lang.Integer.TYPE && it.parameterTypes[1]==java.lang.Boolean.TYPE &&
@@ -150,7 +109,7 @@ class TclNativeEpgProbe {
             val args=arrayOf(java.lang.Integer.TYPE,java.lang.Long.TYPE,java.lang.Long.TYPE,java.lang.Integer.TYPE)
             val method=try { type.getMethod("getEventInfoEx",*args) }
                 catch(_:NoSuchMethodException){type.getMethod("getEventInfo",*args)}
-            for(event in asList(method.invoke(epg,index,from,to,count.coerceAtMost(256))).take(256)){
+            for(event in asList(method.invoke(epg,index,from,to,count.coerceAtMost(128))).take(128)){
                 if(!active(token))return emptyList()
                 programme(event,index,now)?.let(result::add)
             }
