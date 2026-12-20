@@ -226,7 +226,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for (Channels.Channel channel : result) {
             if (tdtSelection.type(channel) != Channels.Service.TV || !tdtSelection.includes(channel)) continue;
             if (channel.id == previous) index = channels.size();
-            channels.add(channel);
+            // A manually reclassified radio must also appear in the unified TV guide.
+            channels.add(channel.service == Channels.Service.TV ? channel :
+                    new Channels.Channel(channel.id, channel.input, channel.number, channel.name, channel.serviceId, Channels.Service.TV));
         }
     }
 

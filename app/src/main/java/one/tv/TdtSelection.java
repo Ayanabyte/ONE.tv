@@ -51,20 +51,41 @@ final class TdtSelection {
 
     List<Choice> review(List<Channels.Channel> channels, Channels.Service service) {
         List<Choice> result = new ArrayList<>();
-        Set<String> approved = values(APPROVED);
         for (Channels.Channel channel : channels) {
-            if (type(channel) == service) result.add(new Choice(channel, service, approved.contains(key(channel))));
+            if (type(channel) == service) result.add(new Choice(channel, service, includes(channel)));
         }
         return result;
     }
 
+    /** Candidates from the other category. No change until the user saves. */
+    List<Choice> transferCandidates(List<Channels.Channel> channels, Channels.Service target) {
+        List<Choice> result = new ArrayList<>();
+        for (Channels.Channel channel : channels) {
+            if (type(channel) != target) result.add(new Choice(channel, target, false));
+        }
+        return result;
+    }
+
+    /** Move only marked services, preserving all other approvals and classifications. */
+    void transfer(Channels.Service target, List<Choice> choices) {
+        List<Choice> selected = new ArrayList<>();
+        for (Choice choice : choices) {
+            if (choice.selected) selected.add(new Choice(choice.channel, target, true));
+        }
+        if (!selected.isEmpty()) saveChanges(null, selected);
+    }
+
     void save(Channels.Service reviewedType, List<Choice> choices) {
+        saveChanges(reviewedType, choices);
+    }
+
+    private void saveChanges(Channels.Service reviewedType, List<Choice> choices) {
         Set<String> reviewed = new HashSet<>(values(REVIEWED));
         Set<String> approved = new HashSet<>(values(APPROVED));
         Set<String> hidden = new HashSet<>(values(HIDDEN));
         Set<String> tv = new HashSet<>(values(AS_TV));
         Set<String> radio = new HashSet<>(values(AS_RADIO));
-        reviewed.add(reviewedType.name());
+        if (reviewedType != null) reviewed.add(reviewedType.name());
         for (Choice choice : choices) {
             String key = key(choice.channel);
             tv.remove(key);

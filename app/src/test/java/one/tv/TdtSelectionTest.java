@@ -33,6 +33,24 @@ public final class TdtSelectionTest {
 
         TdtSelection legacy = new TdtSelection(preferences(new HashMap<>(Map.of("hidden_services", Set.of("test:TV:11")))));
         check(legacy.includes(first) && !legacy.includes(mislabeled), "Existing selections should migrate");
+        var candidates = reopened.transferCandidates(List.of(first, mislabeled, newService), Channels.Service.RADIO);
+        check(candidates.size() == 2 && candidates.stream().noneMatch(c -> c.selected),
+                "Radio transfer must show TV services without automatically selecting them");
+        candidates.get(0).selected = true;
+        check(reopened.type(first) == Channels.Service.TV, "Transfer draft must not change active category");
+        reopened.transfer(Channels.Service.RADIO, candidates);
+        check(reopened.type(first) == Channels.Service.RADIO && reopened.includes(first), "Selected TV must transfer into radio");
+        check(reopened.type(newService) == Channels.Service.TV && !reopened.includes(newService), "Unmarked services must not change");
+        check(reopened.type(mislabeled) == Channels.Service.RADIO && reopened.includes(mislabeled), "Existing radios must remain selected");
+        var restore = reopened.transferCandidates(List.of(first, mislabeled), Channels.Service.TV);
+        restore.get(0).selected = true;
+        reopened.transfer(Channels.Service.TV, restore);
+        check(reopened.type(first) == Channels.Service.TV && reopened.includes(first), "Reverse transfer must restore TV");
+        check(reopened.type(mislabeled) == Channels.Service.RADIO && reopened.includes(mislabeled), "Reverse transfer must preserve other radios");
+        var legacyCandidates = legacy.transferCandidates(List.of(first, mislabeled), Channels.Service.RADIO);
+        legacyCandidates.get(1).selected = true;
+        legacy.transfer(Channels.Service.RADIO, legacyCandidates);
+        check(legacy.includes(first) && legacy.includes(mislabeled), "Selective transfer must preserve migrated approvals");
         System.out.println("TDT selection: OK");
     }
 

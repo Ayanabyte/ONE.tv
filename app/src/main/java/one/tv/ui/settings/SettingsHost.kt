@@ -312,8 +312,38 @@ internal class SettingsHost(
         val count=terrestrial.count { selection.type(it)==service && selection.includes(it) }
         page(if(radio)"Radios TDT" else "Canales TDT",listOf(
             link(if(radio)"Escanear radios TDT" else "Escanear canales TDT","$count seleccionados"){startScan(service)},
+            link(if(radio)"Añadir desde canales TDT" else "Mover desde radios TDT",
+                if(radio)"Clasificar como radio cualquier servicio TDT" else "Recuperar los servicios clasificados como radio"){
+                val choices=selection.transferCandidates(terrestrial,service)
+                rebuild={transferServices(service,choices)}
+                rebuild()
+            },
             Option("Volver"){backPanel()}))
     }
+    private fun transferServices(target:Service,items:List<TdtSelection.Choice>){
+        val radio=target==Service.RADIO
+        val count=items.count { it.selected }
+        page(if(radio)"Añadir canales a Radio TDT" else "Mover emisoras a TV",buildList {
+            if(items.isNotEmpty())add(Option(if(radio)"Mover a Radio TDT" else "Mover a TV TDT","$count seleccionados"){
+                if(count==0)toast("Selecciona al menos un servicio")
+                else {
+                    selection.transfer(target,items)
+                    applyTdt.run()
+                    toast(if(radio)"Canales añadidos a Radio TDT" else "Servicios añadidos a TV TDT")
+                    backPanel()
+                }
+            })
+            items.forEach { choice ->
+                val origin=if(selection.type(choice.channel)==Service.TV)"TV" else "Radio"
+                add(Option(choice.channel.label(),origin,checked=choice.selected){
+                    choice.selected=!choice.selected;refresh()
+                })
+            }
+            add(Option("Cancelar"){backPanel()})
+        },message=if(items.isEmpty())"No hay servicios en la otra categoría. Escanea la TDT primero." else
+            "Marca los servicios que quieras trasladar. Solo cambiarán los seleccionados.")
+    }
+
     private fun startScan(service:Service){
         scan=service
         page("Escaneo TDT",listOf(Option("Cancelar"){backPanel()}),message="Leyendo la lista del televisor…")
