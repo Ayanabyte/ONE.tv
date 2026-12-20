@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.graphics.Rect;
 
 import android.media.AudioManager;
 import android.media.tv.TvContract;
@@ -18,7 +17,6 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.SurfaceView;
 import android.view.View;
 
 import android.view.WindowManager;
@@ -46,8 +44,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private List<Channels.Channel> channels = List.of();
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
-    private FrameLayout.LayoutParams tdtFullscreenLayout;
-    private SurfaceView tdtPreviewSurface;
+    private TdtGuideVideo tdtGuideVideo;
     private PlaybackGuide playbackGuide;
     private boolean fullPlaybackGuide;
     private NativeHbb hbb;
@@ -150,6 +147,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             tv.setFocusable(false);
             tv.setFocusableInTouchMode(false);
             root.addView(tv, new FrameLayout.LayoutParams(-1, -1));
+            tdtGuideVideo = new TdtGuideVideo(tv, root);
         }
         browserHost = new FrameLayout(this);
         browserHost.setBackgroundColor(Color.TRANSPARENT);
@@ -343,13 +341,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void openPlaybackGuide(boolean editOpacity, boolean full) {
-        playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
-        if (editOpacity) playbackGuide.startOpacityEdit();
+        PlaybackGuide guide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
+        playbackGuide = guide;
+        if (editOpacity) guide.startOpacityEdit();
         fullPlaybackGuide = full;
         if (full) {
             if (hbb != null) hbb.menu(true);
-            playbackGuide.startFullGuide(bounds -> {
-                positionTdtGuideVideo(bounds);
+            String input = channels.get(index).input;
+            guide.startFullGuide(bounds -> {
+                if (playbackGuide == guide && tdtGuideVideo != null) {
+                    tdtGuideVideo.position(bounds, input);
+                }
                 return kotlin.Unit.INSTANCE;
             });
         }
@@ -362,40 +364,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
 
-    private void positionTdtGuideVideo(Rect bounds) {
-        if (bounds == null) {
-            if (tdtFullscreenLayout == null) return;
-            tv.setLayoutParams(tdtFullscreenLayout);
-            tdtFullscreenLayout = null;
-            if (tdtPreviewSurface != null) {
-                tdtPreviewSurface.getHolder().setSizeFromLayout();
-                tdtPreviewSurface = null;
-            }
-            return;
-        }
-        if (playbackGuide == null || tv == null || bounds.isEmpty()) return;
-        if (tdtFullscreenLayout == null) {
-            tdtFullscreenLayout = (FrameLayout.LayoutParams) tv.getLayoutParams();
-        }
-        int[] rootPosition = new int[2];
-        root.getLocationInWindow(rootPosition);
-        FrameLayout.LayoutParams slot = new FrameLayout.LayoutParams(
-                bounds.width(), bounds.height(), Gravity.TOP | Gravity.LEFT);
-        slot.leftMargin = bounds.left - rootPosition[0];
-        slot.topMargin = bounds.top - rootPosition[1];
-        tv.setLayoutParams(slot);
-
-        // Update the TIF surface size along with the guide's video slot.
-        if (tv.getChildAt(0) instanceof SurfaceView) {
-            tdtPreviewSurface = (SurfaceView) tv.getChildAt(0);
-            tdtPreviewSurface.getHolder().setFixedSize(slot.width, slot.height);
-        }
-    }
-
     void closePlaybackGuide() {
         if (playbackGuide == null) return;
         playbackGuide = null;
-        positionTdtGuideVideo(null);
+        if (tdtGuideVideo != null) tdtGuideVideo.restore();
         overlay.removeAllViews();
         overlay.setVisibility(View.GONE);
         if (fullPlaybackGuide && hbb != null && nav.screen == Navigation.Screen.LIVE) {
@@ -457,7 +429,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;syncInteractiveTv(true);if(hbb!=null)hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
-            @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
+            @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());if(tdtGuideVideo!=null)tdtGuideVideo.refresh();show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);}
             @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;if(hbb!=null)hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
             @Override public void onConnectionFailed(String input){if(current(input)){if(hbb!=null)hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
             @Override public void onDisconnected(String input){if(current(input)){if(hbb!=null)hbb.video(false,-1);show("Sintonizador desconectado",false);}}
@@ -467,6 +439,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void stopPlayback() {
         if (!tuning) return;
+        if (tdtGuideVideo != null) tdtGuideVideo.restore();
         tuning = false;
         generation++;
         main.removeCallbacks(hideHud);
