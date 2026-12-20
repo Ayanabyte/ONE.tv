@@ -118,7 +118,8 @@ internal class GuideResolver(private val store:Catalog) {
         }
         val primary=store.prefs.getString("map/primary/$list/${station[0]}","").orEmpty()
         if(field==0 && primary.isNotEmpty()){
-            val chosen=order(2,field).filter { it==primary }
+            // A channel-level choice overrides the global programme role, not the source's enabled state.
+            val chosen=order(2,-1).filter { it==primary }
             if(!store.flag(if(list=="tdt")"fillprogramtdt" else "fill$list"))return chosen
             return (chosen+linked+ranked(list,field)).distinct()
         }

@@ -32,7 +32,7 @@ internal class GuideChannelEditor(
 ){
     private val prefs=OnePreferences.sources(context)
     private val logos=LogoRepository(context)
-    private data class Action(val title:String,val imageUrl:String?=null,val run:()->Unit)
+    private data class Action(val title:String,val imageUrl:String?=null,val subtitle:String?=null,val run:()->Unit)
     private data class Page(val title:String,val actions:List<Action>,val index:Int)
     private val history=ArrayDeque<Page>()
     private var page by mutableStateOf<Page?>(null)
@@ -199,7 +199,8 @@ internal class GuideChannelEditor(
                 add(Action("Desasignar EPG"){select(group.broadcasts.associate { GuideChannelSettings.blocked(it) to "1" })})
                 add(Action("Volver a automático"){select(GuideChannelSettings.automatic(prefs,group))})
                 matches.forEach { hit ->
-                    add(Action((if(hit.selected)"✓ " else "")+"${hit.name} · ${hit.sourceName}"){
+                    add(Action((if(hit.selected)"✓ " else "")+"${hit.name} · ${hit.sourceName}",
+                        subtitle=hit.currentTitle.takeIf { it.isNotBlank() }?.let { "Ahora: $it" } ?: "Sin programación a esta hora"){
                         select(GuideChannelSettings.assignment(group,hit))
                     })
                 }
@@ -273,7 +274,7 @@ internal class GuideChannelEditor(
                     LazyColumn(state=state,verticalArrangement=Arrangement.spacedBy(4.dp)){
                         itemsIndexed(current.actions){i,action ->
                             val selected=i==current.index
-                            Row(Modifier.fillMaxWidth().height(41.dp)
+                            Row(Modifier.fillMaxWidth().height(if(action.subtitle==null)41.dp else 56.dp)
                                 .background(if(selected)Highlight.current else Color(0xff141414)).padding(horizontal=10.dp),
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 action.imageUrl?.let { url ->
@@ -284,7 +285,11 @@ internal class GuideChannelEditor(
                                         bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize()) }
                                     }
                                 }
-                                Label(action.title,15,if(selected)Color.Black else Paper,selected)
+                                if(action.subtitle==null)Label(action.title,15,if(selected)Color.Black else Paper,selected)
+                                else Column(Modifier.weight(1f)){
+                                    Label(action.title,15,if(selected)Color.Black else Paper,selected)
+                                    Label(action.subtitle,12,if(selected)Color.Black else Paper)
+                                }
                             }
                         }
                     }

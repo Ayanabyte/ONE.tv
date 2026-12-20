@@ -86,6 +86,23 @@ public class CatalogTest {
   assertEquals("",db.current(tv,channel,now)[2]);
  }
 
+ @Test public void explicitGuideSelectionOverridesScheduleDisabledOnlyForSelectedChannel()throws Exception{
+  String generic=add(2,guide("Cine",""));
+  String detailed=add(2,guide("Pelicula de prueba",""));
+  long now=Catalog.time("20261215123000 +0000");
+  String[] selected={"tdt/input/7","Tele","",""},other={"tdt/input/8","Tele","",""};
+  db.prefs.edit().putBoolean("0/"+detailed,false).putBoolean("fillprogramtdt",true).commit();
+  assertEquals("Cine",db.grid("tdt",selected,now-60000,now+60000).get(0).getTitle());
+  db.prefs.edit().putString("map/tdt/"+detailed+"/"+selected[0],"c")
+    .putString("map/primary/tdt/"+selected[0],detailed).commit();
+  assertEquals("Pelicula de prueba",db.grid("tdt",selected,now-60000,now+60000).get(0).getTitle());
+  assertEquals("Pelicula de prueba",db.current("tdt",selected,now)[2]);
+  assertEquals("Cine",db.grid("tdt",other,now-60000,now+60000).get(0).getTitle());
+  assertFalse(db.prefs.getBoolean("0/"+detailed,true));
+  db.prefs.edit().putBoolean("on"+detailed,false).commit();
+  assertEquals("Cine",db.grid("tdt",selected,now-60000,now+60000).get(0).getTitle());
+ }
+
  @Test public void mixAndRecover()throws Exception{
   String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
   String first=add(2,guide("Día","")),second=add(2,guide("Dia","photo"));

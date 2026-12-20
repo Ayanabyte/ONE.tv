@@ -6,7 +6,7 @@ import one.tv.domain.models.*
 import one.tv.domain.repositories.MediaRepository
 
 // Keep the Java package bridge until SQLite and the streaming parsers can be split safely.
-internal data class GuideSearchHit(val source:String,val sourceName:String,val id:String,val name:String,val selected:Boolean=false,val exact:Boolean=false)
+internal data class GuideSearchHit(val source:String,val sourceName:String,val id:String,val name:String,val selected:Boolean=false,val exact:Boolean=false,val currentTitle:String="")
 
 internal class CatalogRepository(context:Context):MediaRepository {
     private val app=context.applicationContext
@@ -75,15 +75,22 @@ internal class CatalogRepository(context:Context):MediaRepository {
         val resolver=catalog.guideResolver()
         val active=resolver.rankedChannel(list,0,station)
         val linked=active.associateWith { resolver.match(list,station,it) }
+        val primary=catalog.prefs.getString("map/primary/$list/${station[0]}","").orEmpty()
+        val now=System.currentTimeMillis().toString()
         catalog.guideCandidates().asSequence().mapNotNull { item ->
             val name=Catalog.norm(item.name)
             val id=Catalog.norm(item.id)
             val exact=name in normalized || id in normalized || guideChannelName(item.name) in canonical
-            val selected=linked[item.source]==item.id
-            if(exact || (query==null && selected) || normalized.any { name.contains(it) || id.contains(it) })
+            val linkedMatch=linked[item.source]==item.id
+            val selected=linkedMatch && (primary.isEmpty() || item.source==primary)
+            if(exact || (query==null && linkedMatch) || normalized.any { name.contains(it) || id.contains(it) })
                 item.copy(selected=selected,exact=exact) else null
         }.sortedWith(compareByDescending<GuideSearchHit>{it.selected}.thenByDescending { it.exact })
-            .take(250).toList()
+            .take(250).map { item ->
+                val title=catalog.rows("SELECT title FROM shows WHERE s=? AND id=? AND a<=? AND b>? ORDER BY a DESC LIMIT 1",
+                    item.source,item.id,now,now).firstOrNull()?.first().orEmpty()
+                item.copy(currentTitle=title)
+            }.toList()
     }
 
     suspend fun hasGuide(group:ChannelGroup):Boolean=withContext(guideReader){
