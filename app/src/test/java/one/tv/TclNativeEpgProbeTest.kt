@@ -4,12 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TclNativeEpgProbeTest {
-    @Test fun onlyMatchesSantCugatChannel() {
-        assertTrue(TclNativeEpgProbe.isTarget("TV Sant Cugat HD"))
-        assertTrue(TclNativeEpgProbe.isTarget("Televisió Sant Cugat"))
-        assertTrue(TclNativeEpgProbe.isTarget("Sant Cugat"))
-        assertFalse(TclNativeEpgProbe.isTarget("Cugat Mèdia"))
-        assertFalse(TclNativeEpgProbe.isTarget("TV3 UHD"))
+    @Test fun matchesNativeIdentityWithoutGuessingQualityOrChannel() {
+        assertTrue(TclNativeEpgProbe.sameName("TV Sant Cugat HD","TV Sant Cugat HD"))
+        assertTrue(TclNativeEpgProbe.sameName("Televisió Sant Cugat","Televisio Sant Cugat"))
+        assertFalse(TclNativeEpgProbe.sameName("TV Sant Cugat HD","TV Sant Cugat"))
+        assertFalse(TclNativeEpgProbe.sameName("CANAL 4","CANAL 4 HD"))
+        assertFalse(TclNativeEpgProbe.sameName("",""))
     }
 
     @Test fun refusesInvalidEventIntervals() {

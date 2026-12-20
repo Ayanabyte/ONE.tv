@@ -145,12 +145,21 @@ class SourceScreen:ComponentActivity(){
             add(Option("Añadir URL"){input("Nueva fuente"){url("",it)}})
             add(Option("Añadir archivo"){input("Nueva fuente"){file("",it)}})
             if(kind==2){
+                if(sources.none { it.url==NativeGuideStore.URL })
+                    add(Option("Añadir EPG nativo (DVB-T/T2)"){render { actions.addNative();toast("Sintoniza un canal TDT para recibir su guía") }})
+                add(option("Configuración EPG TDT"){Panel("EPG TDT",listOf(
+                    guideChoice("tdt",0,actions.ranked(2,0)),
+                    guideChoice("tdt",2,actions.ranked(2,2)),
+                    guideChoice("tdt",4,actions.ranked(2,4)),
+                    toggle("Completar programación con otras fuentes","fillprogramtdt"),
+                    toggle("Completar imágenes con otras fuentes","filltdt")
+                ))})
                 add(option("Miniaturas de programas"){images()})
                 Catalog.fields.forEachIndexed { field,title->add(option("Prioridad · $title"){rank(field)}) }
             }else add(option("Prioridad de listas"){rank(-1)})
             for(s in sources){
                 val status=if(prefs.getBoolean("on"+s.id,true))s.status else "Desactivada"
-                add(option(s.name,status+" · "+Date(s.stamp)){ detail(s.id) })
+                add(option(s.name,status+(if(s.stamp>0)" · "+Date(s.stamp) else "")){ detail(s.id) })
             }
         })
     }
@@ -159,7 +168,12 @@ class SourceScreen:ComponentActivity(){
         val guides=if(kind==0)listOf(0,2,4).associateWith { actions.ranked(2,it) } else emptyMap()
         return Panel(s.name,buildList {
             add(toggle("Activada","on$id"))
-            if(s.url.isNotBlank()){
+            if(s.url==NativeGuideStore.URL){
+                add(Option("Actualización automática","Al sintonizar · cada 10 min",action={
+                    toast("ONE.tv recoge la guía TDT durante la reproducción, sin cambiar de canal")
+                }))
+                add(option("Canales recibidos"){ stations(id){toast(it.name)} })
+            }else if(s.url.isNotBlank()){
                 val refreshing=kind==2 && id in ManualGuideRefresh.running.value
                 add(Option(if(refreshing)"Actualizando en segundo plano" else "Actualizar ahora",action={
                     if(kind==2)ManualGuideRefresh.enqueue(this@SourceScreen,id,s.url)
@@ -173,9 +187,13 @@ class SourceScreen:ComponentActivity(){
                 })
             }
             add(Option("Cambiar nombre"){input("Cambiar nombre",initial=s.name){render { actions.rename(id,it) }}})
-            add(Option("Sustituir por URL"){url(id,s.name)})
-            add(Option("Sustituir por archivo"){file(id,s.name)})
-            if(kind==2)Catalog.fields.forEachIndexed { i,title->add(toggle(title,"$i/$id")) }
+            if(s.url!=NativeGuideStore.URL){
+                add(Option("Sustituir por URL"){url(id,s.name)})
+                add(Option("Sustituir por archivo"){file(id,s.name)})
+            }
+            if(kind==2)Catalog.fields.forEachIndexed { i,title->
+                if(s.url!=NativeGuideStore.URL || i<2)add(toggle(title,"$i/$id"))
+            }
             if(kind==0){
                 guides.forEach { (field,available)->add(guideChoice(id,field,available)) }
                 add(toggle("Completar con otras fuentes","fill$id"))

@@ -4,6 +4,7 @@ internal class SourceActions(private val repository:CatalogRepository){
     suspend fun save(kind:Int,id:String,name:String,address:String)=repository.io {
         update(kind,id,name,address,null)
     }
+    suspend fun addNative()=repository.io { NativeGuideStore.add(this) }
     suspend fun rename(id:String,name:String)=repository.io {
         db.execSQL("UPDATE sources SET name=? WHERE id=?",arrayOf<Any>(name,id))
     }

@@ -4,17 +4,21 @@ internal class GuideResolver(private val store:Catalog) {
     fun order(kind:Int,field:Int):MutableList<String> {
         val positions=store.prefs.getString("${kind}rank$field","").orEmpty().split(",")
             .withIndex().associate { it.value to it.index }
-        return store.rows("SELECT id FROM sources WHERE k=? ORDER BY id",kind.toString())
-            .map { it[0] }.filter { store.flag("on$it") && (field<0 || store.flag("$field/$it")) }
-            .sortedBy { positions[it] ?: Int.MAX_VALUE }.toMutableList()
+        return store.rows("SELECT id,url FROM sources WHERE k=? ORDER BY id",kind.toString())
+            .filter { row -> store.flag("on"+row[0]) &&
+                (field<0 || store.flag("$field/"+row[0])) &&
+                (row[1]!=NativeGuideStore.URL || field !in 2..4) }
+            .sortedWith(compareBy<Array<String>> { positions[it[0]] ?: Int.MAX_VALUE }
+                .thenBy { it[1]==NativeGuideStore.URL })
+            .map { it[0] }.toMutableList()
     }
     fun ranked(list:String,field:Int):List<String>{
         val available=order(2,field)
-        if(list=="tdt" && field!=2 && field!=4)return available
+        if(list=="tdt" && field==1)return available
         val key=when(field){2 -> "thumb";4 -> "fanart";else -> "guide"}
         val chosen=store.prefs.getString(key+list,"").orEmpty()
         if(chosen=="-")return emptyList()
-        val fill=store.flag("fill$list")
+        val fill=store.flag(if(list=="tdt" && field==0)"fillprogramtdt" else "fill$list")
         if(chosen.isNotEmpty()){
             if(available.remove(chosen))available.add(0,chosen)
             else if(!fill)return emptyList()
@@ -26,7 +30,15 @@ internal class GuideResolver(private val store:Catalog) {
         val manual=store.prefs.getString("map/$list/$source/${ch[0]}","").orEmpty()
         if(manual=="-")return ""
         if(manual.isNotBlank() || !store.flag("auto$list"))return manual
-        if(list=="tdt")return matchTerrestrial(ch[1],source)
+        if(list=="tdt"){
+            if(store.rows("SELECT id FROM sources WHERE id=? AND url=?",source,NativeGuideStore.URL).isNotEmpty()){
+                val exact=store.rows("SELECT id FROM channels WHERE s=? AND id=?",source,ch[0]).firstOrNull()
+                if(exact!=null)return exact[0]
+                // With a real provider identity, do not guess between duplicate names.
+                if(ch[0].startsWith("tdt/"))return ""
+            }
+            return matchTerrestrial(ch[1],source)
+        }
         if(store.rows("SELECT id FROM channels WHERE s=? AND id=?",source,ch[0]).isNotEmpty())return ch[0]
 
         val names=setOf(Catalog.norm(ch[1]),Catalog.norm(ch[2]))-""
@@ -90,6 +102,14 @@ internal class GuideResolver(private val store:Catalog) {
         // An explicitly selected image feed (or disabled artwork) takes precedence
         // over manual channel links; those links still resolve channel IDs.
         if(field==2 || field==4){
+            val override=store.prefs.getString("map/field/$field/$list/"+station[0],"").orEmpty()
+            if(override=="-")return emptyList()
+            if(override.isNotEmpty()){
+                val available=order(2,field)
+                if(available.remove(override))available.add(0,override)
+                else if(!store.flag("fill$list"))return emptyList()
+                return if(store.flag("fill$list"))available else available.take(1)
+            }
             val key=(if(field==2)"thumb" else "fanart")+list
             if(store.prefs.getString(key,"").orEmpty().isNotEmpty())return ranked(list,field)
         }
@@ -97,6 +117,11 @@ internal class GuideResolver(private val store:Catalog) {
             prefsMapping(list,source,station[0]).let { it.isNotBlank() && it!="-" }
         }
         val primary=store.prefs.getString("map/primary/$list/${station[0]}","").orEmpty()
+        if(field==0 && primary.isNotEmpty()){
+            val chosen=order(2,field).filter { it==primary }
+            if(!store.flag(if(list=="tdt")"fillprogramtdt" else "fill$list"))return chosen
+            return (chosen+linked+ranked(list,field)).distinct()
+        }
         return (linked.sortedBy { it!=primary }+ranked(list,field)).distinct()
     }
 

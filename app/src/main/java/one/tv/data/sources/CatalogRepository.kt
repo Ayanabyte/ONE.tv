@@ -19,6 +19,10 @@ internal class CatalogRepository(context:Context):MediaRepository {
         rows("SELECT id,name,url,status,stamp,embedded FROM sources WHERE k=? ORDER BY id",kind.toString())
             .map { Source(it[0],it[1],it[2],it[3],it[4].toLongOrNull()?:0,it[5]) }
     }
+    suspend fun imageSources(field:Int)=io {
+        val names=rows("SELECT id,name FROM sources WHERE k=2").associate { it[0] to it[1] }
+        order(2,field).map { it to names[it].orEmpty() }
+    }
     suspend fun stations(id:String)=io {
         rows("SELECT id,name,alias,logo FROM channels WHERE s=? ORDER BY name",id)
             .map { Station(it[0],it[1],it[2],it[3]) }

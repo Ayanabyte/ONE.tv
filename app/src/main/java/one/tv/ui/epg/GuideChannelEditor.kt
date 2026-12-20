@@ -62,6 +62,8 @@ internal class GuideChannelEditor(
         }
         showPage(group.name,listOf(
             Action("Asignar EPG"){ searchEpg(group) },
+            Action("EPG para póster"){ imageSource(group,2) },
+            Action("EPG para fanart"){ imageSource(group,4) },
             Action("Ocultar canal"){
                 prefs.edit().putStringSet("editor.hidden",GuideChannelSettings.hidden(prefs)+group.key).apply()
                 finish(channel)
@@ -155,6 +157,27 @@ internal class GuideChannelEditor(
         }
     }
 
+
+    private fun imageSource(group:ChannelGroup,field:Int){
+        val title=if(field==2)"EPG para póster" else "EPG para fanart"
+        val (list,station)=group.preferred.guideStation()
+        val key="map/field/$field/$list/"+station[0]
+        showQuery(title){
+            val chosen=prefs.getString(key,"").orEmpty()
+            (listOf("" to "Automático","-" to "Desactivado")+repository.imageSources(field)).map { (id,name) ->
+                Action((if(chosen==id)"✓ " else "")+name){
+                    val edit=prefs.edit()
+                    for(broadcast in group.broadcasts){
+                        val (kind,ch)=broadcast.guideStation()
+                        val pref="map/field/$field/$kind/"+ch[0]
+                        if(id.isEmpty())edit.remove(pref) else edit.putString(pref,id)
+                    }
+                    edit.apply()
+                    finish(group.preferred)
+                }
+            }
+        }
+    }
 
     private fun searchEpg(group:ChannelGroup,query:String?=null,topLevel:Boolean=false,
                           select:(Map<String,String?>)->Unit={
