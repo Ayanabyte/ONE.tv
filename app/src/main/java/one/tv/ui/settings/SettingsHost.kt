@@ -28,6 +28,7 @@ internal class SettingsHost(
 ) {
     private val categories=listOf("Menú superior","Contenido de Inicio","Apariencia","Al encender","Fuentes","Sistema")
     private val model=PanelState()
+    private val assetCatalog by lazy { AssetCatalog(host) }
     private var category by mutableIntStateOf(0)
     private var expanded by mutableStateOf(false)
     private var form by mutableStateOf<Form?>(null)
@@ -79,8 +80,8 @@ internal class SettingsHost(
         else {rebuild=last.first;restore=last.second;rebuild()}
         return true
     }
-    private fun page(title:String,options:List<Option>,at:Int=0,message:String=""){
-        model.show(title,options,restore ?: at,message)
+    private fun page(title:String,options:List<Option>,at:Int=0,message:String="",previewUrl:String?=null){
+        model.show(title,options,restore ?: at,message,previewUrl=previewUrl)
         restore=null
     }
     private fun enter(next:()->Unit) {
@@ -121,6 +122,7 @@ internal class SettingsHost(
                 },link("Radio"){source(Kind.RADIO)},link("EPG","TV y radio"){
                     page("EPG",listOf(link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
                 },link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){logoSettings()},
+                link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(interactiveTv(),Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
@@ -158,6 +160,106 @@ internal class SettingsHost(
                 refresh()
             })
         })
+    }
+
+
+    private fun assetCategoryName(category:String)=when(category){
+        "canales" -> "Canales de TV"
+        "radio" -> "Radios"
+        "plataformas" -> "Plataformas"
+        "productoras" -> "Productoras"
+        "grupos-audiovisuales" -> "Grupos audiovisuales"
+        "tecnicos" -> "Formatos y distintivos técnicos"
+        "clasificaciones" -> "Clasificaciones"
+        "idiomas" -> "Idiomas"
+        "accesibilidad" -> "Accesibilidad"
+        "servicios" -> "Servicios"
+        else -> category.replace('-',' ')
+    }
+
+    private fun assetLibrary(){
+        val entries=assetCatalog.entries()
+        val deleted=assetCatalog.deletedPaths()
+        val available=entries.filter { it.path !in deleted }
+        page("Gestionar assets",buildList {
+            add(Option("Buscar logo",submenu=true){assetSearch(null,false,"")})
+            add(Option("Actualizar catálogo","OneTV-Assets"){refreshAssetCatalog()})
+            add(link("Todos los assets","${available.size}"){assetList(null,false,"")})
+            available.groupBy { it.category }.toSortedMap().forEach { (category,items) ->
+                add(link(assetCategoryName(category),items.size.toString()){assetList(category,false,"")})
+            }
+            add(link("Eliminados",entries.count { it.path in deleted }.toString()){assetList(null,true,"")})
+        })
+    }
+
+    private fun refreshAssetCatalog(){
+        val token=++epoch
+        model.show("Gestionar assets",listOf(Option("Volver"){backPanel()}),
+            message="Consultando OneTV-Assets…",busy=true)
+        scope.launch {
+            val result=try {
+                "Catálogo actualizado · ${assetCatalog.refresh()} archivos"
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){"No se pudo actualizar el catálogo. Se conserva la última lista."}
+            if(token!=epoch)return@launch
+            refresh(0)
+            toast(result)
+        }
+    }
+
+    private fun assetSearch(category:String?,deleted:Boolean,query:String){
+        form=Form("Buscar logo",listOf("Nombre del logo"),initial=query){ values ->
+            enter { assetList(category,deleted,values.first().trim()) }
+            null
+        }
+    }
+
+    private fun assetList(category:String?,deleted:Boolean,query:String){
+        val removed=assetCatalog.deletedPaths()
+        val needle=Catalog.norm(query)
+        val items=assetCatalog.entries().filter { entry ->
+            (category==null || entry.category==category) && ((entry.path in removed)==deleted) &&
+                (needle.isBlank() || Catalog.norm(entry.label).contains(needle) ||
+                    Catalog.norm(entry.path).contains(needle))
+        }.sortedWith(compareBy<AssetEntry> { it.label.lowercase() }.thenBy { it.path })
+        val title=when {
+            deleted -> "Assets eliminados"
+            category!=null -> assetCategoryName(category)
+            else -> "Todos los assets"
+        }
+        page(title,buildList {
+            add(Option("Buscar logo",query,submenu=true){assetSearch(category,deleted,query)})
+            items.forEach { entry ->
+                add(Option(entry.label,assetCategoryName(entry.category),submenu=true,
+                    previewUrl=entry.previewUrl){enter { assetDetail(entry) }})
+            }
+            if(items.isEmpty())add(Option("Volver"){backPanel()})
+        },message="${items.size} archivos · Fondo negro y fondo blanco")
+    }
+
+    private fun assetDetail(entry:AssetEntry){
+        val deleted=entry.path in assetCatalog.deletedPaths()
+        page(entry.label,listOf(
+            if(deleted) Option("Restaurar logo"){
+                assetCatalog.setDeleted(entry.path,false)
+                backPanel()
+                toast("Logo restaurado")
+            }else link("Eliminar logo"){confirmAssetDeletion(entry)},
+            Option("Volver"){backPanel()}
+        ),message=entry.path,previewUrl=entry.previewUrl)
+    }
+
+    private fun confirmAssetDeletion(entry:AssetEntry){
+        page("¿Eliminar este logo?",listOf(
+            Option("Cancelar"){backPanel()},
+            Option("Eliminar de One.tv"){
+                assetCatalog.setDeleted(entry.path,true)
+                backPanel()
+                backPanel()
+                toast("Logo eliminado")
+            }
+        ),message="Se retirará del catálogo y de los canales de este dispositivo.",
+            previewUrl=entry.previewUrl)
     }
 
     private fun toggle(title:String,key:String,default:Boolean=true):Option {

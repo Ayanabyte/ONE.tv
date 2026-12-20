@@ -12,6 +12,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import one.tv.data.logos.AssetCatalog
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
 import okio.*
@@ -50,15 +51,17 @@ internal object ImageStore {
         .diskCache { DiskCache.Builder().directory(File(app.cacheDir,"one-images")).maxSizeBytes(64L*1024*1024).build() }
         .build().also { shared=it }
 
-    suspend fun load(app:Context,urls:List<String>,cache:Boolean):Bitmap?=withContext(Dispatchers.IO){
+    suspend fun load(app:Context,urls:List<String>,cache:Boolean,includeDeletedAssets:Boolean=false):Bitmap?=withContext(Dispatchers.IO){
         val policy=if(cache)CachePolicy.ENABLED else CachePolicy.DISABLED
         for(url in urls.distinct()){
+            if(!includeDeletedAssets && AssetCatalog.isDeletedUrl(app,url))continue
             if(!url.startsWith("https://") && !url.startsWith("http://") && !url.startsWith("content://"))continue
             val request=ImageRequest.Builder(app).data(url).size(640,360).allowHardware(false)
                 .memoryCachePolicy(policy).diskCachePolicy(policy).build()
             try {
                 val result=loader(app).execute(request)
-                if(result is SuccessResult)return@withContext result.drawable.toBitmap()
+                if(result is SuccessResult && (includeDeletedAssets || !AssetCatalog.isDeletedUrl(app,url)))
+                    return@withContext result.drawable.toBitmap()
             }catch(e:CancellationException){throw e}
             catch(_:Exception){continue}
         }

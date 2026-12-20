@@ -118,18 +118,18 @@ internal class GuideChannelEditor(
     private fun logoPicker(channel:Broadcast,key:LogoKey,query:String){
         showQuery(if(query.isBlank()) "Elegir logo" else "Logos · $query"){
             val entries=withContext(kotlinx.coroutines.Dispatchers.IO){
-                context.assets.open("channel-logo-picker.tsv").bufferedReader().useLines { lines ->
-                    lines.map { it.substringBefore('\t') to it.substringAfter('\t') }.toList()
-                }
+                val catalog=AssetCatalog(context)
+                val deleted=catalog.deletedPaths()
+                catalog.entries().filter { it.category=="canales" && it.path !in deleted }
             }
             val needle=Catalog.norm(query)
             val name=guideChannelName(channel.name)
-            val actions=entries.filter { (label,path) ->
-                needle.isEmpty() || Catalog.norm(label).contains(needle) || Catalog.norm(path).contains(needle)
-            }.sortedWith(compareBy<Pair<String,String>> {
-                val asset=Catalog.norm(it.first)
+            val actions=entries.filter { entry ->
+                needle.isEmpty() || Catalog.norm(entry.label).contains(needle) || Catalog.norm(entry.path).contains(needle)
+            }.sortedWith(compareBy<AssetEntry> {
+                val asset=Catalog.norm(it.label)
                 if(name.isNotEmpty() && (asset.contains(name) || name.contains(asset))) 0 else 1
-            }.thenBy { it.first })
+            }.thenBy { it.label })
             val current=prefs.getString(key.pref(),"")
             listOf(
                 Action("Buscar logo"){
@@ -143,9 +143,10 @@ internal class GuideChannelEditor(
                     prefs.edit().remove("editor.logo/"+key.pref()).apply()
                     finish(channel)
                 }
-            )+actions.map { (label,path) ->
-                val url="https://raw.githubusercontent.com/Ayanabyte/OneTV-Assets/main/"+android.net.Uri.encode(path,"/")
-                Action(if(url==current) "✓ $label" else label,url){
+            )+actions.map { entry ->
+                val url=AssetCatalog.url(entry.path).orEmpty()
+                val selected=AssetCatalog.pathFromUrl(current.orEmpty())==entry.path
+                Action(if(selected) "✓ ${entry.label}" else entry.label,entry.previewUrl){
                     logos.assign(key,url)
                     prefs.edit().remove("editor.logo/"+key.pref()).apply()
                     finish(channel)

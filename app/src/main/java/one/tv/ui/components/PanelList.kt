@@ -9,6 +9,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import android.graphics.Bitmap
+import one.tv.data.cache.ImageStore
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -22,6 +28,11 @@ import one.tv.ui.theme.*
         Spacer(Modifier.height(10.dp))
         if(panel.busy) Label("Cargando…",16,Highlight.current)
         if(panel.message.isNotEmpty()) Label(panel.message,15,Muted,false,3)
+        panel.previewUrl?.let { url ->
+            Spacer(Modifier.height(8.dp))
+            AssetPreviewPair(url,Modifier.fillMaxWidth(),134.dp,labels=true)
+            Spacer(Modifier.height(8.dp))
+        }
         key(panel.revision,active){
             val list=rememberLazyListState(panel.focus)
             val focus=remember { FocusRequester() }
@@ -52,6 +63,7 @@ import one.tv.ui.theme.*
                             if(o.detail.isNotBlank())Box(Modifier.widthIn(max=260.dp)){
                                 Label(o.detail,14,if(focused)Color.DarkGray else Muted,false,2)
                             }
+                            o.previewUrl?.let { AssetPreviewPair(it,Modifier.width(176.dp),52.dp) }
                             o.checked?.let { checked->
                                 Box(Modifier.size(36.dp,20.dp).background(if(checked)Color(0xff338264) else Color.Gray,CircleShape).padding(3.dp),
                                     contentAlignment=if(checked) Alignment.CenterEnd else Alignment.CenterStart){
@@ -78,6 +90,36 @@ import one.tv.ui.theme.*
             verticalArrangement=Arrangement.spacedBy(10.dp)){
             if(title.isNotBlank())Label(title,21,Paper,true)
             content()
+        }
+    }
+}
+
+@Composable private fun AssetPreviewPair(url:String,modifier:Modifier,height:Dp,labels:Boolean=false){
+    val app=LocalContext.current.applicationContext
+    val image by produceState<Pair<Boolean,Bitmap?>>(false to null,url){
+        value=false to null
+        value=true to ImageStore.load(app,listOf(url),true,includeDeletedAssets=true)
+    }
+    val (loaded,bitmap)=image
+    Row(modifier,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        listOf("Fondo negro" to Color.Black,"Fondo blanco" to Color.White).forEach { (label,background) ->
+            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+                if(labels){
+                    Label(label,14,Muted,true)
+                    Spacer(Modifier.height(4.dp))
+                }
+                Box(Modifier.fillMaxWidth().height(height)
+                    .background(background,RoundedCornerShape(6.dp))
+                    .border(1.dp,Color(0xFF68686C),RoundedCornerShape(6.dp)).padding(6.dp),
+                    contentAlignment=Alignment.Center){
+                    if(bitmap!=null){
+                        Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                    }else if(labels){
+                        Label(if(loaded)"Imagen no disponible" else "Cargando…",13,
+                            if(background==Color.Black)Paper else Color.DarkGray)
+                    }
+                }
+            }
         }
     }
 }

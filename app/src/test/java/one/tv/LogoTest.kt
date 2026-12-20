@@ -18,4 +18,47 @@ class LogoTest {
         Assert.assertTrue(repo.candidates(key,sources).first().endsWith("/10-cbm.svg"))
         Assert.assertEquals("https://p",repo.candidates(key,sources.copy(assetPath="../file.png")).first())
     }
+
+    @Test fun deletedAssetIsExcludedFromAutomaticAndManualLogos(){
+        val app=RuntimeEnvironment.getApplication()
+        val assets=AssetCatalog(app)
+        val repo=LogoRepository(app)
+        val path="canales/es/general/telecinco-uhd-azul.svg"
+        val entry=assets.entries().single { it.path==path }
+        val url=AssetCatalog.url(path)!!
+        val key=LogoKey(Medium.TDT,"test","telecinco-uhd")
+        val sources=LogoSources(guide="https://guide/logo.png",assetPath=path)
+        repo.assign(key,url)
+        val revision=AssetCatalog.revision(app)
+        try {
+            Assert.assertTrue(repo.candidates(key,sources).contains(url))
+            assets.setDeleted(path,true)
+            Assert.assertTrue(AssetCatalog(app).deletedPaths().contains(path))
+            Assert.assertTrue(AssetCatalog.isDeletedUrl(app,entry.previewUrl))
+            Assert.assertEquals(revision+1,AssetCatalog.revision(app))
+            Assert.assertEquals(listOf("https://guide/logo.png"),repo.candidates(key,sources))
+            Assert.assertFalse(AssetCatalog.isDeletedUrl(app,
+                AssetCatalog.url("canales/es/general/telecinco-azul.svg")!!))
+            assets.setDeleted(path,false)
+            Assert.assertTrue(repo.candidates(key,sources).contains(url))
+            Assert.assertFalse(AssetCatalog.isDeletedUrl(app,entry.previewUrl))
+        }finally{
+            assets.setDeleted(path,false)
+            repo.assign(key,null)
+        }
+    }
+
+    @Test fun bundledAssetCatalogIncludesAllNewLogoVariants(){
+        val entries=AssetCatalog(RuntimeEnvironment.getApplication()).entries()
+        Assert.assertEquals(entries.size,entries.map { it.path }.distinct().size)
+        val names=entries.map { it.path.substringAfterLast('/') }.toSet()
+        Assert.assertTrue(names.containsAll(listOf(
+            "lh-tv-blanco.svg","lh-tv-margen-blanco.svg","telecinco-azul.svg",
+            "telecinco-uhd-azul.svg","lasexta-uhd-blanco.svg","lasexta-solo.svg",
+            "a3s-fondo-negro.svg","trece-margen-blanco.svg","logo-z-margen-blanco.svg",
+            "tv3-uhd-hd-hdr.svg"
+        )))
+        Assert.assertTrue(entries.any { it.path.startsWith("tecnicos/") })
+        Assert.assertTrue(entries.any { it.path.startsWith("radio/") })
+    }
 }

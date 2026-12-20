@@ -13,10 +13,7 @@ data class LogoKey(val medium:Medium,val list:String,val channel:String){
 }
 data class LogoSources(val playlist:String="",val guide:String="",val assetPath:String="",val custom:String="") {
     fun candidates(manual:String,priority:List<Origin>):List<String>{
-        val asset=assetPath.takeIf {
-            it.isNotBlank() && it.split('/').none { part -> part.isEmpty() || part==".." || part=="." } &&
-                it.substringAfterLast('.').lowercase() in setOf("svg","png","webp","jpg","jpeg")
-        }?.let { "https://raw.githubusercontent.com/Ayanabyte/OneTV-Assets/main/"+Uri.encode(it,"/") }.orEmpty()
+        val asset=AssetCatalog.url(assetPath).orEmpty()
         return priority.map { when(it){
             Origin.MANUAL -> manual
             Origin.CUSTOM -> custom
@@ -54,6 +51,7 @@ class LogoRepository(context:Context){
     }
     fun candidates(key:LogoKey,values:LogoSources):List<String>{
         return values.candidates(prefs.getString(key.pref(),"").orEmpty(),active())
+            .filterNot { AssetCatalog.isDeletedUrl(app,it) }
     }
     internal suspend fun single(key:LogoKey,origin:Origin,values:LogoSources)=ImageStore.load(app,
         values.candidates(if(origin==Origin.MANUAL)prefs.getString(key.pref(),"").orEmpty() else "",listOf(origin)),
