@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Rect;
 
 import android.media.AudioManager;
 import android.media.tv.TvContract;
@@ -17,6 +18,7 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.SurfaceView;
 import android.view.View;
 
 import android.view.WindowManager;
@@ -44,6 +46,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private List<Channels.Channel> channels = List.of();
     private FrameLayout root,browserHost,overlay;
     private TvView tv;
+    private FrameLayout.LayoutParams tdtFullscreenLayout;
+    private SurfaceView tdtPreviewSurface;
     private PlaybackGuide playbackGuide;
     private NativeHbb hbb;
     private TextView hud;
@@ -340,7 +344,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void openPlaybackGuide(boolean editOpacity, boolean full) {
         playbackGuide = PlaybackGuide.forTdt(this, List.copyOf(channels), index);
         if (editOpacity) playbackGuide.startOpacityEdit();
-        if (full) playbackGuide.startTdtFullGuide(tv);
+        if (full) {
+            if (getSharedPreferences("playback", MODE_PRIVATE).getBoolean("interactive_tv", true)) {
+                playbackGuide.startTdtFullGuide(tv);
+            } else {
+                playbackGuide.startFullGuide(bounds -> {
+                    positionTdtGuideVideo(bounds);
+                    return kotlin.Unit.INSTANCE;
+                });
+            }
+        }
         main.removeCallbacks(hideHud);
         hud.setVisibility(View.GONE);
         overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -350,9 +363,40 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
 
+    private void positionTdtGuideVideo(Rect bounds) {
+        if (bounds == null) {
+            if (tdtFullscreenLayout == null) return;
+            tv.setLayoutParams(tdtFullscreenLayout);
+            tdtFullscreenLayout = null;
+            if (tdtPreviewSurface != null) {
+                tdtPreviewSurface.getHolder().setSizeFromLayout();
+                tdtPreviewSurface = null;
+            }
+            return;
+        }
+        if (playbackGuide == null || tv == null || bounds.isEmpty()) return;
+        if (tdtFullscreenLayout == null) {
+            tdtFullscreenLayout = (FrameLayout.LayoutParams) tv.getLayoutParams();
+        }
+        int[] rootPosition = new int[2];
+        root.getLocationInWindow(rootPosition);
+        FrameLayout.LayoutParams slot = new FrameLayout.LayoutParams(
+                bounds.width(), bounds.height(), Gravity.TOP | Gravity.LEFT);
+        slot.leftMargin = bounds.left - rootPosition[0];
+        slot.topMargin = bounds.top - rootPosition[1];
+        tv.setLayoutParams(slot);
+
+        // Update the TIF surface size along with the guide's video slot.
+        if (tv.getChildAt(0) instanceof SurfaceView) {
+            tdtPreviewSurface = (SurfaceView) tv.getChildAt(0);
+            tdtPreviewSurface.getHolder().setFixedSize(slot.width, slot.height);
+        }
+    }
+
     void closePlaybackGuide() {
         if (playbackGuide == null) return;
         playbackGuide = null;
+        positionTdtGuideVideo(null);
         overlay.removeAllViews();
         overlay.setVisibility(View.GONE);
         root.requestFocus();
