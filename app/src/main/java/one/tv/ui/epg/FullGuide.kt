@@ -39,6 +39,18 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
+// Dense EPG rows (e.g. music videos) retain their actual times and cell widths.
+internal fun isDenseGuide(programmes:List<GridProgramme>):Boolean {
+    val valid=programmes.filter { it.end>it.start }.distinctBy { it.start }
+    if(valid.size<4)return false
+    val short=valid.count { it.end-it.start<=10*60_000L }
+    return short*4>=valid.size*3
+}
+
+internal fun nextDenseEntries(programmes:List<GridProgramme>,after:Long):List<GridProgramme> =
+    programmes.asSequence().filter { it.start>=after && it.end>it.start }
+        .distinctBy { it.start }.sortedBy { it.start }.take(2).toList()
+
 internal class FullGuide(
     private val context: Context,
     private val repository: CatalogRepository,
@@ -418,6 +430,19 @@ internal class FullGuide(
 
         val accent=Highlight.current
         val group=selectedGroup
+        val compact=mode==null && !columns && isDenseGuide(currentProgrammes)
+        val nextAnchor=selected?.end ?: cursor
+        val upcoming=if(compact)nextDenseEntries(currentProgrammes,nextAnchor) else emptyList()
+        val extra by key(group?.key,nextAnchor,compact,upcoming.size,cacheRevision) {
+            produceState<List<GridProgramme>>(emptyList()){
+                if(compact && group!=null && upcoming.size<2){
+                    try{
+                        value=repository.guideRow(group,nextAnchor,nextAnchor+30*60_000L)
+                    }catch(_:android.database.SQLException){ }
+                }
+            }
+        }
+        val displayUpcoming=if(compact)nextDenseEntries(upcoming+extra,nextAnchor) else emptyList()
         if(details && selected!=null && group!=null){
             ProgrammeDetail(selected,group,image,now,accent)
             return
@@ -439,7 +464,9 @@ internal class FullGuide(
             Row(Modifier.fillMaxWidth().height(174.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f).fillMaxHeight().background(background).padding(start=10.dp,top=4.dp,end=16.dp),
                     verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    if(selected!=null){
+                    if(compact && group!=null){
+                        DenseProgrammeHeading(selected,group.name,displayUpcoming,now)
+                    }else if(selected!=null){
                         ProgrammeHeading(selected,group?.name.orEmpty(),now,full=false)
                     }else{
                         Label(group?.name ?: "Guía TV",26,Paper,true)
@@ -530,6 +557,41 @@ internal class FullGuide(
                     if(full)112.dp else 72.dp).align(Alignment.CenterEnd).padding(end=20.dp),
                     contentScale=ContentScale.Fit)
             }
+        }
+    }
+
+    /** Compact detail area for channels with many short programmes. The timeline
+     * remains unchanged; DPAD left/right still selects individual events. */
+    @Composable private fun DenseProgrammeHeading(show:GridProgramme?,name:String,upcoming:List<GridProgramme>,now:Long){
+        val live=show!=null && now in show.start until show.end
+        Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            if(live)Box(Modifier.size(7.dp).background(nowRed,CircleShape))
+            Label(if(live)"EN DIRECTO · "+name else name,12,if(live)Highlight.current else Muted,true)
+        }
+        if(show!=null){
+            Label(show.title,20,Paper,true,2)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                Label(clock(show.start)+" – "+clock(show.end),12,Muted)
+                if(live){
+                    val fraction=((now-show.start).toFloat()/(show.end-show.start).coerceAtLeast(1)).coerceIn(0f,1f)
+                    Box(Modifier.width(90.dp).height(4.dp).background(Color.White.copy(alpha=.20f),CircleShape)){
+                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Paper,CircleShape))
+                    }
+                    Label("Quedan "+((show.end-now+59999)/60000)+" min",12,Muted)
+                }
+            }
+        }else Label("Sin programa a esta hora",19,Paper,true)
+        if(upcoming.isNotEmpty()){
+            Label("A continuación",11,Muted,true)
+            upcoming.forEach { next ->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,
+                    horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                    Label(clock(next.start),12,Muted)
+                    Box(Modifier.weight(1f)){Label(next.title,13,Paper,false,2)}
+                }
+            }
+        }
         }
     }
 
@@ -659,6 +721,7 @@ internal class FullGuide(
                     batch.forEachIndexed { row,_ ->
                         Box(Modifier.fillMaxWidth().height(rowHeight)){
                             val programmes=currentRows.getOrNull(row).orEmpty()
+                            val compactRow=isDenseGuide(programmes)
                             if(programmes.isEmpty()){
                                 val focus=row+first==index
                                 Box(Modifier.fillMaxWidth().padding(vertical=2.dp).fillMaxHeight()
@@ -679,8 +742,10 @@ internal class FullGuide(
                                         .then(if(focus)Modifier.border(1.dp,accent,shape) else Modifier)
                                          .padding(horizontal=if(cell<65.dp)3.dp else 7.dp),contentAlignment=Alignment.CenterStart){
                                         val ink=if(!focus && show.end<=now)Muted else Paper
-                                        if(cell>=40.dp)Label(show.title,13,ink,focus,2)
-                                        else if(cell>=15.dp)Label("…",12,Muted)
+                                        // Tiny cells show their real duration and focus border only.
+                                        // The selected event and next two titles are readable above.
+                                        if(cell>=(if(compactRow)65.dp else 40.dp))Label(show.title,13,ink,focus,2)
+                                        else if(!compactRow && cell>=15.dp)Label("…",12,Muted)
                                     }
                                 }
                             }
