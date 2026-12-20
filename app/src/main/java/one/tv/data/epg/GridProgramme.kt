@@ -17,10 +17,12 @@ internal data class GridProgramme(
     val year: String = "",
     val country: String = "",
     val credits: String = "",
-    val descriptors: String = ""
+    val descriptors: String = "",
+    val imageAlternatives: List<String> = emptyList()
 )
 
 internal fun Broadcast.guideStation(): Pair<String,Array<String>> = when(this){
     is Broadcast.Internet -> entry.source to entry.channel.columns()
     is Broadcast.Terrestrial -> "tdt" to arrayOf(editorId(),name,"","")
 }
+

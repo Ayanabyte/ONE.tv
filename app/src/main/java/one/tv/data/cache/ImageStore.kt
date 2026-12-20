@@ -51,17 +51,24 @@ internal object ImageStore {
         .diskCache { DiskCache.Builder().directory(File(app.cacheDir,"one-images")).maxSizeBytes(64L*1024*1024).build() }
         .build().also { shared=it }
 
-    suspend fun load(app:Context,urls:List<String>,cache:Boolean,includeDeletedAssets:Boolean=false):Bitmap?=withContext(Dispatchers.IO){
+    internal fun matchesArtworkFormat(width:Int,height:Int,landscape:Boolean):Boolean =
+        width>0 && height>0 && (if(landscape)width>height else height>width)
+
+    suspend fun load(app:Context,urls:List<String>,cache:Boolean,includeDeletedAssets:Boolean=false,landscape:Boolean?=null):Bitmap?=withContext(Dispatchers.IO){
         val policy=if(cache)CachePolicy.ENABLED else CachePolicy.DISABLED
         for(url in urls.distinct()){
             if(!includeDeletedAssets && AssetCatalog.isDeletedUrl(app,url))continue
             if(!url.startsWith("https://") && !url.startsWith("http://") && !url.startsWith("content://"))continue
             val request=ImageRequest.Builder(app).data(url).size(640,360).allowHardware(false)
+                .apply { if(landscape!=null)scale(coil.size.Scale.FIT) }
                 .memoryCachePolicy(policy).diskCachePolicy(policy).build()
             try {
                 val result=loader(app).execute(request)
-                if(result is SuccessResult && (includeDeletedAssets || !AssetCatalog.isDeletedUrl(app,url)))
-                    return@withContext result.drawable.toBitmap()
+                if(result is SuccessResult && (includeDeletedAssets || !AssetCatalog.isDeletedUrl(app,url))){
+                    val bitmap=result.drawable.toBitmap()
+                    if(landscape==null || matchesArtworkFormat(bitmap.width,bitmap.height,landscape))
+                        return@withContext bitmap
+                }
             }catch(e:CancellationException){throw e}
             catch(_:Exception){continue}
         }
@@ -74,3 +81,4 @@ internal object ImageStore {
         File(context.cacheDir,"art").listFiles()?.filter { it.isFile }?.forEach { it.delete() }
     }
 }
+

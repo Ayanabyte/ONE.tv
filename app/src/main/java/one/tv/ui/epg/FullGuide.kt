@@ -369,6 +369,9 @@ internal class FullGuide(
             while(true){delay(15000); now=System.currentTimeMillis()}
         }
 
+        LaunchedEffect(cacheRevision){
+            rows.clear();rowOrder.clear()
+        }
         LaunchedEffect(batch,from,cacheRevision,editRevision){
             failed=false
             val requested=(listOfNotNull(selectedGroup)+batch).distinctBy { it.key }
@@ -392,12 +395,13 @@ internal class FullGuide(
             } catch(_:android.database.SQLException){failed=true}
         }
         val selected=selected
-        val image by produceState<Artwork?>(null,selected,selectedGroup){
+        val landscape=prefs.getString("epg_artwork","poster")=="fanart"
+        val image by produceState<Artwork?>(null,selected,selectedGroup,landscape,cacheRevision){
             value=null
-            val url=selected?.image.orEmpty()
+            val urls=selected?.let { listOf(it.image)+it.imageAlternatives }.orEmpty()
             val prefs=OnePreferences.sources(context)
             if(selected!=null && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
-                if(url.isNotBlank())value=ImageStore.load(context,listOf(url),prefs.getBoolean("cache",true))?.let { Artwork(it,true) }
+                if(urls.any(String::isNotBlank))value=ImageStore.load(context,urls,prefs.getBoolean("cache",true),landscape=landscape)?.let { Artwork(it,true) }
                 if(value==null && prefs.getBoolean("fallback",true)){
                     value=when(val broadcast=selectedGroup?.preferred){
                         is Broadcast.Terrestrial -> logos.load(
@@ -446,7 +450,7 @@ internal class FullGuide(
                         },14,Muted)
                     }
                 }
-                Box(Modifier.width(if(OnePreferences.sources(context).getString("epg_artwork","poster")=="fanart") 176.dp else 108.dp).fillMaxHeight().background(background).padding(7.dp),
+                Box(Modifier.width(if(landscape) 176.dp else 108.dp).fillMaxHeight().background(background).padding(7.dp),
                     contentAlignment=Alignment.Center){
                     image?.let { Image(it.bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
                 }

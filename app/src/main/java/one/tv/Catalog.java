@@ -34,6 +34,7 @@ final class Catalog {
   db.execSQL("CREATE TABLE IF NOT EXISTS channels(s INTEGER,id TEXT,name TEXT,alias TEXT,logo TEXT,url TEXT,PRIMARY KEY(s,id))");
   db.execSQL("CREATE TABLE IF NOT EXISTS shows(s INTEGER,id TEXT,a INTEGER,b INTEGER,title TEXT,description TEXT,image TEXT,uid TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_artwork(s INTEGER,id TEXT,a INTEGER,poster TEXT,fanart TEXT,PRIMARY KEY(s,id,a))");
+  db.execSQL("CREATE TABLE IF NOT EXISTS show_image_options(s INTEGER,id TEXT,a INTEGER,posters TEXT,fanarts TEXT,unknowns TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_editorial(s INTEGER,id TEXT,a INTEGER,subtitle TEXT,episode TEXT,genre TEXT,year TEXT,country TEXT,credits TEXT,descriptors TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_details(s INTEGER,id TEXT,a INTEGER,age TEXT,score TEXT,quality TEXT,audio TEXT,accessibility TEXT,PRIMARY KEY(s,id,a))");
  }
@@ -54,7 +55,7 @@ final class Catalog {
  GuideResolver guideResolver(){return guides;}
  List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
-  for(String table:new String[]{"channels","shows","show_details","show_editorial","show_artwork"})db.delete(table,"s=?",new String[]{id});
+  for(String table:new String[]{"channels","shows","show_details","show_editorial","show_artwork","show_image_options"})db.delete(table,"s=?",new String[]{id});
  }
  static String attr(String line,String key){
   Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=\"([^\"]+)\"").matcher(line);
@@ -175,6 +176,7 @@ final class Catalog {
    boolean show="programme".equals(p.getName());
    if(!show&&!"channel".equals(p.getName()))continue;
    String id=p.getAttributeValue(null,show?"channel":"id"),name="",desc="",icon="",uid="",poster="",fanart="";
+   Set<String> posters=new LinkedHashSet<>(),fanarts=new LinkedHashSet<>(),unknowns=new LinkedHashSet<>();
    String age="",score="",quality="",audio="";
    Set<String> accessibility=new LinkedHashSet<>();
    Set<String> descriptors=new LinkedHashSet<>();
@@ -185,14 +187,23 @@ final class Catalog {
     String tag=p.getName();
     if(tag.equals(show?"title":"display-name")&&name.isEmpty())name=p.nextText();
     else if(tag.equals("desc"))desc=p.nextText();
-    else if(tag.equals("icon")||tag.equals("image")){
+    else if(tag.equals("icon")||tag.equals("image")||(show&&Arrays.asList("poster","fanart","backdrop").contains(tag))){
      String type=artworkType(p);
      String src=p.getAttributeValue(null,"src");
      if(src==null||src.isEmpty())src=p.getAttributeValue(null,"href");
-     if((src==null||src.isEmpty())&&tag.equals("image"))src=p.nextText();
+     if(src==null||src.isEmpty())src=p.getAttributeValue(null,"url");
+     if((src==null||src.isEmpty())&&!tag.equals("icon"))src=p.nextText();
      if(src!=null&&!src.trim().isEmpty()){
       src=src.trim();
-      if(show&&type.isEmpty())type=artworkUrlType(src);
+      if(show&&type.isEmpty()){
+       if(tag.equals("poster"))type="poster";
+       else if(tag.equals("fanart")||tag.equals("backdrop"))type="fanart";
+       else type=artworkUrlType(src);
+      }
+      if(show&&src.length()<=4096){
+       Set<String> options=type.equals("poster")?posters:type.equals("fanart")?fanarts:unknowns;
+       if(options.size()<8)options.add(src);
+      }
       if(show&&type.equals("poster")){if(poster.isEmpty())poster=src;}
       else if(show&&type.equals("fanart")){if(fanart.isEmpty())fanart=src;}
       else if(icon.isEmpty())icon=src;
@@ -229,6 +240,9 @@ final class Catalog {
     long start=time(a),end=time(b);if(end<=start)continue;
     db.execSQL("INSERT OR IGNORE INTO shows VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,end,name,desc,icon,uid});
     if(!poster.isEmpty()||!fanart.isEmpty())db.execSQL("INSERT OR IGNORE INTO show_artwork VALUES(?,?,?,?,?)",new Object[]{s,id,start,poster,fanart});
+    if(!posters.isEmpty()||!fanarts.isEmpty()||!unknowns.isEmpty())
+     db.execSQL("INSERT OR IGNORE INTO show_image_options VALUES(?,?,?,?,?,?)",new Object[]{s,id,start,
+      new org.json.JSONArray(posters).toString(),new org.json.JSONArray(fanarts).toString(),new org.json.JSONArray(unknowns).toString()});
     if(!age.isEmpty()||!score.isEmpty()||!quality.isEmpty()||!audio.isEmpty()||!accessibility.isEmpty())
      db.execSQL("INSERT OR IGNORE INTO show_details VALUES(?,?,?,?,?,?,?,?)",new Object[]{s,id,start,age,score,quality,audio,String.join(",",accessibility)});
     if(!subtitle.isEmpty()||!episode.isEmpty()||!genre.isEmpty()||!year.isEmpty()||!country.isEmpty()||!credits.isEmpty()||!descriptors.isEmpty())
@@ -249,14 +263,14 @@ final class Catalog {
  private static String artworkType(XmlPullParser p){
   String type=Objects.toString(p.getAttributeValue(null,"type"),"").toLowerCase(Locale.ROOT);
   String orient=Objects.toString(p.getAttributeValue(null,"orient"),Objects.toString(p.getAttributeValue(null,"orientation"),"")).toLowerCase(Locale.ROOT);
-  if(Arrays.asList("poster","portrait","cover","vertical").contains(type))return "poster";
-  if(Arrays.asList("fanart","backdrop","background","landscape","horizontal","banner").contains(type))return "fanart";
-  if(Arrays.asList("p","portrait","vertical").contains(orient))return "poster";
-  if(Arrays.asList("l","landscape","horizontal").contains(orient))return "fanart";
   try{
    int w=Integer.parseInt(p.getAttributeValue(null,"width")),h=Integer.parseInt(p.getAttributeValue(null,"height"));
    if(w>0&&h>0){if(w<h)return "poster";if(w>h)return "fanart";}
   }catch(NumberFormatException ignored){}
+  if(Arrays.asList("p","portrait","vertical").contains(orient))return "poster";
+  if(Arrays.asList("l","landscape","horizontal").contains(orient))return "fanart";
+  if(Arrays.asList("poster","portrait","cover","vertical").contains(type))return "poster";
+  if(Arrays.asList("fanart","backdrop","background","landscape","horizontal","banner").contains(type))return "fanart";
   return "";
  }
  private static String episode(String value){

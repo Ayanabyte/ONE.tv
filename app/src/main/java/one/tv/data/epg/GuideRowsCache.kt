@@ -12,7 +12,7 @@ internal object GuideRowsCache {
 
     private val cache=object:LruCache<Key,List<GridProgramme>>(6*1024*1024){
         override fun sizeOf(key:Key,value:List<GridProgramme>):Int = 4096+value.sumOf {
-            288+2*(it.title.length+it.description.length+it.image.length+it.age.length+it.score.length+
+            288+2*(it.title.length+it.description.length+it.image.length+it.imageAlternatives.sumOf { url -> url.length+24 }+it.age.length+it.score.length+
                 it.quality.length+it.audio.length+it.accessibility.length+it.subtitle.length+
                 it.episode.length+it.genre.length+it.year.length+it.country.length+it.credits.length+it.descriptors.length)
         }

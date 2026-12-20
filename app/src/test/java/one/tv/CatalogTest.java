@@ -128,6 +128,23 @@ public class CatalogTest {
   assertEquals("wide-b",db.grid("tdt",channel,now-60000,now+60000).get(0).getImage());
  }
 
+ @Test public void retainsUntypedImagesAndHonoursLandscapeOrientation()throws Exception{
+  String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
+  add(2,guide("Programa","https://example.org/a.jpg").replace("</programme>",
+    "<icon src='https://example.org/b.jpg'/><image type='poster' orient='L'>https://example.org/c.jpg</image>"
+    +"<image type='poster' orient='P'>https://example.org/d.jpg</image></programme>"));
+  long now=Catalog.time("20261215123000 +0000");
+  String[] channel={"c","Tele","",""};
+  db.prefs.edit().putString("epg_artwork","fanart").commit();
+  GridProgramme wide=db.grid(tv,channel,now-60000,now+60000).get(0);
+  assertEquals("https://example.org/c.jpg",wide.getImage());
+  assertEquals(Arrays.asList("https://example.org/a.jpg","https://example.org/b.jpg"),wide.getImageAlternatives());
+  db.prefs.edit().putString("epg_artwork","poster").commit();
+  GridProgramme portrait=db.grid(tv,channel,now-60000,now+60000).get(0);
+  assertEquals("https://example.org/d.jpg",portrait.getImage());
+  assertEquals(wide.getImageAlternatives(),portrait.getImageAlternatives());
+ }
+
  @Test public void mobileUploads()throws Exception{
   String[] bodies={"#EXTM3U\n#EXTINF:-1,Tele\nhttps://example.org/tv","[playlist]\nFile1=https://example.org/radio",guide("News","")};
   for(int k=0;k<3;k++){

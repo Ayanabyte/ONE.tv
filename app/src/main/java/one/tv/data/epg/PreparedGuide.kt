@@ -15,7 +15,7 @@ internal fun guideDay(time:Long,offset:Int=0):Long=Calendar.getInstance().apply 
 
 internal class PreparedGuide(private val catalog:Catalog){
     fun revision():String{
-        val state="artwork-v2|"+catalog.rows("SELECT id,k,stamp FROM sources WHERE k IN (0,2) ORDER BY id")
+        val state="artwork-v3|"+catalog.rows("SELECT id,k,stamp FROM sources WHERE k IN (0,2) ORDER BY id")
             .joinToString("|"){it.joinToString(":")}+catalog.prefs.all.toSortedMap().entries.joinToString("|")
         return java.security.MessageDigest.getInstance("SHA-256").digest(state.toByteArray())
             .joinToString(""){ "%02x".format(it.toInt() and 255) }
@@ -61,10 +61,10 @@ internal class PreparedGuide(private val catalog:Catalog){
     }
 
     private fun serialize(p:GridProgramme)=JSONArray(listOf(p.start,p.end,p.title,p.description,p.image,p.age,
-        p.score,p.quality,p.audio,p.accessibility,p.subtitle,p.episode,p.genre,p.year,p.country,p.credits,p.descriptors))
+        p.score,p.quality,p.audio,p.accessibility,p.subtitle,p.episode,p.genre,p.year,p.country,p.credits,p.descriptors,JSONArray(p.imageAlternatives)))
 
     private fun deserialize(a:JSONArray)=GridProgramme(a.getLong(0),a.getLong(1),a.getString(2),a.getString(3),
         a.getString(4),a.getString(5),a.getString(6),a.getString(7),a.getString(8),a.getString(9),a.getString(10),
-        a.getString(11),a.getString(12),a.getString(13),a.getString(14),a.getString(15),a.getString(16))
+        a.getString(11),a.getString(12),a.getString(13),a.getString(14),a.getString(15),a.getString(16),a.optJSONArray(17)?.let { urls -> List(urls.length()){urls.getString(it)} }.orEmpty())
 }
 

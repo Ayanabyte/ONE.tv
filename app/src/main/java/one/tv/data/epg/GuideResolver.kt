@@ -121,7 +121,8 @@ internal class GuideResolver(private val store:Catalog) {
             if(id.isEmpty()) emptyList() else store.rows(
                 """SELECT p.a,p.b,p.title,p.description,p.image,p.uid,
                     d.age,d.score,d.quality,d.audio,d.accessibility,
-                    e.subtitle,e.episode,e.genre,e.year,e.country,e.credits,e.descriptors,art.poster,art.fanart FROM shows p
+                    e.subtitle,e.episode,e.genre,e.year,e.country,e.credits,e.descriptors,art.poster,art.fanart,opts.posters,opts.fanarts,opts.unknowns FROM shows p
+                    LEFT JOIN show_image_options opts ON opts.s=p.s AND opts.id=p.id AND opts.a=p.a
                     LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a
                     LEFT JOIN show_details d ON d.s=p.s AND d.id=p.id AND d.a=p.a
                     LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
@@ -146,17 +147,27 @@ internal class GuideResolver(private val store:Catalog) {
                 }
                 return ""
             }
-            fun artwork(base:Array<String>,sources:List<String>,wide:Boolean):String {
-                for(source in sources){
-                    val candidate=rows(source).singleOrNull { compatible(base,it) } ?: continue
-                    val url=candidate[if(wide)19 else 18].ifBlank { candidate[4] }
-                    if(url.isNotBlank())return url
-                }
-                return ""
+            fun parseUrls(encoded:String):List<String>{
+                if(encoded.isEmpty())return emptyList()
+                return try {
+                    val array=org.json.JSONArray(encoded)
+                    List(array.length().coerceAtMost(8)){array.getString(it)}
+                }catch(_:org.json.JSONException){emptyList()}
             }
+            val candidates=buildList {
+                for(source in images){
+                    val candidate=rows(source).singleOrNull { compatible(row,it) } ?: continue
+                    // Prefer explicitly classified images, then every untyped image.
+                    // The decoder checks their actual aspect ratio before displaying.
+                    add(candidate[if(fanart)19 else 18])
+                    addAll(parseUrls(candidate[if(fanart)21 else 20]))
+                    add(candidate[4])
+                    addAll(parseUrls(candidate[22]))
+                }
+            }.filter(String::isNotBlank).distinct().take(16)
             GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),plain(enrichment(1,descriptions)),
-                artwork(row,images,fanart),row[6],row[7],row[8],row[9],row[10],
-                plain(row[11]),row[12],row[13],row[14],row[15],row[16],row[17])
+                candidates.firstOrNull().orEmpty(),row[6],row[7],row[8],row[9],row[10],
+                plain(row[11]),row[12],row[13],row[14],row[15],row[16],row[17],candidates.drop(1))
         }
     }
 
