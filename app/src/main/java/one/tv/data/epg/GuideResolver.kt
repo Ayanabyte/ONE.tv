@@ -25,7 +25,13 @@ internal class GuideResolver(private val store:Catalog) {
         }
         return if(fill)available else available.take(1)
     }
-    fun match(list:String,ch:Array<String>,source:String):String {
+    fun match(list:String,ch:Array<String>,source:String):String = matchField(list,ch,source,0)
+
+    fun matchField(list:String,ch:Array<String>,source:String,field:Int):String {
+        if(field!=0){
+            val explicit=store.prefs.getString("map/image/$field/$list/$source/${ch[0]}","").orEmpty()
+            if(explicit.isNotEmpty())return explicit
+        }
 
         val manual=store.prefs.getString("map/$list/$source/${ch[0]}","").orEmpty()
         if(manual=="-")return ""
@@ -143,8 +149,8 @@ internal class GuideResolver(private val store:Catalog) {
     fun grid(list:String,ch:Array<String>,start:Long,end:Long):List<GridProgramme>{
         val ids=mutableMapOf<String,String>()
         val decorated=mutableMapOf<String,List<Array<String>>>()
-        fun rows(source:String):List<Array<String>> = decorated.getOrPut(source){
-            val id=ids.getOrPut(source){match(list,ch,source)}
+        fun rows(source:String,field:Int=0):List<Array<String>> = decorated.getOrPut("$field/$source"){
+            val id=ids.getOrPut("$field/$source"){matchField(list,ch,source,field)}
             if(id.isEmpty()) emptyList() else store.rows(
                 """SELECT p.a,p.b,p.title,p.description,p.image,p.uid,
                     d.age,d.score,d.quality,d.audio,d.accessibility,
@@ -183,7 +189,7 @@ internal class GuideResolver(private val store:Catalog) {
             }
             val candidates=buildList {
                 for(source in images){
-                    val candidate=rows(source).singleOrNull { compatible(row,it) } ?: continue
+                    val candidate=rows(source,if(fanart)4 else 2).singleOrNull { compatible(row,it) } ?: continue
                     // Prefer explicitly classified images, then every untyped image.
                     // The decoder checks their actual aspect ratio before displaying.
                     add(candidate[if(fanart)19 else 18])
@@ -205,7 +211,7 @@ internal class GuideResolver(private val store:Catalog) {
             if(field in 1..2 && result[0].isBlank())continue
             if(field==2 && !store.flag("images"))continue
             for(source in rankedChannel(list,field,ch)){
-                val id=ids.getOrPut(source){match(list,ch,source)}
+                val id=ids.getOrPut("$field/$source"){matchField(list,ch,source,field)}
                 if(id.isEmpty())continue
                 if(field==3){
                     val logo=store.rows("SELECT logo FROM channels WHERE s=? AND id=? AND logo!=''",source,id).firstOrNull() ?: continue

@@ -159,6 +159,7 @@ internal class GuideChannelEditor(
             val chosen=prefs.getString(key,"").orEmpty()
             (listOf("" to "Automático","-" to "Desactivado")+repository.imageSources(field)).map { (id,name) ->
                 Action((if(chosen==id)"✓ " else "")+name){
+                    if(id.isNotEmpty() && id!="-"){ imageChannel(group,field,id,name); return@Action }
                     val edit=prefs.edit()
                     for(broadcast in group.broadcasts){
                         val (kind,ch)=broadcast.guideStation()
@@ -167,6 +168,37 @@ internal class GuideChannelEditor(
                     }
                     edit.apply()
                     finish(group.preferred)
+                }
+            }
+        }
+    }
+
+    private fun imageChannel(group:ChannelGroup,field:Int,source:String,name:String,query:String=""){
+        fun save(id:String?){
+            val edit=prefs.edit()
+            for(broadcast in group.broadcasts){
+                val (kind,ch)=broadcast.guideStation()
+                edit.putString("map/field/$field/$kind/${ch[0]}",source)
+                val key="map/image/$field/$kind/$source/${ch[0]}"
+                if(id==null)edit.remove(key) else edit.putString(key,id)
+            }
+            edit.apply()
+            finish(group.preferred)
+        }
+        showQuery(name+" · Canal de imágenes"){
+            val stations=repository.stations(source)
+            val term=Catalog.norm(query.ifBlank { group.name })
+            val sorted=stations.sortedByDescending { Catalog.norm(it.name).contains(term) || Catalog.norm(it.id).contains(term) }
+            buildList {
+                add(Action("Buscar por nombre o ID"){
+                    val input=EditText(context).apply { setSingleLine();setText(query);selectAll() }
+                    AlertDialog.Builder(context).setTitle("Buscar canal").setView(input)
+                        .setNegativeButton("Cancelar",null)
+                        .setPositiveButton("Buscar"){ _,_ -> imageChannel(group,field,source,name,input.text.toString()) }.show()
+                })
+                add(Action("Detectar automáticamente"){save(null)})
+                sorted.filter { query.isBlank() || Catalog.norm(it.name).contains(term) || Catalog.norm(it.id).contains(term) }.forEach { station ->
+                    add(Action(station.name,subtitle=station.id){save(station.id)})
                 }
             }
         }

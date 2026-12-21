@@ -21,7 +21,7 @@ internal class CatalogRepository(context:Context):MediaRepository {
     }
     suspend fun imageSources(field:Int)=io {
         val names=rows("SELECT id,name FROM sources WHERE k=2").associate { it[0] to it[1] }
-        order(2,field).map { it to names[it].orEmpty() }
+        order(2,-1).filter { source -> rows("SELECT id FROM sources WHERE id=? AND url=?",source,NativeGuideStore.URL).isEmpty() }.map { it to names[it].orEmpty() }
     }
     suspend fun stations(id:String)=io {
         rows("SELECT id,name,alias,logo FROM channels WHERE s=? ORDER BY name",id)
