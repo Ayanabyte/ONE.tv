@@ -43,7 +43,7 @@ internal class GuideResolver(private val store:Catalog) {
 
         val names=setOf(Catalog.norm(ch[1]),Catalog.norm(ch[2]))-""
         val index=namesFor(source)
-        val hits=names.mapNotNull { index.exact[it] }
+        val hits=names.mapNotNull { index.exact[it] ?: index.aliases[epgName(it)] }
         if(hits.any(String::isEmpty))return ""
         return hits.distinct().singleOrNull().orEmpty()
     }
@@ -91,7 +91,7 @@ internal class GuideResolver(private val store:Catalog) {
         "tdp","tdpuhd","teledeporteuhd" -> "teledeporte"
         "fdf","factoriaficcion" -> "factoriadeficcion"
         "tve24h","rtve24h","canal24h","canal24horas","24horas" -> "24h"
-        else -> key
+        else -> key.replace(Regex("(?:uhd|hd|sd|tv)$"), "")
     }
 
     private val colourTag=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
@@ -106,7 +106,8 @@ internal class GuideResolver(private val store:Catalog) {
             if(override=="-")return emptyList()
             if(override.isNotEmpty()){
                 val available=order(2,field)
-                if(available.remove(override))available.add(0,override)
+                val explicit=order(2,-1).contains(override) && store.rows("SELECT id FROM sources WHERE id=? AND url=?",override,NativeGuideStore.URL).isEmpty()
+                if(explicit){available.remove(override);available.add(0,override)}
                 else if(!store.flag("fill$list"))return emptyList()
                 return if(store.flag("fill$list"))available else available.take(1)
             }
