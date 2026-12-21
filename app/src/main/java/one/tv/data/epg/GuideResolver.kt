@@ -25,12 +25,14 @@ internal class GuideResolver(private val store:Catalog) {
         }
         return if(fill)available else available.take(1)
     }
+    private val identities by lazy { GuideChannelIdentity(store.ctx) }
+
     fun match(list:String,ch:Array<String>,source:String):String = matchField(list,ch,source,0)
 
     fun matchField(list:String,ch:Array<String>,source:String,field:Int):String {
         if(field!=0){
             val explicit=store.prefs.getString("map/image/$field/$list/$source/${ch[0]}","").orEmpty()
-            if(explicit.isNotEmpty())return explicit
+            if(explicit.isNotEmpty() && store.prefs.getString("map/field/$field/$list/${ch[0]}","")==source)return explicit
         }
 
         val manual=store.prefs.getString("map/$list/$source/${ch[0]}","").orEmpty()
@@ -47,17 +49,13 @@ internal class GuideResolver(private val store:Catalog) {
         }
         if(store.rows("SELECT id FROM channels WHERE s=? AND id=?",source,ch[0]).isNotEmpty())return ch[0]
 
-        val names=setOf(Catalog.norm(ch[1]),Catalog.norm(ch[2]))-""
-        val index=namesFor(source)
-        val hits=names.mapNotNull { index.exact[it] ?: index.aliases[epgName(it)] }
-        if(hits.any(String::isEmpty))return ""
-        return hits.distinct().singleOrNull().orEmpty()
+        return matchNames(listOf(ch[1],ch[2],ch[0]),source)
     }
 
-    private data class NameIndex(val exact:Map<String,String>,val aliases:Map<String,String>)
+    private data class NameIndex(val exact:Map<String,String>,val aliases:Map<String,String>,val canonical:Map<String,String>)
     private data class SourceVersion(val source:String,val stamp:String)
     private val sourceNames=object:android.util.LruCache<SourceVersion,NameIndex>(60000){
-        override fun sizeOf(key:SourceVersion,value:NameIndex)=value.exact.size+value.aliases.size+1
+        override fun sizeOf(key:SourceVersion,value:NameIndex)=value.exact.size+value.aliases.size+value.canonical.size+1
     }
 
     @Synchronized private fun namesFor(source:String):NameIndex {
@@ -66,25 +64,41 @@ internal class GuideResolver(private val store:Catalog) {
         sourceNames.get(version)?.let { return it }
         val exact=HashMap<String,String>()
         val aliases=HashMap<String,String>()
+        val canonical=HashMap<String,String>()
         fun remember(index:MutableMap<String,String>,name:String,id:String){
             if(name.isEmpty())return
             val previous=index.putIfAbsent(name,id)
             if(previous!=null && previous!=id)index[name]=""
         }
-        store.db.rawQuery("SELECT id,name FROM channels WHERE s=?",arrayOf(source)).use { cursor ->
+        store.db.rawQuery("SELECT id,name,alias FROM channels WHERE s=?",arrayOf(source)).use { cursor ->
             while(cursor.moveToNext()){
                 val id=cursor.getString(0)
                 val display=cursor.getString(1).orEmpty()
-                remember(exact,Catalog.norm(display),id)
-                remember(aliases,epgName(display),id)
+                val alias=cursor.getString(2).orEmpty()
+                for(name in listOf(display,alias)){
+                    remember(exact,Catalog.norm(name),id)
+                    remember(aliases,epgName(name),id)
+                }
+                remember(canonical,identities.resolve(listOf(id,display,alias)),id)
             }
         }
-        return NameIndex(exact,aliases).also { sourceNames.put(version,it) }
+        return NameIndex(exact,aliases,canonical).also { sourceNames.put(version,it) }
     }
 
     private fun matchTerrestrial(name:String,source:String):String {
+        return matchNames(listOf(name),source)
+    }
+
+    private fun matchNames(names:List<String>,source:String):String {
         val index=namesFor(source)
-        return index.exact[Catalog.norm(name)] ?: index.aliases[epgName(name)].orEmpty()
+        // Prefer exact names; never silently choose one of two equally valid channels.
+        val exact=names.mapNotNull { index.exact[Catalog.norm(it)] }.distinct()
+        if(exact.isNotEmpty())return exact.singleOrNull().orEmpty()
+        val canonical=identities.resolve(names)
+        if(canonical.isNotEmpty() && index.canonical.containsKey(canonical))
+            return index.canonical[canonical].orEmpty()
+        val hits=names.mapNotNull { index.aliases[epgName(it)] }.distinct()
+        return hits.singleOrNull().orEmpty()
     }
 
     private fun epgName(name:String):String = when(val key=groupName(name)){
@@ -97,7 +111,7 @@ internal class GuideResolver(private val store:Catalog) {
         "tdp","tdpuhd","teledeporteuhd" -> "teledeporte"
         "fdf","factoriaficcion" -> "factoriadeficcion"
         "tve24h","rtve24h","canal24h","canal24horas","24horas" -> "24h"
-        else -> key.replace(Regex("(?:uhd|hd|sd|tv)$"), "")
+        else -> key.replace(Regex("(?:uhd|fhd|hd|sd)$"), "")
     }
 
     private val colourTag=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
@@ -107,18 +121,18 @@ internal class GuideResolver(private val store:Catalog) {
         if(store.prefs.getString("map/block/$list/${station[0]}","")=="1")return emptyList()
         // An explicitly selected image feed (or disabled artwork) takes precedence
         // over manual channel links; those links still resolve channel IDs.
-        if(field==2 || field==4){
+        if(field in 1..4){
             val override=store.prefs.getString("map/field/$field/$list/"+station[0],"").orEmpty()
             if(override=="-")return emptyList()
             if(override.isNotEmpty()){
                 val available=order(2,field)
-                val explicit=order(2,-1).contains(override) && store.rows("SELECT id FROM sources WHERE id=? AND url=?",override,NativeGuideStore.URL).isEmpty()
+                val explicit=order(2,-1).contains(override) && (field==1 || store.rows("SELECT id FROM sources WHERE id=? AND url=?",override,NativeGuideStore.URL).isEmpty())
                 if(explicit){available.remove(override);available.add(0,override)}
                 else if(!store.flag("fill$list"))return emptyList()
                 return if(store.flag("fill$list"))available else available.take(1)
             }
             val key=(if(field==2)"thumb" else "fanart")+list
-            if(store.prefs.getString(key,"").orEmpty().isNotEmpty())return ranked(list,field)
+            if(field in listOf(2,4) && store.prefs.getString(key,"").orEmpty().isNotEmpty())return ranked(list,field)
         }
         val linked=order(2,field).filter { source ->
             prefsMapping(list,source,station[0]).let { it.isNotBlank() && it!="-" }
@@ -175,7 +189,7 @@ internal class GuideResolver(private val store:Catalog) {
         return schedule.sortedBy { it[0].toLong() }.map { row ->
             fun enrichment(field:Int, sources:List<String>):String {
                 for(source in sources){
-                    val match=rows(source).singleOrNull { compatible(row,it) } ?: continue
+                    val match=rows(source,field).singleOrNull { compatible(row,it) } ?: continue
                     if(match[field+2].isNotBlank())return match[field+2]
                 }
                 return ""

@@ -189,5 +189,40 @@ public class CatalogTest {
   assertEquals(1,db.rows("SELECT * FROM shows").size());
   try{add(0,"invalid");fail();}catch(IOException expected){}
  }
-}
 
+ @Test public void sharedAssetIdsResolveAllKnownChannelAliasesWithoutGuessing()throws Exception{
+  String source=add(2,guide("Programa","").replace("id='c'","id='BeMad.es'")
+    .replace("channel='c'","channel='BeMad.es'").replace(">Tele<",">Nombre distinto<"));
+  assertEquals("BeMad.es",db.match("tdt",new String[]{"tdt/input/7","BeMad tv","",""},source));
+  String neox=add(2,guide("Programa","").replace("id='c'","id='Neox.es'")
+    .replace("channel='c'","channel='Neox.es'").replace(">Tele<",">Nombre distinto<"));
+  assertEquals("Neox.es",db.match("tdt",new String[]{"tdt/input/8","Neox HD","",""},neox));
+  String duplicate=add(2,"<tv><channel id='BeMad.es'><display-name>Be Mad</display-name></channel>"
+      +"<channel id='other'><display-name>Be Mad</display-name></channel>"
+      +"<programme channel='BeMad.es' start='20261215120000 +0000' stop='20261215130000 +0000'><title>Programa</title></programme></tv>");
+  assertEquals("",db.match("tdt",new String[]{"tdt/input/9","Be Mad","",""},duplicate));
+ }
+
+ @Test public void explicitFieldChannelMappingsDoNotChangeSchedule()throws Exception{
+  String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
+  String schedule=add(2,guide("Programa",""));
+  String other=add(2,guide("Programa","").replace("id='c'","id='art'").replace("channel='c'","channel='art'")
+    .replace(">Tele<",">Otro nombre<").replace("</channel>","<icon src='logo-b'/></channel>")
+    .replace("</programme>","<desc>Descripción B</desc><image type='poster' src='poster-b'/><image type='fanart' src='wide-b'/></programme>"));
+  long now=Catalog.time("20261215123000 +0000");
+  String[] ch={"c","Tele","",""};
+  db.prefs.edit().putString("guide"+tv,schedule).putBoolean("fill"+tv,false)
+    .putString("map/field/1/"+tv+"/c",other).putString("map/image/1/"+tv+"/"+other+"/c","art")
+    .putString("map/field/2/"+tv+"/c",other).putString("map/image/2/"+tv+"/"+other+"/c","art")
+    .putString("map/field/3/"+tv+"/c",other).putString("map/image/3/"+tv+"/"+other+"/c","art")
+    .putString("map/field/4/"+tv+"/c",other).putString("map/image/4/"+tv+"/"+other+"/c","art").commit();
+  assertEquals("Programa",db.grid(tv,ch,now-60000,now+60000).get(0).getTitle());
+  assertEquals("Descripción B",db.grid(tv,ch,now-60000,now+60000).get(0).getDescription());
+  assertEquals("poster-b",db.grid(tv,ch,now-60000,now+60000).get(0).getImage());
+  assertEquals("logo-b",db.current(tv,ch,now)[6]);
+  db.prefs.edit().putString("epg_artwork","fanart").commit();
+  assertEquals("wide-b",db.grid(tv,ch,now-60000,now+60000).get(0).getImage());
+  db.prefs.edit().putBoolean("on"+other,false).commit();
+  assertEquals("",db.grid(tv,ch,now-60000,now+60000).get(0).getImage());
+ }
+}

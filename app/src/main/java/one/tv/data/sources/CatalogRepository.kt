@@ -8,6 +8,8 @@ import one.tv.domain.repositories.MediaRepository
 // Keep the Java package bridge until SQLite and the streaming parsers can be split safely.
 internal data class GuideSearchHit(val source:String,val sourceName:String,val id:String,val name:String,val selected:Boolean=false,val exact:Boolean=false,val currentTitle:String="")
 
+internal data class GuideFieldCandidate(val id:String,val name:String,val selected:Boolean,val preview:String,val currentTitle:String)
+
 internal class CatalogRepository(context:Context):MediaRepository {
     private val app=context.applicationContext
     internal val store by lazy { Catalog.open(app) }
@@ -21,11 +23,30 @@ internal class CatalogRepository(context:Context):MediaRepository {
     }
     suspend fun imageSources(field:Int)=io {
         val names=rows("SELECT id,name FROM sources WHERE k=2").associate { it[0] to it[1] }
-        order(2,-1).filter { source -> rows("SELECT id FROM sources WHERE id=? AND url=?",source,NativeGuideStore.URL).isEmpty() }.map { it to names[it].orEmpty() }
+        order(2,-1).filter { source -> field==1 || rows("SELECT id FROM sources WHERE id=? AND url=?",source,NativeGuideStore.URL).isEmpty() }.map { it to names[it].orEmpty() }
     }
     suspend fun stations(id:String)=io {
         rows("SELECT id,name,alias,logo FROM channels WHERE s=? ORDER BY name",id)
             .map { Station(it[0],it[1],it[2],it[3]) }
+    }
+    suspend fun fieldCandidates(group:ChannelGroup,source:String,field:Int,query:String):List<GuideFieldCandidate> = withContext(guideReader){
+        val catalog=store
+        val (list,station)=group.preferred.guideStation()
+        val selected=catalog.guideResolver().matchField(list,station,source,field)
+        val term=Catalog.norm(query)
+        val suggested=Catalog.norm(group.name)
+        val now=System.currentTimeMillis().toString()
+        catalog.rows("SELECT id,name,alias,logo FROM channels WHERE s=? ORDER BY name,id",source)
+            .asSequence().filter { item -> term.isBlank() || item.take(3).any { Catalog.norm(it).contains(term) } }
+            .sortedWith(compareByDescending<Array<String>> { it[0]==selected }
+                .thenByDescending { suggested.isNotBlank() && it.take(3).any { value -> Catalog.norm(value).contains(suggested) } })
+            .take(250).map { item ->
+                val row=catalog.rows("""SELECT p.title,COALESCE(NULLIF(art.poster,''),p.image),
+                    COALESCE(art.fanart,'') FROM shows p LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a
+                    WHERE p.s=? AND p.id=? AND p.a<=? AND p.b>? ORDER BY p.a DESC LIMIT 1""",source,item[0],now,now).firstOrNull()
+                val preview=when(field){2 -> row?.get(1).orEmpty();4 -> row?.get(2).orEmpty();3 -> item[3];else -> ""}
+                GuideFieldCandidate(item[0],item[1],item[0]==selected,preview,row?.get(0).orEmpty())
+            }.toList()
     }
     override suspend fun entries(kind:SourceKind)=withContext(guideReader){ store.channelEntries(kind) }
 
@@ -77,10 +98,13 @@ internal class CatalogRepository(context:Context):MediaRepository {
         val linked=active.associateWith { resolver.match(list,station,it) }
         val primary=catalog.prefs.getString("map/primary/$list/${station[0]}","").orEmpty()
         val now=System.currentTimeMillis().toString()
+        val identities=GuideChannelIdentity(catalog.ctx)
+        val identity=identities.resolve(words)
         catalog.guideCandidates().asSequence().mapNotNull { item ->
             val name=Catalog.norm(item.name)
             val id=Catalog.norm(item.id)
-            val exact=name in normalized || id in normalized || guideChannelName(item.name) in canonical
+            val exact=name in normalized || id in normalized || guideChannelName(item.name) in canonical ||
+                (identity.isNotBlank() && identities.resolve(listOf(item.id,item.name))==identity)
             val linkedMatch=linked[item.source]==item.id
             val selected=linkedMatch && (primary.isEmpty() || item.source==primary)
             if(exact || (query==null && linkedMatch) || normalized.any { name.contains(it) || id.contains(it) })
@@ -97,7 +121,10 @@ internal class CatalogRepository(context:Context):MediaRepository {
         val (list,station)=broadcast.guideStation()
         val resolver=store.guideResolver()
         val sources=resolver.rankedChannel(list,0,station)+resolver.rankedChannel(list,3,station)
-        sources.distinct().map { resolver.match(list,station,it) }.filter(String::isNotBlank).distinct()
+        sources.distinct().map { source ->
+            if(source in resolver.rankedChannel(list,3,station))resolver.matchField(list,station,source,3)
+            else resolver.match(list,station,source)
+        }.filter(String::isNotBlank).distinct()
     }
 
     suspend fun hasGuide(group:ChannelGroup):Boolean=withContext(guideReader){

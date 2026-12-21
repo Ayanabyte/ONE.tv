@@ -62,8 +62,10 @@ internal class GuideChannelEditor(
         }
         showPage(group.name,listOf(
             Action("Asignar EPG"){ searchEpg(group) },
+            Action("EPG para descripción"){ imageSource(group,1) },
             Action("EPG para póster"){ imageSource(group,2) },
             Action("EPG para fanart"){ imageSource(group,4) },
+            Action("EPG para logotipo"){ imageSource(group,3) },
             Action("Ocultar canal"){
                 prefs.edit().putStringSet("editor.hidden",GuideChannelSettings.hidden(prefs)+group.key).apply()
                 finish(channel)
@@ -152,7 +154,7 @@ internal class GuideChannelEditor(
 
 
     private fun imageSource(group:ChannelGroup,field:Int){
-        val title=if(field==2)"EPG para póster" else "EPG para fanart"
+        val title=when(field){1 -> "EPG para descripción";2 -> "EPG para póster";3 -> "EPG para logotipo";else -> "EPG para fanart"}
         val (list,station)=group.preferred.guideStation()
         val key="map/field/$field/$list/"+station[0]
         showQuery(title){
@@ -164,7 +166,11 @@ internal class GuideChannelEditor(
                     for(broadcast in group.broadcasts){
                         val (kind,ch)=broadcast.guideStation()
                         val pref="map/field/$field/$kind/"+ch[0]
-                        if(id.isEmpty())edit.remove(pref) else edit.putString(pref,id)
+                        if(id.isEmpty()){
+                            edit.remove(pref)
+                            prefs.all.keys.filter { it.startsWith("map/image/$field/$kind/") && it.endsWith("/"+ch[0]) }
+                                .forEach { edit.remove(it) }
+                        } else edit.putString(pref,id)
                     }
                     edit.apply()
                     finish(group.preferred)
@@ -185,10 +191,8 @@ internal class GuideChannelEditor(
             edit.apply()
             finish(group.preferred)
         }
-        showQuery(name+" · Canal de imágenes"){
-            val stations=repository.stations(source)
-            val term=Catalog.norm(query.ifBlank { group.name })
-            val sorted=stations.sortedByDescending { Catalog.norm(it.name).contains(term) || Catalog.norm(it.id).contains(term) }
+        showQuery(name+" · Elegir canal"){
+            val stations=repository.fieldCandidates(group,source,field,query)
             buildList {
                 add(Action("Buscar por nombre o ID"){
                     val input=EditText(context).apply { setSingleLine();setText(query);selectAll() }
@@ -197,9 +201,13 @@ internal class GuideChannelEditor(
                         .setPositiveButton("Buscar"){ _,_ -> imageChannel(group,field,source,name,input.text.toString()) }.show()
                 })
                 add(Action("Detectar automáticamente"){save(null)})
-                sorted.filter { query.isBlank() || Catalog.norm(it.name).contains(term) || Catalog.norm(it.id).contains(term) }.forEach { station ->
-                    add(Action(station.name,subtitle=station.id){save(station.id)})
+                stations.forEach { station ->
+                    add(Action((if(station.selected)"✓ " else "")+station.name,
+                        imageUrl=station.preview.ifBlank { null },
+                        subtitle=station.id+station.currentTitle.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
+                    ){save(station.id)})
                 }
+                if(stations.isEmpty())add(Action("Sin coincidencias · Volver"){back()})
             }
         }
     }
@@ -225,7 +233,7 @@ internal class GuideChannelEditor(
                 add(Action("Volver a automático"){select(GuideChannelSettings.automatic(prefs,group))})
                 matches.forEach { hit ->
                     add(Action((if(hit.selected)"✓ " else "")+"${hit.name} · ${hit.sourceName}",
-                        subtitle=hit.currentTitle.takeIf { it.isNotBlank() }?.let { "Ahora: $it" } ?: "Sin programación a esta hora"){
+                        subtitle=hit.id+" · "+(hit.currentTitle.takeIf { it.isNotBlank() }?.let { "Ahora: $it" } ?: "Sin programación a esta hora")){
                         select(GuideChannelSettings.assignment(group,hit))
                     })
                 }

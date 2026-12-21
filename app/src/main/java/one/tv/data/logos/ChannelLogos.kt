@@ -85,16 +85,21 @@ internal class ChannelLogos(context:Context){
     }
 
     private fun guide(key:LogoKey,ch:Station):String {
-        if(key.medium==Medium.TDT){
-            val resolver=GuideResolver(db)
-            val station=arrayOf("tdt/${key.list}/${key.channel}",ch.name,"","")
-            for(source in resolver.ranked("tdt",3)){
-                val id=resolver.match("tdt",station,source)
+        if(key.medium!=Medium.RADIO_TDT){
+            val resolver=db.guideResolver()
+            val list=if(key.medium==Medium.TDT)"tdt" else key.list
+            val station=if(key.medium==Medium.TDT)arrayOf("tdt/${key.list}/${key.channel}",ch.name,"","")
+                else arrayOf(ch.id,ch.name,ch.alias,ch.logo)
+            val override=db.prefs.getString("map/field/3/$list/${station[0]}","").orEmpty()
+            for(source in resolver.rankedChannel(list,3,station)){
+                val id=resolver.matchField(list,station,source,3)
                 if(id.isBlank())continue
                 val url=db.rows("SELECT logo FROM channels WHERE s=? AND id=?",source,id)
                     .firstOrNull()?.first().orEmpty()
                 if(url.isNotBlank())return url
             }
+            if(override.isNotBlank() || key.medium!=Medium.TDT ||
+                db.prefs.getString("map/block/$list/${station[0]}","")=="1")return ""
         }
         if(key.medium==Medium.TDT || key.medium==Medium.RADIO_TDT){
             val catalog=SourceCatalog(app)
@@ -104,22 +109,6 @@ internal class ChannelLogos(context:Context){
                 if(url.isNotBlank())return url
             }
             return if(key.medium==Medium.RADIO_TDT)lookup(2,ch.name) else ""
-        }
-        for(source in GuideResolver(db).ranked(key.list,3)){
-            val manual=db.prefs.getString("map/${key.list}/$source/${ch.id}","").orEmpty()
-            if(manual=="-")continue
-            val auto=db.flag("auto"+key.list)
-            if(manual.isBlank() && !auto)continue
-            val exact=db.rows("SELECT logo FROM channels WHERE s=? AND id=?",source,manual.ifBlank {ch.id}).firstOrNull()
-            val url=when {
-                exact!=null -> exact[0]
-                manual.isNotBlank() -> ""
-                else -> {
-                    val names=index(source)
-                    listOf(names.get(ch.name),names.get(ch.alias)).filter(String::isNotBlank).distinct().singleOrNull().orEmpty()
-                }
-            }
-            if(url.isNotBlank())return url
         }
         return ""
     }
@@ -158,7 +147,11 @@ internal class ChannelLogos(context:Context){
     suspend fun load(key:LogoKey,ch:Station,darkBackground:Boolean=false)=withContext(Dispatchers.IO){
         val cacheKey=memoryKey(key,ch,darkBackground)
         memory.get(cacheKey)?.let { return@withContext it }
-        val preferred=Origin.entries.firstOrNull { it.name==cacheKey.source }
+        val fieldList=if(key.medium==Medium.TDT)"tdt" else key.list
+        val fieldId=if(key.medium==Medium.TDT)"tdt/${key.list}/${key.channel}" else ch.id
+        val guideChoice=preferences.getString("map/field/3/$fieldList/$fieldId","").orEmpty()
+        val preferred=if(guideChoice.isNotBlank() && guideChoice!="-")Origin.GUIDE
+            else Origin.entries.firstOrNull { it.name==cacheKey.source }
         val origins=repo.active()
         val darkVariant=if(darkBackground && Origin.ASSETS in origins)darkAssets[asset(ch)] else null
         val order=if(darkVariant!=null){
