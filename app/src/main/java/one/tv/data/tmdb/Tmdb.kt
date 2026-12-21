@@ -1,0 +1,186 @@
+package one.tv
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.LruCache
+import kotlinx.coroutines.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+import java.security.KeyStore
+import java.text.Normalizer
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Credential never enters source URLs, catalogue, logs or GitHub. */
+internal class TmdbSettings(context:Context){
+    private val prefs=context.getSharedPreferences("tmdb_local",Context.MODE_PRIVATE)
+    val enabled get()=prefs.getBoolean("enabled",false)
+    val language get()=prefs.getString("language","es-ES") ?: "es-ES"
+    fun on(key:String)=prefs.getBoolean(key,true)
+    fun set(key:String,value:Boolean){prefs.edit().putBoolean(key,value).apply()}
+    fun language(value:String){prefs.edit().putString("language",value).apply();Tmdb.clear()}
+    val hasKey get()=credential()!=null
+    private fun secret(create:Boolean):SecretKey? {
+        val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias="one.tv.tmdb.v1"
+        (store.getKey(alias,null) as? SecretKey)?.let { return it }
+        if(!create)return null
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+    }
+    fun credential():String?=try {
+        val encoded=prefs.getString("credential",null)
+        val key=secret(false)
+        if(encoded==null || key==null)null else {
+            val parts=encoded.split(':')
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)))
+            String(cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)),Charsets.UTF_8)
+        }
+    }catch(_:Exception){null}
+    fun save(value:String):Boolean {
+        if(!Tmdb.validCredential(value))return false
+        return try{
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,secret(true))
+            val encoded=Base64.encodeToString(cipher.iv,Base64.NO_WRAP)+":"+
+                Base64.encodeToString(cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
+            prefs.edit().putString("credential",encoded).putBoolean("enabled",true).commit().also { Tmdb.clear() }
+        }catch(_:Exception){false}
+    }
+    fun remove(){prefs.edit().remove("credential").putBoolean("enabled",false).apply();Tmdb.clear()}
+}
+
+internal data class TmdbQuery(val title:String,val year:String,val season:Int?,val episode:Int?,val type:String?)
+internal data class TmdbInfo(val description:String="",val poster:String="",val fanart:String="",val still:String="",
+    val logo:String="",val genre:String="",val year:String="",val country:String="",val credits:String="",
+    val age:String="",val score:String="")
+
+internal object Tmdb {
+    private val http=OkHttpClient.Builder().connectTimeout(6,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
+        .callTimeout(12,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+    private data class CacheEntry(val at:Long,val info:TmdbInfo?)
+    private val cache=LruCache<String,CacheEntry>(192)
+    fun clear(){cache.evictAll()}
+    fun validCredential(value:String)=value.trim().matches(Regex("[A-Za-z0-9._~-]{32,512}"))
+    fun normalize(s:String)=Normalizer.normalize(s,Normalizer.Form.NFD).replace(Regex("\\p{M}+"),"")
+        .lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
+    private val generic=setOf("cine","pelicula","peliculas","serie","series","programacion","sin programacion disponible",
+        "musica","noticias","informativos","publicidad","televenta","deportes","en directo")
+    private val episodePattern=Regex("""(?i)\b(?:T|S)\s*(\d{1,2})\s*E\s*(\d{1,3})\b""")
+    fun query(show:GridProgramme):TmdbQuery? {
+        val title=show.title.trim()
+        val match=episodePattern.find(title) ?: episodePattern.find(show.episode)
+        val base=episodePattern.find(title)?.let { title.substring(0,it.range.first).trim(' ','-',':') } ?: title
+        if(normalize(base).length<3 || normalize(base) in generic)return null
+        val genre=normalize(show.genre)
+        if(listOf("musica","deportes","noticias","informativos","radio").any { genre.contains(it) })return null
+        val type=when {
+            match!=null || genre.contains("serie") -> "tv"
+            genre.contains("cine") || genre.contains("pelicula") -> "movie"
+            else -> null
+        }
+        val year=show.year.takeIf { it.matches(Regex("\\d{4}")) }.orEmpty()
+        return TmdbQuery(base,year,match?.groupValues?.get(1)?.toIntOrNull(),match?.groupValues?.get(2)?.toIntOrNull(),type)
+    }
+    private fun request(key:String,path:String,params:Map<String,String>):JSONObject {
+        val url="https://api.themoviedb.org/3/$path".toHttpUrl().newBuilder()
+        params.forEach { (k,v)->url.addQueryParameter(k,v) }
+        val builder=Request.Builder().header("Accept","application/json")
+        if(key.matches(Regex("[a-fA-F0-9]{32}")))url.addQueryParameter("api_key",key)
+        else builder.header("Authorization","Bearer $key")
+        return http.newCall(builder.url(url.build()).build()).execute().use { r ->
+            if(!r.isSuccessful)throw IOException("TMDB HTTP "+r.code)
+            val body=r.body ?: throw IOException("TMDB sin datos")
+            val source=body.source()
+            if(source.request(2L*1024*1024+1))throw IOException("TMDB respuesta demasiado grande")
+            JSONObject(source.readUtf8())
+        }
+    }
+    suspend fun check(key:String):Boolean=withContext(Dispatchers.IO){
+        try{request(key,"configuration",emptyMap());true}catch(_:Exception){false}
+    }
+    private fun JSONObject.items(name:String):List<JSONObject>{
+        val a=optJSONArray(name) ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+    }
+    private fun JSONObject.str(name:String)=if(isNull(name))"" else optString(name,"")
+    private fun image(path:String,size:String)=if(path.matches(Regex("/[A-Za-z0-9._-]+"))) "https://image.tmdb.org/t/p/$size$path" else ""
+    internal fun choose(q:TmdbQuery,results:List<JSONObject>):JSONObject?=results.filter { item ->
+        val type=item.str("media_type")
+        if(type !in listOf("movie","tv") || (q.type!=null && type!=q.type) || item.optBoolean("adult"))return@filter false
+        val titles=listOf(item.str("title"),item.str("original_title"),item.str("name"),item.str("original_name"))
+        if(titles.none { normalize(it)==normalize(q.title) })return@filter false
+        val year=item.str(if(type=="movie")"release_date" else "first_air_date").take(4)
+        q.year.isBlank() || q.year==year
+    }.distinctBy { it.str("media_type")+it.optInt("id") }.singleOrNull()
+
+    suspend fun lookup(context:Context,show:GridProgramme):TmdbInfo?=withContext(Dispatchers.IO){
+        val settings=TmdbSettings(context)
+        if(!settings.enabled)return@withContext null
+        val query=query(show) ?: return@withContext null
+        val key=settings.credential() ?: return@withContext null
+        val lang=settings.language
+        val cacheKey="$lang/$query"
+        cache.get(cacheKey)?.takeIf { System.currentTimeMillis()-it.at<15*60_000L }?.let { return@withContext it.info }
+        try {
+            val result=fetch(key,lang,query)
+            ensureActive()
+            cache.put(cacheKey,CacheEntry(System.currentTimeMillis(),result))
+            result
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){null}
+    }
+    private fun fetch(key:String,lang:String,q:TmdbQuery):TmdbInfo?{
+        val search=request(key,"search/multi",mapOf("query" to q.title,"language" to lang,"include_adult" to "false"))
+        // Do not guess if the result list is truncated.
+        if(search.optInt("total_pages",1)>1)return null
+        val match=choose(q,search.items("results")) ?: return null
+        val type=match.str("media_type")
+        val id=match.optInt("id")
+        if(id<=0)return null
+        val d=request(key,"$type/$id",mapOf("language" to lang,
+            "append_to_response" to if(type=="movie")"credits,release_dates,images" else "credits,content_ratings,images",
+            "include_image_language" to lang.substringBefore('-')+",null,en"))
+        val episode=if(type=="tv" && q.season!=null && q.episode!=null)
+            request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits")) else null
+        val credit=(episode ?: d).optJSONObject("credits") ?: JSONObject()
+        val cast=credit.items("cast").take(5).map { it.str("name") }.filter(String::isNotBlank)
+        val director=credit.items("crew").filter { it.str("job")=="Director" }.map { it.str("name") }.distinct()
+        val credits=listOf(if(director.isEmpty())"" else "Dirección: "+director.joinToString(", "),
+            if(cast.isEmpty())"" else "Reparto: "+cast.joinToString(", ")).filter(String::isNotBlank).joinToString(" · ")
+        val age=if(type=="movie"){
+            d.optJSONObject("release_dates")?.items("results")?.firstOrNull { it.str("iso_3166_1")=="ES" }
+                ?.items("release_dates")?.map { it.str("certification") }?.filter(String::isNotBlank)?.distinct()?.singleOrNull().orEmpty()
+        }else d.optJSONObject("content_ratings")?.items("results")?.firstOrNull { it.str("iso_3166_1")=="ES" }?.str("rating").orEmpty()
+        val logos=d.optJSONObject("images")?.items("logos").orEmpty()
+        val logo=logos.firstOrNull { it.str("iso_639_1")==lang.substringBefore('-') } ?: logos.firstOrNull()
+        val vote=(episode ?: d).optDouble("vote_average",0.0)
+        return TmdbInfo((episode ?: d).str("overview"),image(d.str("poster_path"),"w500"),
+            image(d.str("backdrop_path"),"w780"),image(episode?.str("still_path").orEmpty(),"w780"),
+            image(logo?.str("file_path").orEmpty(),"w500"),d.items("genres").joinToString(", "){it.str("name")},
+            d.str(if(type=="movie")"release_date" else "first_air_date").take(4),
+            d.items("production_countries").joinToString(", "){it.str("iso_3166_1")},credits,age,
+            if(vote>0)String.format(Locale.ROOT,"%.1f",vote) else "")
+    }
+    fun enrich(context:Context,show:GridProgramme,info:TmdbInfo?):GridProgramme {
+        if(info==null)return show
+        val s=TmdbSettings(context)
+        fun fill(value:String,extra:String,field:String)=if(value.isBlank() && s.on(field))extra else value
+        return show.copy(description=fill(show.description,info.description,"synopsis"),genre=fill(show.genre,info.genre,"metadata"),
+            year=fill(show.year,info.year,"metadata"),country=fill(show.country,info.country,"metadata"),
+            credits=fill(show.credits,info.credits,"credits"),age=fill(show.age,info.age,"age"),score=fill(show.score,info.score,"score"))
+    }
+}

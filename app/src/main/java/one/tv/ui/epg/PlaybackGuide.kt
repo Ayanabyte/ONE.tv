@@ -122,14 +122,14 @@ internal class PlaybackGuide(
         return true
     }
 
-    private data class Show(val title:String,val description:String,val start:Long,val end:Long)
+    private data class Show(val title:String,val description:String,val start:Long,val end:Long,val programme:GridProgramme)
     private data class Window(val previous:Show?,val current:Show?,val next:Show?)
 
 
     private suspend fun schedule(group:ChannelGroup,now:Long):Window? {
         val start=now/1800000L*1800000L
         val programmes=repository.guideRow(group,start-2*3600000L,start+2*3600000L)
-        fun GridProgramme.show()=Show(title,description,start,end)
+        fun GridProgramme.show()=Show(title,description,start,end,this)
         val current=programmes.firstOrNull { now in it.start until it.end } ?: return null
         return Window(programmes.lastOrNull { it.end<=current.start }?.show(),current.show(),
             programmes.firstOrNull { it.start>=current.end }?.show())
@@ -181,6 +181,17 @@ internal class PlaybackGuide(
                 delay(15000)
             }
         }
+        val current=schedule?.current
+        val enriched by key(current?.programme){
+            produceState<Show?>(current){
+                if(current!=null && current.description.isBlank() && TmdbSettings(context).enabled){
+                    delay(450)
+                    val info=Tmdb.lookup(context,current.programme)
+                    val show=Tmdb.enrich(context,current.programme,info)
+                    value=current.copy(description=show.description)
+                }
+            }
+        }
         val synopsis=key(channel,schedule?.current?.start){ rememberScrollState() }
         DisposableEffect(synopsis){
             synopsisScroll=synopsis
@@ -222,7 +233,7 @@ internal class PlaybackGuide(
                     Programme("Anterior",schedule?.previous,Modifier.weight(1f))
                     Column(Modifier.weight(2f)){
                         Programme("Ahora",schedule?.current,Modifier.fillMaxWidth())
-                        schedule?.current?.let { show ->
+                        enriched?.let { show ->
                             val progress=((now-show.start).toFloat()/(show.end-show.start).coerceAtLeast(1L)).coerceIn(0f,1f)
                             Box(Modifier.padding(top=6.dp).fillMaxWidth().height(3.dp).background(Color.DarkGray)){
                                 Box(Modifier.fillMaxWidth(progress).height(3.dp).background(Accent))

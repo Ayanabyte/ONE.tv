@@ -1,6 +1,8 @@
 package one.tv
 
 import android.content.*
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import one.tv.data.logos.*
 import android.view.View
 import android.widget.Toast
@@ -13,6 +15,8 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.*
 import one.tv.ui.components.*
 import one.tv.ui.theme.*
@@ -32,6 +36,11 @@ internal class SettingsHost(
     private var category by mutableIntStateOf(0)
     private var expanded by mutableStateOf(false)
     private var form by mutableStateOf<Form?>(null)
+    private val tmdb by lazy { TmdbSettings(host) }
+    private var tmdbQr by mutableStateOf<Bitmap?>(null)
+    private var tmdbTransfer:Transfer?=null
+    private var tmdbQrJob:Job?=null
+    private var tmdbPending by mutableStateOf<String?>(null)
     private val history=ArrayDeque<Pair<()->Unit,Int>>()
     private var rebuild:()->Unit={section()}
     private var restore:Int?=null
@@ -46,7 +55,13 @@ internal class SettingsHost(
         setContent {
             OneTheme {
                 val panel by model.panel.collectAsStateWithLifecycle()
-                DisposableEffect(Unit){onDispose { job.cancel() }}
+                DisposableEffect(Unit){
+                    val observer=LifecycleEventObserver { _,event ->
+                        if(event==Lifecycle.Event.ON_STOP){closeTmdbQr();tmdbPending=null}
+                    }
+                    host.lifecycle.addObserver(observer)
+                    onDispose { host.lifecycle.removeObserver(observer);closeTmdbQr();tmdbPending=null;job.cancel() }
+                }
                 Row(Modifier.fillMaxSize().background(Color.Black).padding(Margin,26.dp)){
                     if(!expanded){
                         val sidebar=remember { Panel("Ajustes",categories.mapIndexed { i,title ->
@@ -60,6 +75,18 @@ internal class SettingsHost(
                     PanelList(panel,Modifier.weight(1f).fillMaxHeight(),expanded,onFocus={model.cursor=it})
                 }
                 form?.let { EditSheet(it){form=null} }
+                tmdbQr?.let { qr ->
+                    Sheet("Introducir clave TMDB mediante QR",::closeTmdbQr){
+                        Label("Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
+                        Image(qr.asImageBitmap(),"QR de configuración TMDB",Modifier.size(250.dp).align(Alignment.CenterHorizontally))
+                        Target(Modifier.fillMaxWidth().height(44.dp),::closeTmdbQr){ink,_->Label("Cancelar",16,ink)}
+                    }
+                }
+                if(tmdbPending!=null)Sheet("Clave TMDB recibida",{tmdbPending=null}){
+                    Label("¿Guardar la clave recibida desde el móvil?",16,Paper)
+                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
+                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending=null}){ink,_->Label("Cancelar",16,ink)}
+                }
             }
         }
     }
@@ -123,12 +150,83 @@ internal class SettingsHost(
                     page("EPG",listOf(link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
                 },link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){logoSettings()},
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
+                link("TMDB","Metadatos e imágenes"){tmdbPage()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(interactiveTv(),Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
             })
         })
     }
+    private fun tmdbPage(){
+        val has=tmdb.hasKey
+        fun flag(label:String,key:String)=Option(label,checked=tmdb.on(key)){tmdb.set(key,!tmdb.on(key));refresh()}
+        page("TMDB",buildList {
+            add(Option("Activar TMDB",if(has)"Clave guardada" else "Añade una clave",checked=tmdb.enabled){
+                if(has){tmdb.set("enabled",!tmdb.enabled);refresh()}else toast("Añade primero la clave API")
+            })
+            add(Option("Introducir clave manualmente",if(has)"••••••••" else "Sin configurar",submenu=true){
+                form=Form("Clave API o token TMDB",listOf("Clave"),setOf(0)){values->
+                    val key=values.first().trim()
+                    if(!Tmdb.validCredential(key))"Formato de clave incorrecto"
+                    else {saveTmdb(key);null}
+                }
+            })
+            add(Option("Introducir clave mediante QR",submenu=true){startTmdbQr()})
+            add(Option("Comprobar conexión"){ 
+                val key=tmdb.credential()
+                if(key==null)toast("Añade primero la clave API")
+                else scope.launch {
+                    toast(if(Tmdb.check(key))"Conexión TMDB correcta" else "No se pudo conectar: revisa la clave y la red")
+                }
+            })
+            if(has)add(link("Eliminar clave"){
+                page("¿Eliminar clave TMDB?",listOf(Option("Cancelar"){backPanel()},Option("Eliminar"){tmdb.remove();backPanel()}))
+            })
+            add(link("Idioma preferido",tmdb.language){
+                page("Idioma TMDB",listOf("es-ES" to "Español (España)","ca-ES" to "Catalán","en-US" to "Inglés").map { (code,label)->
+                    Option(label,checked=tmdb.language==code){tmdb.language(code);backPanel()}
+                })
+            })
+            add(flag("Sinopsis","synopsis"))
+            add(flag("Póster","poster"))
+            add(flag("Fanart","fanart"))
+            add(flag("Logos de películas y series","logo"))
+            add(flag("Imágenes de episodios","still"))
+            add(flag("Género, año y país","metadata"))
+            add(flag("Reparto y directores","credits"))
+            add(flag("Clasificación por edades (ES)","age"))
+            add(flag("Valoraciones","score"))
+        },message="Completa datos del EPG. This product uses the TMDB API but is not endorsed or certified by TMDB.")
+    }
+    private fun saveTmdb(value:String){
+        if(tmdb.save(value)){refresh();toast("Clave TMDB guardada")}
+        else toast("No se pudo guardar la clave")
+    }
+    private fun closeTmdbQr(){
+        tmdbTransfer?.close();tmdbTransfer=null
+        tmdbQrJob?.cancel();tmdbQrJob=null;tmdbQr=null
+    }
+    private fun startTmdbQr(){
+        closeTmdbQr()
+        tmdbQrJob=scope.launch {
+            try{
+                withContext(Dispatchers.IO){
+                    val server=Transfer()
+                    try{
+                        val qr=server.code()
+                        withContext(Dispatchers.Main){tmdbTransfer=server;tmdbQr=qr}
+                        val value=server.serveCredential()
+                        withContext(Dispatchers.Main){
+                            if(tmdbTransfer===server){tmdbQr=null;tmdbTransfer=null;tmdbPending=value}
+                        }
+                    }finally{server.close()}
+                }
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){toast("No se pudo abrir QR. Comprueba la red local")}
+            finally{if(tmdbQrJob===coroutineContext[Job]){tmdbQr=null;tmdbTransfer=null;tmdbQrJob=null}}
+        }
+    }
+
     private fun interactiveTv():Option {
         val settings=host.getSharedPreferences("playback",Context.MODE_PRIVATE)
         val enabled=settings.getBoolean("interactive_tv",true)

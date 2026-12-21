@@ -406,14 +406,33 @@ internal class FullGuide(
                 for(group in neighbours)repository.guideRow(group,from,from+duration)
             } catch(_:android.database.SQLException){failed=true}
         }
-        val selected=selected
+        val baseSelected=selected
+        val tmdbSettings=remember(context){TmdbSettings(context)}
+        val tmdbInfo by key(baseSelected,cacheRevision){
+            produceState<TmdbInfo?>(null){
+                // Only the focused programme, after navigation settles. Never scan the whole grid.
+                if(baseSelected!=null && tmdbSettings.enabled && !isDenseGuide(currentProgrammes)){
+                    delay(450)
+                    value=Tmdb.lookup(context,baseSelected)
+                }
+            }
+        }
+        val selected=baseSelected?.let { Tmdb.enrich(context,it,tmdbInfo) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
-        val image by produceState<Artwork?>(null,selected,selectedGroup,landscape,cacheRevision){
+        val image by produceState<Artwork?>(null,selected,selectedGroup,landscape,cacheRevision,tmdbInfo){
             value=null
             val urls=selected?.let { listOf(it.image)+it.imageAlternatives }.orEmpty()
             val prefs=OnePreferences.sources(context)
             if(selected!=null && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
                 if(urls.any(String::isNotBlank))value=ImageStore.load(context,urls,prefs.getBoolean("cache",true),landscape=landscape)?.let { Artwork(it,true) }
+                if(value==null && tmdbInfo!=null){
+                    val data=tmdbInfo
+                    val extra=if(landscape)listOfNotNull(
+                        data?.still?.takeIf { tmdbSettings.on("still") },
+                        data?.fanart?.takeIf { tmdbSettings.on("fanart") })
+                    else listOfNotNull(data?.poster?.takeIf { tmdbSettings.on("poster") })
+                    if(extra.any(String::isNotBlank))value=ImageStore.load(context,extra,prefs.getBoolean("cache",true),landscape=landscape)?.let { Artwork(it,true) }
+                }
                 if(value==null && prefs.getBoolean("fallback",true)){
                     value=when(val broadcast=selectedGroup?.preferred){
                         is Broadcast.Terrestrial -> logos.load(
@@ -444,7 +463,7 @@ internal class FullGuide(
         }
         val displayUpcoming=if(compact)nextDenseEntries(upcoming+extra,nextAnchor) else emptyList()
         if(details && selected!=null && group!=null){
-            ProgrammeDetail(selected,group,image,now,accent)
+            ProgrammeDetail(selected,group,image,now,accent,tmdbInfo?.logo?.takeIf { tmdbSettings.on("logo") }.orEmpty())
             return
         }
         var windowOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -634,7 +653,7 @@ internal class FullGuide(
         }
     }
 
-    @Composable private fun ProgrammeDetail(show:GridProgramme,group:ChannelGroup,artwork:Artwork?,now:Long,accent:Color){
+    @Composable private fun ProgrammeDetail(show:GridProgramme,group:ChannelGroup,artwork:Artwork?,now:Long,accent:Color,tmdbLogo:String=""){
         val scroll=key(group.key,show.start){rememberScrollState()}
         DisposableEffect(scroll){
             detailScroll=scroll
@@ -653,6 +672,11 @@ internal class FullGuide(
                 Column(Modifier.weight(1f).fillMaxWidth(.61f).verticalScroll(scroll).padding(end=12.dp),
                     verticalArrangement=Arrangement.spacedBy(9.dp)){
                     Box(Modifier.height(36.dp),contentAlignment=Alignment.CenterStart){Logo(group.preferred)}
+                    val titleLogo by produceState<Bitmap?>(null,tmdbLogo){
+                        value=null
+                        if(tmdbLogo.isNotBlank())value=ImageStore.load(context,listOf(tmdbLogo),true)
+                    }
+                    titleLogo?.let { Image(it.asImageBitmap(),"Logotipo del programa",Modifier.widthIn(max=220.dp).height(44.dp),contentScale=ContentScale.Fit) }
                     ProgrammeHeading(show,group.name,now,full=true)
                 }
                 val live=now in show.start until show.end

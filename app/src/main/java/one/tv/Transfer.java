@@ -93,6 +93,49 @@ final class Transfer implements Closeable {
   }
   close();
  }
+ // One-shot credential transfer: no temporary file or URL query containing the key.
+ String serveCredential(){
+  while(!closed){
+   long remaining=expiresAt-System.nanoTime();
+   if(remaining<=0)break;
+   try{server.setSoTimeout((int)Math.max(1,java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remaining)));}
+   catch(SocketException e){break;}
+   try(Socket socket=server.accept()){
+    active=socket;socket.setSoTimeout(10000);
+    BufferedInputStream in=new BufferedInputStream(socket.getInputStream());
+    String[] req=line(in).split(" ");
+    if(req.length<2||!req[1].equals(path))continue;
+    int size=0;boolean valid=false,ended=false;
+    for(int j=0;j<64;j++){
+     String header=line(in).toLowerCase(Locale.ROOT);
+     if(header.isEmpty()){ended=true;break;}
+     if(header.startsWith("content-length:"))size=Integer.parseInt(header.substring(15).trim());
+     if(header.equals("x-one: credential"))valid=true;
+    }
+    if(!ended)continue;
+    String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
+      "<style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style>"+
+      "<h2>ONE.tv · TMDB</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma la clave en el televisor.</p>"+
+      "<input type=password id=k placeholder='Clave API o token' autocomplete=off maxlength=512><button id=b>Enviar</button><p id=m></p>"+
+      "<script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'credential'},body:k.value.trim()});m.textContent=await r.text();k.value=''}catch(e){m.textContent='Sin respuesta. Comprueba el televisor.'}b.disabled=false}</script>";
+    String credential=null;
+    if(req[0].equals("POST")&&valid&&size>0&&size<=512){
+     byte[] bytes=new byte[size];new DataInputStream(in).readFully(bytes);
+     String value=new String(bytes,StandardCharsets.UTF_8).trim();
+     Arrays.fill(bytes,(byte)0);
+     if(value.matches("[A-Za-z0-9._~-]{32,512}") && !closed && System.nanoTime()<expiresAt){
+      credential=value;body="Recibida. Confirma en el televisor.";
+     }else body="Formato incorrecto.";
+    }else if(!req[0].equals("GET"))continue;
+    byte[] payload=body.getBytes(StandardCharsets.UTF_8);
+    OutputStream out=socket.getOutputStream();
+    out.write(("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "+payload.length+"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+    out.write(payload);out.flush();
+    if(credential!=null){close();return credential;}
+   }catch(Exception ignored){}finally{active=null;}
+  }
+  close();return null;
+ }
  public void close(){
   closed=true;
   try{server.close();if(active!=null)active.close();}catch(IOException ignored){}
