@@ -152,10 +152,18 @@ internal class SettingsHost(
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
-            else -> listOf(interactiveTv(),Option("Actualizaciones","Versión y novedades",submenu=true){
+            else -> listOf(interactiveTv(),link("Créditos","Fuentes y atribuciones"){tmdbCredits()},Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
             })
         })
+    }
+    private fun tmdbCredits(){
+        page("Créditos",listOf(
+            Option("The Movie Database (TMDB)","themoviedb.org",
+                previewUrl="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_2-d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b.svg"){
+                toast("https://www.themoviedb.org")
+            },Option("Volver"){backPanel()}
+        ),message="This product uses the TMDB API but is not endorsed or certified by TMDB.")
     }
     private fun tmdbPage(){
         val has=tmdb.hasKey

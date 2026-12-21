@@ -173,13 +173,24 @@ internal object Tmdb {
             image(logo?.str("file_path").orEmpty(),"w500"),d.items("genres").joinToString(", "){it.str("name")},
             d.str(if(type=="movie")"release_date" else "first_air_date").take(4),
             d.items("production_countries").joinToString(", "){it.str("iso_3166_1")},credits,age,
-            if(vote>0)String.format(Locale.ROOT,"%.1f",vote) else "")
+            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "")
     }
-    fun enrich(context:Context,show:GridProgramme,info:TmdbInfo?):GridProgramme {
+    fun allowsGuideField(context:Context,group:ChannelGroup?,field:Int):Boolean {
+        val (list,station)=group?.preferred?.guideStation() ?: return false
+        val prefs=one.tv.system.preferences.OnePreferences.sources(context)
+        if(prefs.getString("map/block/$list/${station[0]}","")=="1")return false
+        if(prefs.getString("map/field/$field/$list/${station[0]}","")=="-")return false
+        if(field==2 || field==4){
+            val key=(if(field==2)"thumb" else "fanart")+list
+            if(prefs.getString(key,"")=="-")return false
+        }
+        return true
+    }
+    fun enrich(context:Context,show:GridProgramme,info:TmdbInfo?,allowDescription:Boolean=true):GridProgramme {
         if(info==null)return show
         val s=TmdbSettings(context)
         fun fill(value:String,extra:String,field:String)=if(value.isBlank() && s.on(field))extra else value
-        return show.copy(description=fill(show.description,info.description,"synopsis"),genre=fill(show.genre,info.genre,"metadata"),
+        return show.copy(description=if(allowDescription)fill(show.description,info.description,"synopsis") else show.description,genre=fill(show.genre,info.genre,"metadata"),
             year=fill(show.year,info.year,"metadata"),country=fill(show.country,info.country,"metadata"),
             credits=fill(show.credits,info.credits,"credits"),age=fill(show.age,info.age,"age"),score=fill(show.score,info.score,"score"))
     }

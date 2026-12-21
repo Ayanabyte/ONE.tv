@@ -408,7 +408,7 @@ internal class FullGuide(
         }
         val baseSelected=selected
         val tmdbSettings=remember(context){TmdbSettings(context)}
-        val tmdbInfo by key(baseSelected,cacheRevision){
+        val tmdbInfo by key(baseSelected,selectedGroup,cacheRevision){
             produceState<TmdbInfo?>(null){
                 // Only the focused programme, after navigation settles. Never scan the whole grid.
                 if(baseSelected!=null && tmdbSettings.enabled && !isDenseGuide(currentProgrammes)){
@@ -417,7 +417,7 @@ internal class FullGuide(
                 }
             }
         }
-        val selected=baseSelected?.let { Tmdb.enrich(context,it,tmdbInfo) }
+        val selected=baseSelected?.let { Tmdb.enrich(context,it,tmdbInfo,Tmdb.allowsGuideField(context,selectedGroup,1)) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
         val image by produceState<Artwork?>(null,selected,selectedGroup,landscape,cacheRevision,tmdbInfo){
             value=null
@@ -425,7 +425,7 @@ internal class FullGuide(
             val prefs=OnePreferences.sources(context)
             if(selected!=null && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
                 if(urls.any(String::isNotBlank))value=ImageStore.load(context,urls,prefs.getBoolean("cache",true),landscape=landscape)?.let { Artwork(it,true) }
-                if(value==null && tmdbInfo!=null){
+                if(value==null && tmdbInfo!=null && Tmdb.allowsGuideField(context,selectedGroup,if(landscape)4 else 2)){
                     val data=tmdbInfo
                     val extra=if(landscape)listOfNotNull(
                         data?.still?.takeIf { tmdbSettings.on("still") },
@@ -463,7 +463,7 @@ internal class FullGuide(
         }
         val displayUpcoming=if(compact)nextDenseEntries(upcoming+extra,nextAnchor) else emptyList()
         if(details && selected!=null && group!=null){
-            ProgrammeDetail(selected,group,image,now,accent,tmdbInfo?.logo?.takeIf { tmdbSettings.on("logo") }.orEmpty())
+            ProgrammeDetail(selected,group,image,now,accent,tmdbInfo?.logo?.takeIf { tmdbSettings.on("logo") && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true) && Tmdb.allowsGuideField(context,group,if(landscape)4 else 2) }.orEmpty())
             return
         }
         var windowOrigin by remember { mutableStateOf(Offset.Zero) }

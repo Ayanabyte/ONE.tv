@@ -182,9 +182,9 @@ internal class PlaybackGuide(
             }
         }
         val current=schedule?.current
-        val enriched by key(current?.programme){
+        val enriched by key(group,current?.programme){
             produceState<Show?>(current){
-                if(current!=null && current.description.isBlank() && TmdbSettings(context).enabled){
+                if(current!=null && current.description.isBlank() && TmdbSettings(context).enabled && Tmdb.allowsGuideField(context,group,1)){
                     delay(450)
                     val info=Tmdb.lookup(context,current.programme)
                     val show=Tmdb.enrich(context,current.programme,info)

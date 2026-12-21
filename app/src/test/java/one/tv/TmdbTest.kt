@@ -4,9 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk=[30],application=android.app.Application::class)
 class TmdbTest {
     private fun programme(title:String,genre:String="",year:String="",episode:String="")=
         GridProgramme(0,60000,title,"","","","","","","",episode=episode,genre=genre,year=year)
