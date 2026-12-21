@@ -66,7 +66,7 @@ internal class TmdbSettings(context:Context){
 internal data class TmdbQuery(val title:String,val year:String,val season:Int?,val episode:Int?,val type:String?)
 internal data class TmdbInfo(val description:String="",val poster:String="",val fanart:String="",val still:String="",
     val logo:String="",val genre:String="",val year:String="",val country:String="",val credits:String="",
-    val age:String="",val score:String="")
+    val age:String="",val score:String="",val tmdbId:Int?=null,val mediaType:String?=null)
 
 internal object Tmdb {
     private val http=OkHttpClient.Builder().connectTimeout(6,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
@@ -173,7 +173,7 @@ internal object Tmdb {
             image(logo?.str("file_path").orEmpty(),"w500"),d.items("genres").joinToString(", "){it.str("name")},
             d.str(if(type=="movie")"release_date" else "first_air_date").take(4),
             d.items("production_countries").joinToString(", "){it.str("iso_3166_1")},credits,age,
-            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "")
+            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type)
     }
     fun allowsGuideField(context:Context,group:ChannelGroup?,field:Int):Boolean {
         val (list,station)=group?.preferred?.guideStation() ?: return false

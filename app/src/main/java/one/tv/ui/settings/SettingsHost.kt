@@ -37,6 +37,11 @@ internal class SettingsHost(
     private var expanded by mutableStateOf(false)
     private var form by mutableStateOf<Form?>(null)
     private val tmdb by lazy { TmdbSettings(host) }
+    private val trakt by lazy { TraktSettings(host) }
+    private var qrTrakt by mutableStateOf(false)
+    private var traktCode by mutableStateOf<TraktDeviceCode?>(null)
+    private var traktActivationQr by mutableStateOf<Bitmap?>(null)
+    private var traktLinkJob:Job?=null
     private var tmdbQr by mutableStateOf<Bitmap?>(null)
     private var tmdbTransfer:Transfer?=null
     private var tmdbQrJob:Job?=null
@@ -57,10 +62,10 @@ internal class SettingsHost(
                 val panel by model.panel.collectAsStateWithLifecycle()
                 DisposableEffect(Unit){
                     val observer=LifecycleEventObserver { _,event ->
-                        if(event==Lifecycle.Event.ON_STOP){closeTmdbQr();tmdbPending=null}
+                        if(event==Lifecycle.Event.ON_STOP){closeTmdbQr();tmdbPending=null;closeTraktLink()}
                     }
                     host.lifecycle.addObserver(observer)
-                    onDispose { host.lifecycle.removeObserver(observer);closeTmdbQr();tmdbPending=null;job.cancel() }
+                    onDispose { host.lifecycle.removeObserver(observer);closeTmdbQr();tmdbPending=null;closeTraktLink();job.cancel() }
                 }
                 Row(Modifier.fillMaxSize().background(Color.Black).padding(Margin,26.dp)){
                     if(!expanded){
@@ -76,16 +81,28 @@ internal class SettingsHost(
                 }
                 form?.let { EditSheet(it){form=null} }
                 tmdbQr?.let { qr ->
-                    Sheet("Introducir clave TMDB mediante QR",::closeTmdbQr){
-                        Label("Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
-                        Image(qr.asImageBitmap(),"QR de configuración TMDB",Modifier.size(250.dp).align(Alignment.CenterHorizontally))
+                    Sheet(if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
+                        Label(if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
+                        Image(qr.asImageBitmap(),"QR de configuración",Modifier.size(250.dp).align(Alignment.CenterHorizontally))
                         Target(Modifier.fillMaxWidth().height(44.dp),::closeTmdbQr){ink,_->Label("Cancelar",16,ink)}
                     }
                 }
-                if(tmdbPending!=null)Sheet("Clave TMDB recibida",{tmdbPending=null}){
-                    Label("¿Guardar la clave recibida desde el móvil?",16,Paper)
-                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
+                if(tmdbPending!=null)Sheet(if(qrTrakt)"Client ID de Trakt recibido" else "Clave TMDB recibida",{tmdbPending=null}){
+                    Label(if(qrTrakt)"¿Guardar el identificador de Trakt recibido?" else "¿Guardar la clave recibida desde el móvil?",16,Paper)
+                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { if(qrTrakt)saveTraktId(it) else saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
                     Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending=null}){ink,_->Label("Cancelar",16,ink)}
+                }
+                traktCode?.let { device ->
+                    Sheet("Vincular cuenta Trakt.tv",::closeTraktLink){
+                        Label("Abre desde el móvil e introduce este código:",14,Muted)
+                        Label(device.user,32,Paper,true)
+                        Label(device.verification,14,Paper,false,2)
+                        traktActivationQr?.let { qr ->
+                            Image(qr.asImageBitmap(),"Activación oficial de Trakt",Modifier.size(200.dp).align(Alignment.CenterHorizontally))
+                        }
+                        Label("Esperando autorización en Trakt…",14,Muted)
+                        Target(Modifier.fillMaxWidth().height(44.dp),::closeTraktLink){ink,_->Label("Cancelar",16,ink)}
+                    }
                 }
             }
         }
@@ -151,6 +168,8 @@ internal class SettingsHost(
                 },link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){logoSettings()},
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},
+                link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
+                link("Prioridad de imágenes","EPG, TMDB y Trakt.tv"){artworkPriorityPage()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(interactiveTv(),link("Créditos","Fuentes y atribuciones"){tmdbCredits()},Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
@@ -162,7 +181,7 @@ internal class SettingsHost(
             Option("The Movie Database (TMDB)","themoviedb.org",
                 previewUrl="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_2-d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b.svg"){
                 toast("https://www.themoviedb.org")
-            },Option("Volver"){backPanel()}
+            },Option("Trakt.tv","trakt.tv"){toast("https://trakt.tv")},Option("Volver"){backPanel()}
         ),message="This product uses the TMDB API but is not endorsed or certified by TMDB.")
     }
     private fun tmdbPage(){
@@ -214,8 +233,8 @@ internal class SettingsHost(
         tmdbTransfer?.close();tmdbTransfer=null
         tmdbQrJob?.cancel();tmdbQrJob=null;tmdbQr=null
     }
-    private fun startTmdbQr(){
-        closeTmdbQr()
+    private fun startTmdbQr(forTrakt:Boolean=false){
+        closeTmdbQr();qrTrakt=forTrakt
         tmdbQrJob=scope.launch {
             try{
                 withContext(Dispatchers.IO){
@@ -223,7 +242,7 @@ internal class SettingsHost(
                     try{
                         val qr=server.code()
                         withContext(Dispatchers.Main){tmdbTransfer=server;tmdbQr=qr}
-                        val value=server.serveCredential()
+                        val value=server.serveCredential(forTrakt)
                         withContext(Dispatchers.Main){
                             if(tmdbTransfer===server){tmdbQr=null;tmdbTransfer=null;tmdbPending=value}
                         }
@@ -233,6 +252,120 @@ internal class SettingsHost(
             catch(_:Exception){toast("No se pudo abrir QR. Comprueba la red local")}
             finally{if(tmdbQrJob===coroutineContext[Job]){tmdbQr=null;tmdbTransfer=null;tmdbQrJob=null}}
         }
+    }
+
+    private fun saveTraktId(value:String){
+        if(trakt.saveId(value)){refresh();toast("Client ID de Trakt guardado")}
+        else toast("No se pudo guardar el Client ID")
+    }
+    private fun traktPage(){
+        val has=trakt.clientId.isNotBlank()
+        val linked=trakt.tokens()!=null
+        fun flag(label:String,key:String)=Option(label,checked=trakt.on(key)){trakt.set(key,!trakt.on(key));refresh()}
+        page("Trakt.tv",buildList {
+            add(Option("Activar Trakt",if(has)"Client ID guardado" else "Sin configurar",checked=trakt.enabled){
+                if(has){trakt.set("enabled",!trakt.enabled);refresh()}else toast("Añade primero el Client ID")
+            })
+            add(Option("Introducir Client ID manualmente",if(has)"Configurado" else "Sin configurar",submenu=true){
+                form=Form("Client ID de Trakt",listOf("Client ID")){values->
+                    val id=values.first().trim()
+                    if(!Trakt.validId(id))"Client ID incorrecto" else {saveTraktId(id);null}
+                }
+            })
+            add(Option("Introducir Client ID mediante QR",submenu=true){startTmdbQr(true)})
+            add(Option("Comprobar conexión"){ 
+                val id=trakt.clientId
+                if(id.isBlank())toast("Añade primero el Client ID") else scope.launch {
+                    toast(if(Trakt.check(id))"Conexión Trakt correcta" else "No se pudo conectar: revisa el Client ID y la red")
+                }
+            })
+            add(Option(if(linked)"Volver a vincular cuenta" else "Vincular cuenta",if(linked)"Cuenta vinculada" else "Código de activación",submenu=true){
+                if(has)startTraktLink() else toast("Añade primero el Client ID")
+            })
+            if(linked)add(link("Desvincular cuenta"){
+                page("¿Desvincular cuenta de Trakt?",listOf(Option("Cancelar"){backPanel()},Option("Desvincular"){
+                    scope.launch {
+                        val ok=Trakt.disconnect(trakt)
+                        backPanel();toast(if(ok)"Cuenta desvinculada" else "Cuenta eliminada del televisor; no se pudo revocar en Trakt")
+                    }
+                }))
+            })
+            add(link("Idioma preferido",trakt.language){
+                page("Idioma Trakt",listOf("es" to "Español","ca" to "Catalán","en" to "Inglés").map { (code,label)->
+                    Option(label,checked=trakt.language==code){trakt.language(code);backPanel()}
+                })
+            })
+            add(flag("Sinopsis","synopsis"))
+            add(flag("Póster","poster"))
+            add(flag("Fanart","fanart"))
+            add(flag("Imágenes de temporadas","season"))
+            add(flag("Imágenes de episodios","still"))
+            add(flag("Logos de películas y series","logo"))
+            add(flag("Fotos de reparto (futura biblioteca)","headshots"))
+            add(flag("Banners y clearart (futura biblioteca)","other_art"))
+            add(flag("Género, año y país","metadata"))
+            add(flag("Reparto y directores","credits"))
+            add(flag("Clasificación por edades (ES)","age"))
+            add(flag("Valoraciones","score"))
+            add(Option("Borrar caché de Trakt"){
+                scope.launch { Trakt.clear();TraktArtwork.clear(host);toast("Caché de Trakt borrada") }
+            })
+            if(has)add(link("Eliminar configuración"){
+                page("¿Eliminar Trakt del televisor?",listOf(Option("Cancelar"){backPanel()},Option("Eliminar"){
+                    scope.launch {
+                        val ok=Trakt.disconnect(trakt)
+                        trakt.remove();TraktArtwork.clear(host);backPanel()
+                        toast(if(ok)"Configuración eliminada" else "Eliminada localmente; no se pudo revocar en Trakt")
+                    }
+                }))
+            })
+        },message="Imágenes en caché local obligatoria. La cuenta prepara la futura biblioteca; todavía no sincroniza reproducciones.")
+    }
+    private fun closeTraktLink(){
+        traktLinkJob?.cancel();traktLinkJob=null;traktCode=null;traktActivationQr=null
+    }
+    private fun startTraktLink(){
+        closeTraktLink()
+        traktLinkJob=scope.launch {
+            try{
+                toast("Solicitando código de activación…")
+                val id=trakt.clientId
+                val device=Trakt.device(trakt)
+                traktActivationQr=withContext(Dispatchers.IO){Transfer.qr(device.verification)}
+                traktCode=device
+                val tokens=Trakt.awaitDevice(trakt,device)
+                ensureActive()
+                if(tokens!=null && trakt.clientId==id && trakt.saveTokens(tokens)){
+                    refresh();toast("Cuenta Trakt vinculada")
+                }else toast("Código expirado o autorización pendiente. Inténtalo de nuevo.")
+            }catch(e:CancellationException){throw e}
+            catch(e:TraktHttpError){toast("Trakt: error ${e.code}. Revisa la configuración de la aplicación.")}
+            catch(_:Exception){toast("No se pudo vincular la cuenta. Comprueba la red.")}
+            finally{if(traktLinkJob===coroutineContext[Job]){traktCode=null;traktActivationQr=null;traktLinkJob=null}}
+        }
+    }
+    private fun artworkPriorityPage(){
+        page("Prioridad de imágenes",listOf(
+            link("Póster"){artworkOrder("Póster","poster")},
+            link("Fanart"){artworkOrder("Fanart","fanart")},
+            link("Imágenes de episodios"){artworkOrder("Imágenes de episodios","episode")},
+            link("Logotipos de contenidos"){artworkOrder("Logotipos de contenidos","logo")},
+            Option("Completar imágenes con otras fuentes",checked=ArtworkPriority.fallback(host)){
+                ArtworkPriority.setFallback(host,!ArtworkPriority.fallback(host));refresh()
+            }
+        ),message="Selecciona una categoría para ordenar fuentes. Se respeta la desactivación de imágenes por canal.")
+    }
+    private fun artworkOrder(title:String,kind:String){
+        val items=ArtworkPriority.order(host,kind)
+        page(title,items.mapIndexed { index,source ->
+            link("${index+1} · "+ArtworkPriority.label(source),"Mover"){
+                page(ArtworkPriority.label(source),buildList {
+                    if(index>0)add(Option("Subir"){ArtworkPriority.move(host,kind,index,-1);backPanel()})
+                    if(index<items.lastIndex)add(Option("Bajar"){ArtworkPriority.move(host,kind,index,1);backPanel()})
+                    add(Option("Volver"){backPanel()})
+                })
+            }
+        })
     }
 
     private fun interactiveTv():Option {

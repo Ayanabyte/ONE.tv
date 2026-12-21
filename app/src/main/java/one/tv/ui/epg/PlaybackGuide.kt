@@ -184,11 +184,15 @@ internal class PlaybackGuide(
         val current=schedule?.current
         val enriched by key(group,current?.programme){
             produceState<Show?>(current){
-                if(current!=null && current.description.isBlank() && TmdbSettings(context).enabled && Tmdb.allowsGuideField(context,group,1)){
+                if(current!=null && current.description.isBlank() && (TmdbSettings(context).enabled || TraktSettings(context).enabled) && Tmdb.allowsGuideField(context,group,1)){
                     delay(450)
                     val info=Tmdb.lookup(context,current.programme)
                     val show=Tmdb.enrich(context,current.programme,info)
                     value=current.copy(description=show.description)
+                    if(show.description.isBlank() && TraktSettings(context).enabled){
+                        val extra=Trakt.lookup(context,current.programme,info)
+                        value=current.copy(description=Trakt.enrich(context,show,extra,true).description)
+                    }
                 }
             }
         }

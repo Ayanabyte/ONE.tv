@@ -408,30 +408,56 @@ internal class FullGuide(
         }
         val baseSelected=selected
         val tmdbSettings=remember(context){TmdbSettings(context)}
-        val tmdbInfo by key(baseSelected,selectedGroup,cacheRevision){
-            produceState<TmdbInfo?>(null){
-                // Only the focused programme, after navigation settles. Never scan the whole grid.
-                if(baseSelected!=null && tmdbSettings.enabled && !isDenseGuide(currentProgrammes)){
+        val traktSettings=remember(context){TraktSettings(context)}
+        val metadata by key(baseSelected,selectedGroup,cacheRevision){
+            produceState<Pair<TmdbInfo?,TraktInfo?>>(null to null){
+                if(baseSelected!=null && !isDenseGuide(currentProgrammes) && (tmdbSettings.enabled || traktSettings.enabled)){
                     delay(450)
-                    value=Tmdb.lookup(context,baseSelected)
+                    val tmdb=if(tmdbSettings.enabled)Tmdb.lookup(context,baseSelected) else null
+                    value=tmdb to null
+                    if(traktSettings.enabled)value=tmdb to Trakt.lookup(context,baseSelected,tmdb)
                 }
             }
         }
-        val selected=baseSelected?.let { Tmdb.enrich(context,it,tmdbInfo,Tmdb.allowsGuideField(context,selectedGroup,1)) }
+        val (tmdbInfo,traktInfo)=metadata
+        val allowDescription=Tmdb.allowsGuideField(context,selectedGroup,1)
+        val selected=baseSelected?.let { Trakt.enrich(context,Tmdb.enrich(context,it,tmdbInfo,allowDescription),traktInfo,allowDescription) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
-        val image by produceState<Artwork?>(null,selected,selectedGroup,landscape,cacheRevision,tmdbInfo){
+        val image by key(selected,selectedGroup,landscape,cacheRevision,metadata){
+            produceState<Artwork?>(null){
             value=null
             val urls=selected?.let { listOf(it.image)+it.imageAlternatives }.orEmpty()
             val prefs=OnePreferences.sources(context)
             if(selected!=null && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
-                if(urls.any(String::isNotBlank))value=ImageStore.load(context,urls,prefs.getBoolean("cache",true),landscape=landscape)?.let { Artwork(it,true) }
-                if(value==null && tmdbInfo!=null && Tmdb.allowsGuideField(context,selectedGroup,if(landscape)4 else 2)){
-                    val data=tmdbInfo
-                    val extra=if(landscape)listOfNotNull(
-                        data?.still?.takeIf { tmdbSettings.on("still") },
-                        data?.fanart?.takeIf { tmdbSettings.on("fanart") })
-                    else listOfNotNull(data?.poster?.takeIf { tmdbSettings.on("poster") })
-                    if(extra.any(String::isNotBlank))value=ImageStore.load(context,extra,prefs.getBoolean("cache",true),landscape=landscape)?.let { Artwork(it,true) }
+                val allowed=Tmdb.allowsGuideField(context,selectedGroup,if(landscape)4 else 2)
+                val hasEpisode=baseSelected?.let { Tmdb.query(it)?.episode!=null }==true
+                val kind=if(!landscape)"poster" else if(hasEpisode)"episode" else "fanart"
+                val cache=prefs.getBoolean("cache",true)
+                for(source in ArtworkPriority.chosen(context,kind)){
+                    val bitmap=when(source){
+                        "epg" -> ImageStore.load(context,urls,cache,landscape=landscape)
+                        "tmdb" -> if(allowed && tmdbInfo!=null){
+                            val data=tmdbInfo
+                            val candidates=if(landscape)listOfNotNull(
+                                data.still.takeIf { hasEpisode && tmdbSettings.on("still") },
+                                data.fanart.takeIf { tmdbSettings.on("fanart") })
+                            else listOfNotNull(data.poster.takeIf { tmdbSettings.on("poster") })
+                            ImageStore.load(context,candidates,cache,landscape=landscape)
+                        }else null
+                        "trakt" -> if(allowed && traktInfo!=null){
+                            val data=traktInfo
+                            val candidates=if(landscape){
+                                data.still.takeIf { hasEpisode && traktSettings.on("still") }.orEmpty()+
+                                    data.fanart.takeIf { traktSettings.on("fanart") }.orEmpty()
+                            }else {
+                                data.seasonPosters.takeIf { hasEpisode && traktSettings.on("season") }.orEmpty()+
+                                    data.poster.takeIf { traktSettings.on("poster") }.orEmpty()
+                            }
+                            TraktArtwork.load(context,candidates,landscape)
+                        }else null
+                        else -> null
+                    }
+                    if(bitmap!=null){value=Artwork(bitmap,true);break}
                 }
                 if(value==null && prefs.getBoolean("fallback",true)){
                     value=when(val broadcast=selectedGroup?.preferred){
@@ -444,6 +470,7 @@ internal class FullGuide(
                         null -> null
                     }?.let { Artwork(it,false) }
                 }
+            }
             }
         }
 
@@ -463,7 +490,10 @@ internal class FullGuide(
         }
         val displayUpcoming=if(compact)nextDenseEntries(upcoming+extra,nextAnchor) else emptyList()
         if(details && selected!=null && group!=null){
-            ProgrammeDetail(selected,group,image,now,accent,tmdbInfo?.logo?.takeIf { tmdbSettings.on("logo") && prefs.getBoolean("images",true) && prefs.getBoolean("epg",true) && Tmdb.allowsGuideField(context,group,if(landscape)4 else 2) }.orEmpty())
+            val allowLogo=prefs.getBoolean("images",true) && prefs.getBoolean("epg",true) && Tmdb.allowsGuideField(context,group,if(landscape)4 else 2)
+            ProgrammeDetail(selected,group,image,now,accent,
+                tmdbInfo?.logo?.takeIf { allowLogo && tmdbSettings.on("logo") }.orEmpty(),
+                traktInfo?.logo?.takeIf { allowLogo && traktSettings.on("logo") }.orEmpty())
             return
         }
         var windowOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -653,7 +683,7 @@ internal class FullGuide(
         }
     }
 
-    @Composable private fun ProgrammeDetail(show:GridProgramme,group:ChannelGroup,artwork:Artwork?,now:Long,accent:Color,tmdbLogo:String=""){
+    @Composable private fun ProgrammeDetail(show:GridProgramme,group:ChannelGroup,artwork:Artwork?,now:Long,accent:Color,tmdbLogo:String="",traktLogos:List<String> = emptyList()){
         val scroll=key(group.key,show.start){rememberScrollState()}
         DisposableEffect(scroll){
             detailScroll=scroll
@@ -672,9 +702,17 @@ internal class FullGuide(
                 Column(Modifier.weight(1f).fillMaxWidth(.61f).verticalScroll(scroll).padding(end=12.dp),
                     verticalArrangement=Arrangement.spacedBy(9.dp)){
                     Box(Modifier.height(36.dp),contentAlignment=Alignment.CenterStart){Logo(group.preferred)}
-                    val titleLogo by produceState<Bitmap?>(null,tmdbLogo){
-                        value=null
-                        if(tmdbLogo.isNotBlank())value=ImageStore.load(context,listOf(tmdbLogo),true)
+                    val titleLogo by key(tmdbLogo,traktLogos){
+                        produceState<Bitmap?>(null){
+                            for(source in ArtworkPriority.chosen(context,"logo")){
+                                value=when(source){
+                                    "tmdb"->if(tmdbLogo.isNotBlank())ImageStore.load(context,listOf(tmdbLogo),true) else null
+                                    "trakt"->TraktArtwork.load(context,traktLogos)
+                                    else->null
+                                }
+                                if(value!=null)break
+                            }
+                        }
                     }
                     titleLogo?.let { Image(it.asImageBitmap(),"Logotipo del programa",Modifier.widthIn(max=220.dp).height(44.dp),contentScale=ContentScale.Fit) }
                     ProgrammeHeading(show,group.name,now,full=true)

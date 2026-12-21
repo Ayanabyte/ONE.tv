@@ -26,6 +26,9 @@ final class Transfer implements Closeable {
  }
  Bitmap code()throws Exception{
   String url="http://"+server.getInetAddress().getHostAddress()+":"+server.getLocalPort()+path;
+  return qr(url);
+ }
+ static Bitmap qr(String url)throws Exception{
   BitMatrix bits=new MultiFormatWriter().encode(url,BarcodeFormat.QR_CODE,420,420);
   Bitmap b=Bitmap.createBitmap(420,420,Bitmap.Config.ARGB_8888);
   for(int y=0;y<420;y++)for(int x=0;x<420;x++)b.setPixel(x,y,bits.get(x,y)?0xff000000:0xffffffff);
@@ -94,7 +97,8 @@ final class Transfer implements Closeable {
   close();
  }
  // One-shot credential transfer: no temporary file or URL query containing the key.
- String serveCredential(){
+ String serveCredential(){return serveCredential(false);}
+ String serveCredential(boolean trakt){
   while(!closed){
    long remaining=expiresAt-System.nanoTime();
    if(remaining<=0)break;
@@ -115,8 +119,8 @@ final class Transfer implements Closeable {
     if(!ended)continue;
     String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
       "<style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style>"+
-      "<h2>ONE.tv · TMDB</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma la clave en el televisor.</p>"+
-      "<input type=password id=k placeholder='Clave API o token' autocomplete=off maxlength=512><button id=b>Enviar</button><p id=m></p>"+
+      "<h2>ONE.tv · "+(trakt?"Trakt.tv":"TMDB")+"</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma en el televisor.</p>"+
+      "<input type=password id=k placeholder='"+(trakt?"Client ID":"Clave API o token")+"' autocomplete=off maxlength=512><button id=b>Enviar</button><p id=m></p>"+
       "<script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'credential'},body:k.value.trim()});m.textContent=await r.text();k.value=''}catch(e){m.textContent='Sin respuesta. Comprueba el televisor.'}b.disabled=false}</script>";
     String credential=null;
     if(req[0].equals("POST")&&valid&&size>0&&size<=512){
