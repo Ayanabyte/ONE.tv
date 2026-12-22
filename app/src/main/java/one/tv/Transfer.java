@@ -107,7 +107,8 @@ final class Transfer implements Closeable {
  // One-shot credential transfer: no temporary file or URL query containing the key.
  String serveCredential(){return serveCredential(false);}
  String serveCredential(boolean trakt){return serveCredential(trakt,false);}
- String serveCredential(boolean trakt,boolean omdb){
+ String serveCredential(boolean trakt,boolean omdb){return serveCredential(trakt,omdb,false);}
+ String serveCredential(boolean trakt,boolean omdb,boolean github){
   while(!closed){
    long remaining=expiresAt-System.nanoTime();
    if(remaining<=0)break;
@@ -128,15 +129,15 @@ final class Transfer implements Closeable {
     if(!ended)continue;
     String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
       "<style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style>"+
-      "<h2>ONE.tv · "+(omdb?"OMDb":trakt?"Trakt.tv":"TMDB")+"</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma en el televisor.</p>"+
-      "<input type=password id=k placeholder='"+(trakt?"Client ID":"Clave API o token")+"' autocomplete=off maxlength=512><button id=b>Enviar</button><p id=m></p>"+
+      "<h2>ONE.tv · "+(github?"GitHub · OneTV-Ratings":omdb?"OMDb":trakt?"Trakt.tv":"TMDB")+"</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma en el televisor.</p>"+
+      "<input type=password id=k placeholder='"+(github?"github_pat_…":trakt?"Client ID":"Clave API o token")+"' autocomplete=off maxlength=512><button id=b>Enviar</button><p id=m></p>"+
       "<script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'credential'},body:k.value.trim()});m.textContent=await r.text();k.value=''}catch(e){m.textContent='Sin respuesta. Comprueba el televisor.'}b.disabled=false}</script>";
     String credential=null;
     if(req[0].equals("POST")&&valid&&size>0&&size<=512){
      byte[] bytes=new byte[size];new DataInputStream(in).readFully(bytes);
      String value=new String(bytes,StandardCharsets.UTF_8).trim();
      Arrays.fill(bytes,(byte)0);
-     if(value.matches(omdb?"[A-Za-z0-9]{6,32}":"[A-Za-z0-9._~-]{32,512}") && !closed && System.nanoTime()<expiresAt){
+     if(value.matches(github?"github_pat_[A-Za-z0-9_]{20,500}":omdb?"[A-Za-z0-9]{6,32}":"[A-Za-z0-9._~-]{32,512}") && !closed && System.nanoTime()<expiresAt){
       credential=value;body="Recibida. Confirma en el televisor.";
      }else body="Formato incorrecto.";
     }else if(!req[0].equals("GET"))continue;

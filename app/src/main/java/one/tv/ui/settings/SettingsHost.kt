@@ -40,6 +40,7 @@ internal class SettingsHost(
     private val trakt by lazy { TraktSettings(host) }
     private val omdb by lazy { TmdbSettings(host,"omdb") }
     private val ratingsKey by lazy { TmdbSettings(host,"ratings") }
+    private var qrGithub by mutableStateOf(false)
     private var qrOmdb by mutableStateOf(false)
     private var qrRatings by mutableStateOf(false)
     private var qrTrakt by mutableStateOf(false)
@@ -85,15 +86,15 @@ internal class SettingsHost(
                 }
                 form?.let { EditSheet(it){form=null} }
                 tmdbQr?.let { qr ->
-                    Sheet(if(qrOmdb)"Clave de OMDb" else if(qrRatings)"Importar OneTV-Ratings" else if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
-                        Label(if(qrRatings)"Escanea y envía el ZIP de OneTV-Ratings sin descomprimir. Red privada, HTTP sin cifrar. 5 minutos." else if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
+                    Sheet(if(qrGithub)"Token de GitHub mediante QR" else if(qrOmdb)"Clave de OMDb" else if(qrRatings)"Importar OneTV-Ratings" else if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
+                        Label(if(qrGithub)"Escanea y pega el token específico de OneTV-Ratings (Contents: Read-only). Solo red privada de confianza: HTTP local sin cifrar. 5 minutos." else if(qrRatings)"Escanea y envía el ZIP de OneTV-Ratings sin descomprimir. Red privada, HTTP sin cifrar. 5 minutos." else if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
                         Image(qr.asImageBitmap(),"QR de configuración",Modifier.size(250.dp).align(Alignment.CenterHorizontally))
                         Target(Modifier.fillMaxWidth().height(44.dp),::closeTmdbQr){ink,_->Label("Cancelar",16,ink)}
                     }
                 }
-                if(tmdbPending!=null)Sheet(if(qrOmdb)"Clave de OMDb recibida" else if(qrTrakt)"Client ID de Trakt recibido" else "Clave TMDB recibida",{tmdbPending=null}){
+                if(tmdbPending!=null)Sheet(if(qrGithub)"Token de GitHub recibido" else if(qrOmdb)"Clave de OMDb recibida" else if(qrTrakt)"Client ID de Trakt recibido" else "Clave TMDB recibida",{tmdbPending=null}){
                     Label(if(qrTrakt)"¿Guardar el identificador de Trakt recibido?" else "¿Guardar la clave recibida desde el móvil?",16,Paper)
-                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { if(qrOmdb){toast(if(omdb.save(it))"OMDb guardado" else "Clave no válida");refresh()}else if(qrTrakt)saveTraktId(it) else saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
+                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { if(qrGithub){if(ratingsKey.save(it.trim())){refresh();updateRatings()}else toast("Token no válido")}else if(qrOmdb){toast(if(omdb.save(it))"OMDb guardado" else "Clave no válida");refresh()}else if(qrTrakt)saveTraktId(it) else saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
                     Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending=null}){ink,_->Label("Cancelar",16,ink)}
                 }
                 traktCode?.let { device ->
@@ -176,7 +177,8 @@ internal class SettingsHost(
                 link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()},
                 link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings activo" else "Avisos XMLTV · Importar por QR"){
                     page("Clasificaciones y niveles",listOf(
-                        Option("Token de GitHub",if(ratingsKey.hasKey)"Guardado" else "OneTV-Ratings · Contents: Read-only"){
+                        Option("Introducir token mediante QR"){startTmdbQr(forGithub=true)},
+                        Option("Introducir token manualmente",if(ratingsKey.hasKey)"Guardado" else "OneTV-Ratings · Contents: Read-only"){
                             form=Form("Token de acceso específico",listOf("github_pat_…"),setOf(0)){values->
                                 if(!ratingsKey.save(values.first().trim()))"Usa un token específico de solo lectura"
                                 else {refresh();updateRatings();null}
@@ -274,8 +276,8 @@ internal class SettingsHost(
         tmdbTransfer?.close();tmdbTransfer=null
         tmdbQrJob?.cancel();tmdbQrJob=null;tmdbQr=null
     }
-    private fun startTmdbQr(forTrakt:Boolean=false,ratings:Boolean=false,forOmdb:Boolean=false){
-        closeTmdbQr();qrTrakt=forTrakt;qrRatings=ratings;qrOmdb=forOmdb
+    private fun startTmdbQr(forTrakt:Boolean=false,ratings:Boolean=false,forOmdb:Boolean=false,forGithub:Boolean=false){
+        closeTmdbQr();qrTrakt=forTrakt;qrRatings=ratings;qrOmdb=forOmdb;qrGithub=forGithub
         tmdbQrJob=scope.launch {
             try{
                 withContext(Dispatchers.IO){
@@ -294,7 +296,7 @@ internal class SettingsHost(
                             }
                             return@withContext
                         }
-                        val value=server.serveCredential(forTrakt,forOmdb)
+                        val value=server.serveCredential(forTrakt,forOmdb,forGithub)
                         withContext(Dispatchers.Main){
                             if(tmdbTransfer===server){tmdbQr=null;tmdbTransfer=null;tmdbPending=value}
                         }
