@@ -420,6 +420,14 @@ internal class FullGuide(
             }
         }
         val (tmdbInfo,traktInfo)=metadata
+        val levels by key(baseSelected,metadata,cacheRevision){
+            produceState<List<Advisory>>(emptyList()){
+                if(baseSelected!=null && !isDenseGuide(currentProgrammes)){
+                    delay(120)
+                    value=Ratings.lookup(context,baseSelected,tmdbInfo,traktInfo)
+                }
+            }
+        }
         val allowDescription=Tmdb.allowsGuideField(context,selectedGroup,1)
         val selected=baseSelected?.let { Trakt.enrich(context,Tmdb.enrich(context,it,tmdbInfo,allowDescription),traktInfo,allowDescription) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
@@ -491,7 +499,7 @@ internal class FullGuide(
         val displayUpcoming=if(compact)nextDenseEntries(upcoming+extra,nextAnchor) else emptyList()
         if(details && selected!=null && group!=null){
             val allowLogo=prefs.getBoolean("images",true) && prefs.getBoolean("epg",true) && Tmdb.allowsGuideField(context,group,if(landscape)4 else 2)
-            ProgrammeDetail(selected,group,image,now,accent,
+            ProgrammeDetail(selected,group,image,now,accent,levels,
                 tmdbInfo?.logo?.takeIf { allowLogo && tmdbSettings.on("logo") }.orEmpty(),
                 traktInfo?.logo?.takeIf { allowLogo && traktSettings.on("logo") }.orEmpty())
             return
@@ -516,7 +524,7 @@ internal class FullGuide(
                     if(compact && group!=null){
                         DenseProgrammeHeading(selected,group.name,displayUpcoming,now)
                     }else if(selected!=null){
-                        ProgrammeHeading(selected,group?.name.orEmpty(),now,full=false)
+                        ProgrammeHeading(selected,group?.name.orEmpty(),now,false,levels)
                     }else{
                         Label(group?.name ?: "Guía TV",26,Paper,true)
                         Label(when {
@@ -644,7 +652,7 @@ internal class FullGuide(
         }
     }
 
-    @Composable private fun ProgrammeHeading(show:GridProgramme,name:String,now:Long,full:Boolean){
+    @Composable private fun ProgrammeHeading(show:GridProgramme,name:String,now:Long,full:Boolean,levels:List<Advisory>){
         val live=now in show.start until show.end
         val heading=if(live) listOf("EN DIRECTO",name).filter(String::isNotBlank).joinToString(" · ") else name
         if(heading.isNotBlank()){
@@ -662,7 +670,7 @@ internal class FullGuide(
             Label(metadata,13,Muted)
             Score(show.score)
         }
-        Metadata(show,full)
+        Metadata(show,full,levels)
         if(show.description.isNotBlank())Label(show.description,if(full)16 else 14,Muted,false,if(full)Int.MAX_VALUE else 2)
         if(full && show.credits.isNotBlank())Label(show.credits,14,Muted,false,6)
         Progress(show,now)
@@ -683,7 +691,7 @@ internal class FullGuide(
         }
     }
 
-    @Composable private fun ProgrammeDetail(show:GridProgramme,group:ChannelGroup,artwork:Artwork?,now:Long,accent:Color,tmdbLogo:String="",traktLogos:List<String> = emptyList()){
+    @Composable private fun ProgrammeDetail(show:GridProgramme,group:ChannelGroup,artwork:Artwork?,now:Long,accent:Color,levels:List<Advisory>,tmdbLogo:String="",traktLogos:List<String> = emptyList()){
         val scroll=key(group.key,show.start){rememberScrollState()}
         DisposableEffect(scroll){
             detailScroll=scroll
@@ -715,7 +723,7 @@ internal class FullGuide(
                         }
                     }
                     titleLogo?.let { Image(it.asImageBitmap(),"Logotipo del programa",Modifier.widthIn(max=220.dp).height(44.dp),contentScale=ContentScale.Fit) }
-                    ProgrammeHeading(show,group.name,now,full=true)
+                    ProgrammeHeading(show,group.name,now,true,levels)
                 }
                 val live=now in show.start until show.end
                 val shape=RoundedCornerShape(8.dp)
@@ -879,55 +887,37 @@ internal class FullGuide(
 
     @Composable private fun AgeBadge(age:String){
         val icon=supportedAge(age)
-        Badge(age,icon?.let { "clasificaciones/es/series-tv/alternativas/04-edades-colores-boe/$it.svg" })
+        if(icon!=null)RatingCard(Advisory("edad-"+icon,age),false) else Badge(age,null)
     }
 
-    private data class Warning(val label:String,val asset:String)
-    private fun warnings(value:String):List<Warning> = value.split('|').mapNotNull { description ->
-        when(Catalog.norm(description)){
-            "violencia" -> Warning("Violencia","violencia")
-            "sexo" -> Warning("Sexo","sexo")
-            "miedo","miedooangustia" -> Warning("Miedo o angustia","miedo-o-angustia")
-            "drogas","drogasysustanciastoxicas" -> Warning("Drogas","drogas-y-sustancias-toxicas")
-            "discriminacion" -> Warning("Discriminación","discriminacion")
-            "conductasimitables" -> Warning("Conductas imitables","conductas-imitables")
-            "lenguaje" -> Warning("Lenguaje","lenguaje")
-            else -> null
-        }
-    }.distinct()
-
-    @Composable private fun Warnings(items:List<Warning>){
-        items.forEach { item ->
-            Badge(item.label,"clasificaciones/es/series-tv/alternativas/03-descriptores-transparentes/${item.asset}.svg")
-        }
-    }
-
-    @Composable private fun Metadata(show:GridProgramme,full:Boolean){
-        val warnings=remember(show.descriptors){warnings(show.descriptors)}
+    @Composable private fun Metadata(show:GridProgramme,full:Boolean,levels:List<Advisory>){
+        val warnings=remember(show.descriptors,levels,full){Ratings.combine(show.descriptors,levels,full)}
         val quality=show.quality.uppercase(Locale.ROOT)
         val audio=show.audio.lowercase(Locale.ROOT)
         val hasTechnical=quality.isNotBlank() || audio.isNotBlank() || show.accessibility.isNotBlank()
-        if(full && show.age.isNotBlank()){
-            val age=ageKey(show.age)
+        if(full){
+            val age=supportedAge(show.age)
             val note=when(age){
-                "0","tp" -> "Apto para todos los públicos"
-                "7","12","16","18" -> "No recomendado para menores de $age años"
-                else -> ""
+                "0","tp" -> "Todos los públicos"
+                "infantil" -> "Infantil"
+                "x" -> "Clasificación X"
+                else -> "Desde $age años"
             }
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-                AgeBadge(show.age)
-                if(note.isNotEmpty())Label(note,13,Muted)
+            val cards=if(age==null)warnings else listOf(Advisory("edad-"+age,note))+warnings
+            if(age==null && show.age.isNotBlank())AgeBadge(show.age)
+            cards.chunked(5).forEach { line ->
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){line.forEach { RatingCard(it,true) }}
             }
-        }
-        if(full && warnings.isNotEmpty()){
-            warnings.chunked(5).forEach { line ->
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){Warnings(line)}
+            if(age in listOf("7","12","16","18"))Label("No recomendado para menores de $age años",13,Muted)
+            if(levels.isNotEmpty()){
+                Label("OneTV-Ratings · IMDb"+(if(levels.any { it.icon=="drogas" })" · Sustancias incluye alcohol, drogas y tabaco" else ""),12,Muted,false,2)
+                if(levels.any { it.conflict })Label("* Las fuentes discrepan. Se muestra la guía detallada.",12,Muted,false,2)
             }
         }
         if(hasTechnical || (!full && (show.age.isNotBlank() || warnings.isNotEmpty()))){
             Row(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
                 if(!full && show.age.isNotBlank())AgeBadge(show.age)
-                if(!full)Warnings(warnings.take(4))
+                if(!full)warnings.take(5).forEach { RatingCard(it,false) }
                 if(quality.isNotBlank())Badge(quality,if(quality in setOf("4K","UHD","2160P"))"tecnicos/minimalista/resolucion/4k.svg" else null)
                 if(audio.isNotBlank())Badge(show.audio,when {
                     "atmos" in audio -> "tecnicos/minimalista/audio/dolby-atmos.svg"

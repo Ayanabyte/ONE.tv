@@ -66,7 +66,7 @@ internal class TmdbSettings(context:Context){
 internal data class TmdbQuery(val title:String,val year:String,val season:Int?,val episode:Int?,val type:String?)
 internal data class TmdbInfo(val description:String="",val poster:String="",val fanart:String="",val still:String="",
     val logo:String="",val genre:String="",val year:String="",val country:String="",val credits:String="",
-    val age:String="",val score:String="",val tmdbId:Int?=null,val mediaType:String?=null)
+    val age:String="",val score:String="",val tmdbId:Int?=null,val mediaType:String?=null,val imdbId:String?=null)
 
 internal object Tmdb {
     private val http=OkHttpClient.Builder().connectTimeout(6,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
@@ -152,7 +152,7 @@ internal object Tmdb {
         val id=match.optInt("id")
         if(id<=0)return null
         val d=request(key,"$type/$id",mapOf("language" to lang,
-            "append_to_response" to if(type=="movie")"credits,release_dates,images" else "credits,content_ratings,images",
+            "append_to_response" to if(type=="movie")"credits,release_dates,images,external_ids" else "credits,content_ratings,images,external_ids",
             "include_image_language" to lang.substringBefore('-')+",null,en"))
         val episode=if(type=="tv" && q.season!=null && q.episode!=null)
             request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits")) else null
@@ -173,7 +173,7 @@ internal object Tmdb {
             image(logo?.str("file_path").orEmpty(),"w500"),d.items("genres").joinToString(", "){it.str("name")},
             d.str(if(type=="movie")"release_date" else "first_air_date").take(4),
             d.items("production_countries").joinToString(", "){it.str("iso_3166_1")},credits,age,
-            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type)
+            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type,if(episode==null)d.optJSONObject("external_ids")?.str("imdb_id") else null)
     }
     fun allowsGuideField(context:Context,group:ChannelGroup?,field:Int):Boolean {
         val (list,station)=group?.preferred?.guideStation() ?: return false

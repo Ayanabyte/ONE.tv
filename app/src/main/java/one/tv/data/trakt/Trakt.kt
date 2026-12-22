@@ -280,7 +280,7 @@ internal object Trakt {
         }.orEmpty() else ""
         val genres=d.optJSONArray("genres")?.let { a -> List(a.length()){a.optString(it)}.joinToString(", ") }.orEmpty()
         val rating=target.optDouble("rating",0.0)
-        val metadata=TmdbInfo(description=translated.ifBlank { if(language=="en" || target.str("language")==language)target.str("overview") else "" },
+        val metadata=TmdbInfo(imdbId=target.optJSONObject("ids")?.str("imdb"),description=translated.ifBlank { if(language=="en" || target.str("language")==language)target.str("overview") else "" },
             genre=genres,year=d.optInt("year").takeIf { it>0 }?.toString().orEmpty(),country=d.str("country").uppercase(Locale.ROOT),
             credits=credits,age=age,score=if(rating>0)String.format(Locale.ROOT,"%.1f/10",rating) else "")
         return TraktInfo(metadata,images(d,"poster"),images(d,"fanart")+images(d,"thumb"),

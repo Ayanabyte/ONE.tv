@@ -122,7 +122,7 @@ internal class PlaybackGuide(
         return true
     }
 
-    private data class Show(val title:String,val description:String,val start:Long,val end:Long,val programme:GridProgramme)
+    private data class Show(val title:String,val description:String,val start:Long,val end:Long,val programme:GridProgramme,val levels:List<Advisory> = emptyList())
     private data class Window(val previous:Show?,val current:Show?,val next:Show?)
 
 
@@ -184,14 +184,20 @@ internal class PlaybackGuide(
         val current=schedule?.current
         val enriched by key(group,current?.programme){
             produceState<Show?>(current){
-                if(current!=null && current.description.isBlank() && (TmdbSettings(context).enabled || TraktSettings(context).enabled) && Tmdb.allowsGuideField(context,group,1)){
-                    delay(450)
-                    val info=Tmdb.lookup(context,current.programme)
-                    val show=Tmdb.enrich(context,current.programme,info)
-                    value=current.copy(description=show.description)
-                    if(show.description.isBlank() && TraktSettings(context).enabled){
-                        val extra=Trakt.lookup(context,current.programme,info)
-                        value=current.copy(description=Trakt.enrich(context,show,extra,true).description)
+                if(current!=null){
+                    val canDescribe=current.description.isBlank() && Tmdb.allowsGuideField(context,group,1)
+                    val ratings=Ratings.installed(context)
+                    if(ratings || canDescribe){
+                        delay(450)
+                        val info=Tmdb.lookup(context,current.programme)
+                        val show=Tmdb.enrich(context,current.programme,info,canDescribe)
+                        val levels=if(ratings)Ratings.lookup(context,current.programme,info,null) else emptyList()
+                        value=current.copy(description=show.description,levels=levels)
+                        if(TraktSettings(context).enabled && ((canDescribe && show.description.isBlank()) || (ratings && levels.isEmpty()))){
+                            val extra=Trakt.lookup(context,current.programme,info)
+                            value=current.copy(description=Trakt.enrich(context,show,extra,canDescribe).description,
+                                levels=if(ratings)Ratings.lookup(context,current.programme,info,extra) else emptyList())
+                        }
                     }
                 }
             }
@@ -241,6 +247,10 @@ internal class PlaybackGuide(
                             val progress=((now-show.start).toFloat()/(show.end-show.start).coerceAtLeast(1L)).coerceIn(0f,1f)
                             Box(Modifier.padding(top=6.dp).fillMaxWidth().height(3.dp).background(Color.DarkGray)){
                                 Box(Modifier.fillMaxWidth(progress).height(3.dp).background(Accent))
+                            }
+                            val badges=Ratings.combine(show.programme.descriptors,show.levels,false)
+                            if(badges.isNotEmpty())Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                                badges.take(5).forEach { RatingCard(it,false) }
                             }
                             if(show.description.isNotBlank()) Box(Modifier.padding(top=5.dp).weight(1f,false).verticalScroll(synopsis)){
                                 Label(show.description,14,Paper,false,Int.MAX_VALUE)

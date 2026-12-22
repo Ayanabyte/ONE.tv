@@ -218,8 +218,11 @@ final class Catalog {
     }
     else if(show&&tag.equals("credits"))credits=credits(p);
     else if(show&&tag.equals("content-descriptor")){
+     String level=p.getAttributeValue(null,"severity");
+     if(level==null)level=p.getAttributeValue(null,"level");
      String descriptor=p.nextText().trim();
-     if(!descriptor.isEmpty()&&descriptor.length()<=80&&descriptors.size()<7)descriptors.add(descriptor);
+     if(!descriptor.isEmpty()&&level!=null&&level.matches("[a-zA-Z0-3]{1,10}"))descriptor+=":"+level;
+     if(!descriptor.isEmpty()&&descriptor.length()<=80&&descriptors.size()<16)descriptors.add(descriptor);
     }
     else if(show&&tag.equals("episode-num")&&"xmltv_ns".equals(p.getAttributeValue(null,"system")))
      episode=episode(p.nextText());
@@ -314,4 +317,3 @@ final class Catalog {
  List<GridProgramme> grid(String list,String[] ch,long start,long end){return guides.grid(list,ch,start,end);}
  String[] current(String list,String[] ch,long now){return guides.current(list,ch,now);}
 }
-

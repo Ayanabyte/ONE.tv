@@ -43,7 +43,9 @@ final class Transfer implements Closeable {
   throw new IOException();
  }
  static byte[] readUrl(InputStream in)throws IOException{ByteArrayOutputStream o=new ByteArrayOutputStream();Catalog.copy(Catalog.limited(in,4096),o);return o.toByteArray();}
- void serve(Catalog db,int k,Runnable done){
+ interface ImportRatings { void install(InputStream data)throws Exception; }
+ void serve(Catalog db,int k,Runnable done){serve(db,k,done,null);}
+ void serve(Catalog db,int k,Runnable done,ImportRatings ratings){
   while(!closed){
    long remaining=expiresAt-System.nanoTime();
    if(remaining<=0)break;
@@ -63,9 +65,10 @@ final class Transfer implements Closeable {
      if(header.equals("x-one: upload"))valid=true;
     }
     boolean success=false;
-    String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+SourceLabels.names[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;m.textContent='Importando. Puedes esperar mientras el televisor descarga y comprueba la guía.';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='No hay respuesta del televisor. Si cerraste el QR, abre uno nuevo. Comprueba en la TV si la fuente se guardó antes de repetir.'}b.disabled=false}</script>";
+    String body=ratings!=null?"<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}button,input{font-size:16px;margin:12px 0}</style><h2>ONE.tv · Clasificaciones</h2>Selecciona OneTV-Ratings-v1.zip sin descomprimir.<br><input type=file id=f accept='.zip'><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{if(!f.files.length)return;b.disabled=true;m.textContent='Importando…';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:f.files[0]});m.textContent=await r.text()}catch(e){m.textContent='Comprueba la conexión y el televisor'}b.disabled=false}</script>":"<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+SourceLabels.names[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;m.textContent='Importando. Puedes esperar mientras el televisor descarga y comprueba la guía.';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='No hay respuesta del televisor. Si cerraste el QR, abre uno nuevo. Comprueba en la TV si la fuente se guardó antes de repetir.'}b.disabled=false}</script>";
     if(req[0].equals("POST")&&valid){
      body=size>(64<<20)?"El archivo supera el límite de 64 MB.":"No se pudo importar. Comprueba la URL y que devuelva un XMLTV válido si estás importando un EPG.";
+     if(ratings!=null)body="Usa OneTV-Ratings-v1.zip original y comprueba el espacio disponible.";
      if(size>0&&size<=(64<<20)){
       File tmp=File.createTempFile("qr-","tmp",db.ctx.getCacheDir());
       try{
@@ -74,12 +77,17 @@ final class Transfer implements Closeable {
         while(size>0){int read=in.read(buf,0,Math.min(size,buf.length));if(read<0)throw new EOFException();out.write(buf,0,read);size-=read;}
        }
        try(InputStream input=new BufferedInputStream(new FileInputStream(tmp))){
+        if(ratings!=null){
+         if(closed)return;
+         ratings.install(input);
+        }else{
         String name=URLDecoder.decode(line(input),"UTF-8");
         boolean url=line(input).equals("url");
         String address=url?new String(readUrl(input),StandardCharsets.UTF_8).trim():"";
         if(url&&!address.matches("https?://\\S+"))throw new IOException();
         if(closed)return;
         Catalog.worker.submit(()->db.update(k,"",name.isEmpty()||name.contains("://")?SourceLabels.names[k]:name,address,url?null:input)).get();
+        }
         success=true;body="Importada correctamente";
        }
       }catch(Exception ignored){}finally{tmp.delete();}

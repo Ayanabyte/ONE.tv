@@ -38,6 +38,7 @@ internal class SettingsHost(
     private var form by mutableStateOf<Form?>(null)
     private val tmdb by lazy { TmdbSettings(host) }
     private val trakt by lazy { TraktSettings(host) }
+    private var qrRatings by mutableStateOf(false)
     private var qrTrakt by mutableStateOf(false)
     private var traktCode by mutableStateOf<TraktDeviceCode?>(null)
     private var traktActivationQr by mutableStateOf<Bitmap?>(null)
@@ -81,8 +82,8 @@ internal class SettingsHost(
                 }
                 form?.let { EditSheet(it){form=null} }
                 tmdbQr?.let { qr ->
-                    Sheet(if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
-                        Label(if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
+                    Sheet(if(qrRatings)"Importar OneTV-Ratings" else if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
+                        Label(if(qrRatings)"Escanea y envía OneTV-Ratings-v1.zip sin descomprimir. Red privada, HTTP sin cifrar. 5 minutos." else if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
                         Image(qr.asImageBitmap(),"QR de configuración",Modifier.size(250.dp).align(Alignment.CenterHorizontally))
                         Target(Modifier.fillMaxWidth().height(44.dp),::closeTmdbQr){ink,_->Label("Cancelar",16,ink)}
                     }
@@ -169,6 +170,12 @@ internal class SettingsHost(
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},
                 link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
+                link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings v1 activo" else "Avisos XMLTV · Importar por QR"){
+                    page("Clasificaciones y niveles",listOf(
+                        Option("Importar por QR",if(Ratings.installed(host))"Base v1 instalada" else "OneTV-Ratings-v1.zip"){startTmdbQr(ratings=true)},
+                        Option("Volver"){backPanel()}
+                    ),message="Los niveles van de 0 a 3. Sin datos indica intensidad desconocida. La base local se consulta por programa, sin aplicar niveles de serie a capítulos.")
+                },
                 link("Prioridad de imágenes","EPG, TMDB y Trakt.tv"){artworkPriorityPage()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(interactiveTv(),link("Créditos","Fuentes y atribuciones"){tmdbCredits()},Option("Actualizaciones","Versión y novedades",submenu=true){
@@ -233,8 +240,8 @@ internal class SettingsHost(
         tmdbTransfer?.close();tmdbTransfer=null
         tmdbQrJob?.cancel();tmdbQrJob=null;tmdbQr=null
     }
-    private fun startTmdbQr(forTrakt:Boolean=false){
-        closeTmdbQr();qrTrakt=forTrakt
+    private fun startTmdbQr(forTrakt:Boolean=false,ratings:Boolean=false){
+        closeTmdbQr();qrTrakt=forTrakt;qrRatings=ratings
         tmdbQrJob=scope.launch {
             try{
                 withContext(Dispatchers.IO){
@@ -242,6 +249,17 @@ internal class SettingsHost(
                     try{
                         val qr=server.code()
                         withContext(Dispatchers.Main){tmdbTransfer=server;tmdbQr=qr}
+                        if(ratings){
+                            var imported=false
+                            server.serve(Catalog.open(host),0,{imported=true}){input->Ratings.install(host,input)}
+                            withContext(Dispatchers.Main){
+                                if(tmdbTransfer===server){
+                                    toast(if(imported)"OneTV-Ratings v1 instalado" else "Sesión finalizada")
+                                    refresh()
+                                }
+                            }
+                            return@withContext
+                        }
                         val value=server.serveCredential(forTrakt)
                         withContext(Dispatchers.Main){
                             if(tmdbTransfer===server){tmdbQr=null;tmdbTransfer=null;tmdbPending=value}
