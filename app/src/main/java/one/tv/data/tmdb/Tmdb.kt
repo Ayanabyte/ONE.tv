@@ -21,8 +21,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Credential never enters source URLs, catalogue, logs or GitHub. */
-internal class TmdbSettings(context:Context){
-    private val prefs=context.getSharedPreferences("tmdb_local",Context.MODE_PRIVATE)
+internal class TmdbSettings(context:Context,private val provider:String="tmdb"){
+    private val prefs=context.getSharedPreferences(provider+"_local",Context.MODE_PRIVATE)
     val enabled get()=prefs.getBoolean("enabled",false)
     val language get()=prefs.getString("language","es-ES") ?: "es-ES"
     fun on(key:String)=prefs.getBoolean(key,true)
@@ -31,7 +31,7 @@ internal class TmdbSettings(context:Context){
     val hasKey get()=credential()!=null
     private fun secret(create:Boolean):SecretKey? {
         val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val alias="one.tv.tmdb.v1"
+        val alias="one.tv."+provider+".v1"
         (store.getKey(alias,null) as? SecretKey)?.let { return it }
         if(!create)return null
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").run {
@@ -51,7 +51,12 @@ internal class TmdbSettings(context:Context){
         }
     }catch(_:Exception){null}
     fun save(value:String):Boolean {
-        if(!Tmdb.validCredential(value))return false
+        val valid=when(provider){
+            "omdb"->value.matches(Regex("[a-zA-Z0-9]{6,32}"))
+            "ratings"->value.matches(Regex("github_pat_[A-Za-z0-9_]{40,245}"))
+            else->Tmdb.validCredential(value)
+        }
+        if(!valid)return false
         return try{
             val cipher=Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE,secret(true))
@@ -155,7 +160,7 @@ internal object Tmdb {
             "append_to_response" to if(type=="movie")"credits,release_dates,images,external_ids" else "credits,content_ratings,images,external_ids",
             "include_image_language" to lang.substringBefore('-')+",null,en"))
         val episode=if(type=="tv" && q.season!=null && q.episode!=null)
-            request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits")) else null
+            request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits,external_ids")) else null
         val credit=(episode ?: d).optJSONObject("credits") ?: JSONObject()
         val cast=credit.items("cast").take(5).map { it.str("name") }.filter(String::isNotBlank)
         val director=credit.items("crew").filter { it.str("job")=="Director" }.map { it.str("name") }.distinct()
@@ -173,7 +178,7 @@ internal object Tmdb {
             image(logo?.str("file_path").orEmpty(),"w500"),d.items("genres").joinToString(", "){it.str("name")},
             d.str(if(type=="movie")"release_date" else "first_air_date").take(4),
             d.items("production_countries").joinToString(", "){it.str("iso_3166_1")},credits,age,
-            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type,if(episode==null)d.optJSONObject("external_ids")?.str("imdb_id") else null)
+            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type,if(q.episode!=null && episode==null)null else (episode ?: d).optJSONObject("external_ids")?.str("imdb_id"))
     }
     fun allowsGuideField(context:Context,group:ChannelGroup?,field:Int):Boolean {
         val (list,station)=group?.preferred?.guideStation() ?: return false

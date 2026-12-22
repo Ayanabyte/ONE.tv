@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal data class Advisory(val icon:String,val label:String,val severity:Int?=null,val conflict:Boolean=false)
+internal data class CatalogMatch(val levels:List<Advisory> = emptyList(),val id:String="",val poster:String="",val fanart:String="",val age:String="")
 internal object Ratings {
     private const val V1="a81541f0b3b0b3611f577c10bd360c76c75d4fa044849d4b23587b12e6f644f6"
     private fun file(c:Context)=File(c.noBackupFilesDir,"ratings-v1.sqlite")
@@ -55,8 +56,8 @@ internal object Ratings {
         }
         return items.values.filter { full || it.severity!=0 }.sortedByDescending { it.severity ?: 1 }
     }
-    // Only the known v1 payload is opened. Do not execute SQL from arbitrary uploads.
-    fun install(c:Context,input:InputStream){
+    // QR accepts pinned databases only. Sync obtains its digest from the private release.
+    @Synchronized fun install(c:Context,input:InputStream,expected:String?=null){
         val dest=file(c)
         val tmp=File.createTempFile("ratings-", ".tmp",c.noBackupFilesDir)
         try {
@@ -76,18 +77,26 @@ internal object Ratings {
                     }
                 }
             }
-            require(digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==V1)
+            val actual=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+            require(if(expected!=null)actual==expected else actual==V1 || actual=="85d77b6ced1c2e2716bb1edd75f74a16a7cba2d974b97efec009571292ef5bdb")
+            SQLiteDatabase.openDatabase(tmp.path,null,SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { db ->
+                if(actual!=V1)require(db.version==2)
+                db.rawQuery("PRAGMA quick_check",null).use { require(it.moveToFirst() && it.getString(0)=="ok") }
+            }
             check(tmp.renameTo(dest))
+            c.getSharedPreferences("ratings_sync",Context.MODE_PRIVATE).edit().putString("digest",actual)
+                .remove("next").putString("status","Base instalada").apply()
         }finally{tmp.delete()}
     }
 
-    suspend fun lookup(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):List<Advisory> = withContext(Dispatchers.IO){
-        if(!installed(c))return@withContext emptyList()
-        val q=Tmdb.query(show) ?: return@withContext emptyList()
-        // v1 contains series-wide ratings only. Avoid treating them as episode-specific.
-        if(q.episode!=null || show.episode.isNotBlank())return@withContext emptyList()
+    suspend fun lookup(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):List<Advisory> = resolve(c,show,tmdb,trakt).levels
+    suspend fun resolve(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):CatalogMatch = withContext(Dispatchers.IO){
+        val q=Tmdb.query(show) ?: return@withContext CatalogMatch()
+        if(q.episode==null && show.episode.isNotBlank())return@withContext CatalogMatch()
         val ids=listOfNotNull(tmdb?.imdbId,trakt?.metadata?.imdbId).filter { it.matches(Regex("tt[0-9]+")) }.distinct()
-        if(ids.size>1)return@withContext emptyList()
+        if(ids.size>1 || (q.episode!=null && ids.isEmpty()))return@withContext CatalogMatch()
+        val fallback=CatalogMatch(id=ids.singleOrNull().orEmpty())
+        if(!installed(c))return@withContext fallback
         try {
             SQLiteDatabase.openDatabase(file(c).path,null,SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { db ->
                 fun unique(sql:String,vararg args:String)=db.rawQuery(sql,args).use {
@@ -100,7 +109,7 @@ internal object Ratings {
                     val title=Tmdb.normalize(q.title)
                     unique("SELECT imdb_id FROM titles WHERE release_year=? AND kind IN "+type+" AND (normalized_title=? OR normalized_original=?) UNION SELECT t.imdb_id FROM aliases a JOIN titles t ON t.imdb_id=a.imdb_id WHERE a.normalized_alias=? AND t.release_year=? AND t.kind IN "+type+" LIMIT 2",q.year,title,title,title,q.year)
                 }else null
-                if(id==null)return@use emptyList<Advisory>()
+                if(id==null)return@use fallback
                 val result=categories.toMutableMap()
                 db.rawQuery("SELECT category,severity,conflict FROM ratings WHERE imdb_id=?",arrayOf(id)).use { rows ->
                     while(rows.moveToNext()){
@@ -109,8 +118,14 @@ internal object Ratings {
                         result[k]=a.copy(severity=rows.getInt(1),conflict=rows.getInt(2)!=0)
                     }
                 }
-                if(result.values.any { it.severity!=null })result.values.toList() else emptyList()
+                val levels=if(result.values.any { it.severity!=null })result.values.toList() else emptyList()
+                if(db.version<2)return@use CatalogMatch(levels,id)
+                val age=unique("SELECT DISTINCT rating FROM certificates WHERE imdb_id=? AND note='' AND rating IN ('0','7','12','16','18','TP','X','A') LIMIT 2",id).orEmpty()
+                val art=db.rawQuery("SELECT poster,fanart FROM artwork WHERE imdb_id=?",arrayOf(id)).use {
+                    if(it.moveToFirst())it.getString(0).orEmpty() to it.getString(1).orEmpty() else "" to ""
+                }
+                CatalogMatch(levels,id,art.first,art.second,if(age=="A")"TP" else age)
             }
-        }catch(_:android.database.SQLException){emptyList()}
+        }catch(_:android.database.SQLException){fallback}
     }
 }

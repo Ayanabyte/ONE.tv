@@ -65,10 +65,10 @@ final class Transfer implements Closeable {
      if(header.equals("x-one: upload"))valid=true;
     }
     boolean success=false;
-    String body=ratings!=null?"<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}button,input{font-size:16px;margin:12px 0}</style><h2>ONE.tv · Clasificaciones</h2>Selecciona OneTV-Ratings-v1.zip sin descomprimir.<br><input type=file id=f accept='.zip'><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{if(!f.files.length)return;b.disabled=true;m.textContent='Importando…';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:f.files[0]});m.textContent=await r.text()}catch(e){m.textContent='Comprueba la conexión y el televisor'}b.disabled=false}</script>":"<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+SourceLabels.names[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;m.textContent='Importando. Puedes esperar mientras el televisor descarga y comprueba la guía.';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='No hay respuesta del televisor. Si cerraste el QR, abre uno nuevo. Comprueba en la TV si la fuente se guardó antes de repetir.'}b.disabled=false}</script>";
+    String body=ratings!=null?"<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}button,input{font-size:16px;margin:12px 0}</style><h2>ONE.tv · Clasificaciones</h2>Selecciona OneTV-Ratings (ZIP original v1 o v2) sin descomprimir.<br><input type=file id=f accept='.zip'><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{if(!f.files.length)return;b.disabled=true;m.textContent='Importando…';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:f.files[0]});m.textContent=await r.text()}catch(e){m.textContent='Comprueba la conexión y el televisor'}b.disabled=false}</script>":"<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,textarea,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style><h2>One.tv · "+SourceLabels.names[k]+"</h2>Solo en una red privada de confianza. HTTP sin cifrar.<input id=n placeholder=Nombre maxlength=80><input type=password id=u placeholder=URL autocomplete=off><textarea id=t placeholder='Pegar contenido'></textarea><input type=file id=f><button id=b>Importar</button><p id=m></p><script>b.onclick=async()=>{b.disabled=true;m.textContent='Importando. Puedes esperar mientras el televisor descarga y comprueba la guía.';try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'upload'},body:new Blob([encodeURIComponent(n.value)+'\\n'+(u.value?'url':'data')+'\\n',u.value||f.files[0]||t.value])});m.textContent=await r.text();if(m.textContent.startsWith('Importada')){u.value=t.value='';return}}catch(e){m.textContent='No hay respuesta del televisor. Si cerraste el QR, abre uno nuevo. Comprueba en la TV si la fuente se guardó antes de repetir.'}b.disabled=false}</script>";
     if(req[0].equals("POST")&&valid){
      body=size>(64<<20)?"El archivo supera el límite de 64 MB.":"No se pudo importar. Comprueba la URL y que devuelva un XMLTV válido si estás importando un EPG.";
-     if(ratings!=null)body="Usa OneTV-Ratings-v1.zip original y comprueba el espacio disponible.";
+     if(ratings!=null)body="Usa OneTV-Ratings (ZIP original v1 o v2) y comprueba el espacio disponible.";
      if(size>0&&size<=(64<<20)){
       File tmp=File.createTempFile("qr-","tmp",db.ctx.getCacheDir());
       try{
@@ -106,7 +106,8 @@ final class Transfer implements Closeable {
  }
  // One-shot credential transfer: no temporary file or URL query containing the key.
  String serveCredential(){return serveCredential(false);}
- String serveCredential(boolean trakt){
+ String serveCredential(boolean trakt){return serveCredential(trakt,false);}
+ String serveCredential(boolean trakt,boolean omdb){
   while(!closed){
    long remaining=expiresAt-System.nanoTime();
    if(remaining<=0)break;
@@ -127,7 +128,7 @@ final class Transfer implements Closeable {
     if(!ended)continue;
     String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
       "<style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style>"+
-      "<h2>ONE.tv · "+(trakt?"Trakt.tv":"TMDB")+"</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma en el televisor.</p>"+
+      "<h2>ONE.tv · "+(omdb?"OMDb":trakt?"Trakt.tv":"TMDB")+"</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma en el televisor.</p>"+
       "<input type=password id=k placeholder='"+(trakt?"Client ID":"Clave API o token")+"' autocomplete=off maxlength=512><button id=b>Enviar</button><p id=m></p>"+
       "<script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'credential'},body:k.value.trim()});m.textContent=await r.text();k.value=''}catch(e){m.textContent='Sin respuesta. Comprueba el televisor.'}b.disabled=false}</script>";
     String credential=null;
@@ -135,7 +136,7 @@ final class Transfer implements Closeable {
      byte[] bytes=new byte[size];new DataInputStream(in).readFully(bytes);
      String value=new String(bytes,StandardCharsets.UTF_8).trim();
      Arrays.fill(bytes,(byte)0);
-     if(value.matches("[A-Za-z0-9._~-]{32,512}") && !closed && System.nanoTime()<expiresAt){
+     if(value.matches(omdb?"[A-Za-z0-9]{6,32}":"[A-Za-z0-9._~-]{32,512}") && !closed && System.nanoTime()<expiresAt){
       credential=value;body="Recibida. Confirma en el televisor.";
      }else body="Formato incorrecto.";
     }else if(!req[0].equals("GET"))continue;

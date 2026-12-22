@@ -38,6 +38,9 @@ internal class SettingsHost(
     private var form by mutableStateOf<Form?>(null)
     private val tmdb by lazy { TmdbSettings(host) }
     private val trakt by lazy { TraktSettings(host) }
+    private val omdb by lazy { TmdbSettings(host,"omdb") }
+    private val ratingsKey by lazy { TmdbSettings(host,"ratings") }
+    private var qrOmdb by mutableStateOf(false)
     private var qrRatings by mutableStateOf(false)
     private var qrTrakt by mutableStateOf(false)
     private var traktCode by mutableStateOf<TraktDeviceCode?>(null)
@@ -82,15 +85,15 @@ internal class SettingsHost(
                 }
                 form?.let { EditSheet(it){form=null} }
                 tmdbQr?.let { qr ->
-                    Sheet(if(qrRatings)"Importar OneTV-Ratings" else if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
-                        Label(if(qrRatings)"Escanea y envía OneTV-Ratings-v1.zip sin descomprimir. Red privada, HTTP sin cifrar. 5 minutos." else if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
+                    Sheet(if(qrOmdb)"Clave de OMDb" else if(qrRatings)"Importar OneTV-Ratings" else if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
+                        Label(if(qrRatings)"Escanea y envía el ZIP de OneTV-Ratings sin descomprimir. Red privada, HTTP sin cifrar. 5 minutos." else if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
                         Image(qr.asImageBitmap(),"QR de configuración",Modifier.size(250.dp).align(Alignment.CenterHorizontally))
                         Target(Modifier.fillMaxWidth().height(44.dp),::closeTmdbQr){ink,_->Label("Cancelar",16,ink)}
                     }
                 }
-                if(tmdbPending!=null)Sheet(if(qrTrakt)"Client ID de Trakt recibido" else "Clave TMDB recibida",{tmdbPending=null}){
+                if(tmdbPending!=null)Sheet(if(qrOmdb)"Clave de OMDb recibida" else if(qrTrakt)"Client ID de Trakt recibido" else "Clave TMDB recibida",{tmdbPending=null}){
                     Label(if(qrTrakt)"¿Guardar el identificador de Trakt recibido?" else "¿Guardar la clave recibida desde el móvil?",16,Paper)
-                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { if(qrTrakt)saveTraktId(it) else saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
+                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { if(qrOmdb){toast(if(omdb.save(it))"OMDb guardado" else "Clave no válida");refresh()}else if(qrTrakt)saveTraktId(it) else saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
                     Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending=null}){ink,_->Label("Cancelar",16,ink)}
                 }
                 traktCode?.let { device ->
@@ -170,9 +173,19 @@ internal class SettingsHost(
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},
                 link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
-                link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings v1 activo" else "Avisos XMLTV · Importar por QR"){
+                link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()},
+                link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings activo" else "Avisos XMLTV · Importar por QR"){
                     page("Clasificaciones y niveles",listOf(
-                        Option("Importar por QR",if(Ratings.installed(host))"Base v1 instalada" else "OneTV-Ratings-v1.zip"){startTmdbQr(ratings=true)},
+                        Option("Token de GitHub",if(ratingsKey.hasKey)"Guardado" else "OneTV-Ratings · Contents: Read-only"){
+                            form=Form("Token de acceso específico",listOf("github_pat_…"),setOf(0)){values->
+                                if(!ratingsKey.save(values.first().trim()))"Usa un token específico de solo lectura"
+                                else {refresh();updateRatings();null}
+                            }
+                        },
+                        Option("Actualizar ahora",OnlineRatings.status(host)){updateRatings()},
+                        Option("Actualizar cada 23 h",checked=OnlineRatings.automatic(host)){OnlineRatings.toggle(host);refresh()},
+                        Option("Eliminar token"){ratingsKey.remove();refresh()},
+                        Option("Importar ZIP por QR","OneTV-Ratings v1 o v2"){startTmdbQr(ratings=true)},
                         Option("Volver"){backPanel()}
                     ),message="Los niveles van de 0 a 3. Sin datos indica intensidad desconocida. La base local se consulta por programa, sin aplicar niveles de serie a capítulos.")
                 },
@@ -182,6 +195,27 @@ internal class SettingsHost(
                 host.startActivity(Intent(host,UpdateActivity::class.java))
             })
         })
+    }
+    private fun updateRatings(){
+        scope.launch { toast("Comprobando OneTV-Ratings…");toast(OnlineRatings.sync(host));refresh() }
+    }
+    private fun omdbPage(){
+        page("OMDb",listOf(
+            Option("Activar OMDb",if(omdb.hasKey)"Clave guardada" else "Sin configurar",checked=omdb.enabled){
+                if(omdb.hasKey){omdb.set("enabled",!omdb.enabled);refresh()}else toast("Añade la clave")
+            },
+            Option("Introducir clave mediante QR"){startTmdbQr(forOmdb=true)},
+            Option("Introducir clave manualmente"){
+                form=Form("Clave OMDb",listOf("Clave"),setOf(0)){v->
+                    if(omdb.save(v.first().trim())){refresh();null}else "Clave incorrecta"
+                }
+            },
+            Option("Comprobar conexión"){scope.launch {
+                toast(if(OnlineRatings.fetch(host,"tt0111161",true)=="OK")"OMDb conectado" else "Revisa clave, cuota y red")
+            }},
+            Option("Eliminar clave"){omdb.remove();refresh()},
+            Option("Volver"){backPanel()}
+        ),message="Datos de OMDb · CC BY-NC 4.0 · www.omdbapi.com. Puntuaciones disponibles por ID de IMDb, en caché 23 h.")
     }
     private fun tmdbCredits(){
         page("Créditos",listOf(
@@ -240,8 +274,8 @@ internal class SettingsHost(
         tmdbTransfer?.close();tmdbTransfer=null
         tmdbQrJob?.cancel();tmdbQrJob=null;tmdbQr=null
     }
-    private fun startTmdbQr(forTrakt:Boolean=false,ratings:Boolean=false){
-        closeTmdbQr();qrTrakt=forTrakt;qrRatings=ratings
+    private fun startTmdbQr(forTrakt:Boolean=false,ratings:Boolean=false,forOmdb:Boolean=false){
+        closeTmdbQr();qrTrakt=forTrakt;qrRatings=ratings;qrOmdb=forOmdb
         tmdbQrJob=scope.launch {
             try{
                 withContext(Dispatchers.IO){
@@ -254,13 +288,13 @@ internal class SettingsHost(
                             server.serve(Catalog.open(host),0,{imported=true}){input->Ratings.install(host,input)}
                             withContext(Dispatchers.Main){
                                 if(tmdbTransfer===server){
-                                    toast(if(imported)"OneTV-Ratings v1 instalado" else "Sesión finalizada")
+                                    toast(if(imported)"OneTV-Ratings instalado" else "Sesión finalizada")
                                     refresh()
                                 }
                             }
                             return@withContext
                         }
-                        val value=server.serveCredential(forTrakt)
+                        val value=server.serveCredential(forTrakt,forOmdb)
                         withContext(Dispatchers.Main){
                             if(tmdbTransfer===server){tmdbQr=null;tmdbTransfer=null;tmdbPending=value}
                         }

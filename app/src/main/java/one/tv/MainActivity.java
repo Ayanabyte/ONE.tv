@@ -561,6 +561,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        OnlineRatings.schedule(this);
         resumed = true;
         if (intro != null) {
             resumeIntro();

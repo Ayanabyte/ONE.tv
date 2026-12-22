@@ -420,18 +420,27 @@ internal class FullGuide(
             }
         }
         val (tmdbInfo,traktInfo)=metadata
-        val levels by key(baseSelected,metadata,cacheRevision){
-            produceState<List<Advisory>>(emptyList()){
+        val match by key(baseSelected,metadata,cacheRevision){
+            produceState(CatalogMatch()){
                 if(baseSelected!=null && !isDenseGuide(currentProgrammes)){
                     delay(120)
-                    value=Ratings.lookup(context,baseSelected,tmdbInfo,traktInfo)
+                    value=Ratings.resolve(context,baseSelected,tmdbInfo,traktInfo)
+                }
+            }
+        }
+        val levels=match.levels
+        val scores by key(match.id){
+            produceState(""){
+                if(match.id.isNotBlank()){
+                    delay(600)
+                    value=OnlineRatings.fetch(context,match.id)
                 }
             }
         }
         val allowDescription=Tmdb.allowsGuideField(context,selectedGroup,1)
-        val selected=baseSelected?.let { Trakt.enrich(context,Tmdb.enrich(context,it,tmdbInfo,allowDescription),traktInfo,allowDescription) }
+        val selected=baseSelected?.let { Trakt.enrich(context,Tmdb.enrich(context,it,tmdbInfo,allowDescription),traktInfo,allowDescription) }?.let { it.copy(providerScores=scores,age=it.age.ifBlank { match.age }) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
-        val image by key(selected,selectedGroup,landscape,cacheRevision,metadata){
+        val image by key(baseSelected,selectedGroup,landscape,cacheRevision,metadata,match.poster,match.fanart){
             produceState<Artwork?>(null){
             value=null
             val urls=selected?.let { listOf(it.image)+it.imageAlternatives }.orEmpty()
@@ -466,6 +475,10 @@ internal class FullGuide(
                         else -> null
                     }
                     if(bitmap!=null){value=Artwork(bitmap,true);break}
+                }
+                if(value==null && allowed && ArtworkPriority.fallback(context)){
+                    val url=if(landscape)match.fanart else match.poster
+                    if(url.isNotBlank())ImageStore.load(context,listOf(url),cache,landscape=landscape)?.let { value=Artwork(it,true) }
                 }
                 if(value==null && prefs.getBoolean("fallback",true)){
                     value=when(val broadcast=selectedGroup?.preferred){
@@ -670,6 +683,7 @@ internal class FullGuide(
             Label(metadata,13,Muted)
             Score(show.score)
         }
+        if(show.providerScores.isNotBlank())Label(show.providerScores,12,Muted,false,if(full)2 else 1)
         Metadata(show,full,levels)
         if(show.description.isNotBlank())Label(show.description,if(full)16 else 14,Muted,false,if(full)Int.MAX_VALUE else 2)
         if(full && show.credits.isNotBlank())Label(show.credits,14,Muted,false,6)

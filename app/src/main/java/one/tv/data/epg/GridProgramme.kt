@@ -18,7 +18,8 @@ internal data class GridProgramme(
     val country: String = "",
     val credits: String = "",
     val descriptors: String = "",
-    val imageAlternatives: List<String> = emptyList()
+    val imageAlternatives: List<String> = emptyList(),
+    val providerScores: String = ""
 )
 
 internal fun Broadcast.guideStation(): Pair<String,Array<String>> = when(this){
