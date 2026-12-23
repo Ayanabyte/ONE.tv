@@ -44,13 +44,19 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
         }
         viewModelScope.launch {
             GuideRowsCache.revision.collectLatest {
-                runCatching {
-                    repo.io { rows("SELECT MIN(a),MAX(b) FROM shows").firstOrNull() }
-                }.getOrNull()?.let { dates ->
+                // A background import may invalidate several times during a single load.
+                // Finish displaying the visible rows before re-reading them.
+                load?.join()
+                refresh()
+                val dates=try {
+                    withContext(Dispatchers.IO) {
+                        repo.store.rows("SELECT MIN(a),MAX(b) FROM shows").firstOrNull()
+                    }
+                }catch(_:android.database.SQLException){ null }
+                dates?.let {
                     earliest=dates[0].toLongOrNull() ?: 0L
                     limit=dates[1].toLongOrNull() ?: current.value.now+1
                 }
-                refresh()
             }
         }
     }
@@ -62,7 +68,7 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
         current.value=s.copy(channels=groups,first=first,focus=index,live=live,revision=s.revision+1,rows=emptyMap())
         refresh()
     }
-    private fun refresh(){
+    private fun refresh(reuseVisible:Boolean=false){
         load?.cancel()
         val s=current.value
         load=viewModelScope.launch {
@@ -70,7 +76,7 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
             val result=mutableMapOf<String,List<GridProgramme>>()
             for(g in ordered){
                 try {
-                    val list=repo.io {
+                    val list=s.rows[g.key]?.takeIf { reuseVisible } ?: repo.readGuide {
                         g.broadcasts.firstNotNullOfOrNull {
                             val (id,ch)=it.guideStation()
                             guideResolver().grid(id,ch,s.start-D.interval,s.start+D.window+D.interval,true)
@@ -91,7 +97,7 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
         val i=(s.focus+step).coerceIn(0,s.channels.lastIndex)
         val f=s.first.coerceIn(maxOf(0,i-D.rows+1),i)
         current.value=s.copy(first=f,focus=i)
-        if(f!=s.first)refresh()
+        if(f!=s.first)refresh(reuseVisible=load?.isActive!=true)
     }
     fun horizontal(step:Int){
         val s=current.value

@@ -46,7 +46,7 @@ internal object CinemaRatings {
     fun level(n:Int?)=levels.getOrNull(n ?: -1) ?: levels.last()
     fun age(raw:String)=raw.lowercase().replace("+","").trim().let { if(it=="inf")"infantil" else it }
     fun group(items:List<Advisory>):List<Pair<Tag,Level>>{
-        val by=items.groupBy { when(it.icon){
+        val by=items.filterNot { it.severity==0 }.groupBy { when(it.icon){
             "desnudez"->"sexo"
             "alcohol","tabaco"->"drogas"
             "apuestas"->"conductas-imitables"
@@ -111,29 +111,29 @@ internal val CinemaIcons=staticCompositionLocalOf<Map<String,Bitmap>> { emptyMap
     val key=CinemaRatings.age(age)
     val rating=CinemaRatings.ages[key]
     val tags=CinemaRatings.group(advisories)
-    val frame=Modifier.fillMaxHeight().background(Color.White).border(1.5.dp,D.navy)
+    val frame=Modifier.fillMaxHeight().background(D.card).border(2.px,D.cardBorder)
     Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(10.px)){
         if(rating!=null)Column(frame.width(348.px).padding(2.px)){
             Row(Modifier.weight(1f)){
                 Symbol("edad-"+key,key.uppercase(),Modifier.width(58.px).fillMaxHeight(),rating.color)
                 Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.SpaceEvenly){
-                    CinemaFit(rating.name,17,Modifier.fillMaxWidth().background(rating.color),D.navy)
-                    CinemaFit(rating.phrase,12,Modifier.fillMaxWidth(),D.navy)
+                    CinemaFit(rating.name,17,Modifier.fillMaxWidth(),rating.color)
+                    CinemaFit(rating.phrase,12,Modifier.fillMaxWidth(),Color.White)
                 }
             }
-            CinemaFit(rating.foot,11,Modifier.fillMaxWidth(),D.navy,false)
+            CinemaFit(rating.foot,11,Modifier.fillMaxWidth(),D.description,false)
         }
         for((tag,lvl) in tags)Row(frame.weight(1f).padding(2.px),verticalAlignment=Alignment.CenterVertically){
             Symbol(tag.file,tag.name.take(1),Modifier.size(60.px).background(tag.color),D.navy)
-            Spacer(Modifier.width(2.px).fillMaxHeight().background(D.navy))
+            Spacer(Modifier.width(2.px).fillMaxHeight().background(D.cardBorder))
             Column(Modifier.weight(1f).padding(horizontal=5.px).fillMaxHeight(),verticalArrangement=Arrangement.SpaceEvenly){
                 CinemaFit(tag.name,19,Modifier.fillMaxWidth(),tag.color)
                 Row(Modifier.fillMaxWidth().height(24.px),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.px)){
                     Symbol("intensidad-"+lvl.key,lvl.key.uppercase(),Modifier.size(23.px).background(lvl.color),Color.White)
-                    CinemaFit(lvl.name,15,Modifier.weight(1.5f),lvl.color)
+                    CinemaFit(lvl.name,15,Modifier.weight(1.5f),if(lvl.key=="sd")D.description else lvl.color)
                     repeat(D.segments){ index->
                         Box(Modifier.weight(.42f).height(13.px).then(if(index<lvl.count)Modifier.background(lvl.color)
-                            else Modifier.background(Color.White).border(1.px,D.outline)))
+                            else Modifier.border(1.px,D.cardBorder)))
                     }
                 }
             }

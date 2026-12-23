@@ -84,7 +84,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
         val initial=base.copy(image="",imageAlternatives=emptyList())
         value=CinemaDetail(initial,Ratings.combine(base.descriptors,emptyList(),true))
         try {
-            val posters=repo.io {
+            val posters=repo.readGuide {
                 group.broadcasts.firstNotNullOfOrNull {
                     val (list,ch)=it.guideStation()
                     guideResolver().grid(list,ch,base.start,base.end,false)
@@ -156,7 +156,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
         if(p.description.isNotBlank())CinemaText(p.description,D.synopsis,D.description,lines=3)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.px)){
             CinemaText(D.time(p.start)+" – "+D.time(p.end),D.meta,D.amber,bold=true)
-            Box(Modifier.size(D.progress.px,D.progressH.px).background(D.normal)){
+            Box(Modifier.size(D.progress.px,D.progressH.px).background(D.progressTrack)){
                 val fraction=((now-p.start).toFloat()/(p.end-p.start).coerceAtLeast(1)).coerceIn(0f,1f)
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(D.cyan))
             }

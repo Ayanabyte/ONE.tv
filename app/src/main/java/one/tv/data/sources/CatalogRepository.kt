@@ -17,6 +17,9 @@ internal class CatalogRepository(context:Context):MediaRepository {
     private val serial=Catalog.worker.asCoroutineDispatcher()
     suspend fun <T> io(action:Catalog.()->T):T=withContext(serial){store.action()}
 
+    // EPG reads must not queue behind playlist downloads on Catalog.worker.
+    suspend fun <T> readGuide(action:Catalog.()->T):T=withContext(guideReader){ store.action() }
+
     suspend fun sources(kind:Int)=io {
         rows("SELECT id,name,url,status,stamp,embedded FROM sources WHERE k=? ORDER BY id",kind.toString())
             .map { Source(it[0],it[1],it[2],it[3],it[4].toLongOrNull()?:0,it[5]) }

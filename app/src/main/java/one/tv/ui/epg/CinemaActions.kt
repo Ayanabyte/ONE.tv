@@ -64,7 +64,7 @@ internal suspend fun cinemaAction(context:Context,repo:CatalogRepository,g:Chann
         return
     }
     val replay=try {
-        repo.io {
+        repo.readGuide {
             g.broadcasts.filterIsInstance<Broadcast.Internet>().firstNotNullOfOrNull {
                 val e=it.entry
                 val row=rows("SELECT template,days FROM cinema_archive WHERE s=? AND id=?",e.source,e.channel.id)

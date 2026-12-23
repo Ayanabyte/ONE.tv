@@ -37,6 +37,9 @@ class CinemaGuideTest {
         assertEquals(listOf(3,0),levels("violencia:3|lenguaje"))
         assertEquals("sd",CinemaRatings.level(null).key)
         assertEquals("0",CinemaRatings.level(0).key)
+        assertEquals(listOf(2,1,1),levels("violencia:2|sexo:0|miedo:1|lenguaje:1|drogas:0"))
+        assertTrue(levels("sexo:0|drogas:0").isEmpty())
+        assertEquals(listOf(0),levels("sexo:0|desnudez"))
         assertEquals(3,D.segments)
         assertEquals(20,CinemaRatings.files.distinct().size)
     }
@@ -47,6 +50,20 @@ class CinemaGuideTest {
         assertEquals("La noche temática",s.copy(focus=1,cursor=s.start+3*D.interval).selected?.title)
         assertNull(D.span(s.selected!!.copy(end=s.start),s.start))
         assertNull(D.span(s.selected!!.copy(start=s.start+D.window,end=s.start+D.window+60000),s.start))
+    }
+    @Test fun guideReadsWhileImportWorkerIsBusy()=kotlinx.coroutines.runBlocking {
+        val repo=CatalogRepository(org.robolectric.RuntimeEnvironment.getApplication())
+        val release=java.util.concurrent.CountDownLatch(1)
+        val ready=java.util.concurrent.CountDownLatch(1)
+        val work=Catalog.worker.submit(Runnable { ready.countDown(); release.await(20,java.util.concurrent.TimeUnit.SECONDS) })
+        try {
+            assertTrue(ready.await(5,java.util.concurrent.TimeUnit.SECONDS))
+            val title=kotlinx.coroutines.withTimeout(10000L){
+                repo.readGuide { rows("SELECT 'Origen'").first()[0] }
+            }
+            assertEquals("Origen",title)
+            assertFalse(work.isDone)
+        }finally{ release.countDown() }
     }
     @Test fun replayIsBounded(){
         val p=cinemaSample().selected!!
