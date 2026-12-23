@@ -65,6 +65,12 @@ class CinemaGuideTest {
             assertFalse(work.isDone)
         }finally{ release.countDown() }
     }
+    @Test fun thumbnailWidthRequiresDecodedArtwork(){
+        assertEquals(0f,cinemaThumbnailWidth(800f,0,0),0f)
+        assertEquals(0f,cinemaThumbnailWidth(399f,640,360),0f)
+        assertEquals(D.rowH*16f/9f,cinemaThumbnailWidth(500f,640,360),.001f)
+        assertEquals(D.rowH*2f/3f,cinemaThumbnailWidth(500f,200,300),.001f)
+    }
     @Test fun replayIsBounded(){
         val p=cinemaSample().selected!!
         val url="https://example.org/{utc}/{duration}"

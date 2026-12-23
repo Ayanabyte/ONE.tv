@@ -169,7 +169,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
     }
 }
 
-@Composable internal fun CinemaScreen(s:CinemaState,info:CinemaDetail?,logos:ChannelLogos,
+@Composable internal fun CinemaScreen(s:CinemaState,info:CinemaDetail?,logos:ChannelLogos,repo:CatalogRepository?=null,
     video:@Composable BoxScope.()->Unit){
     BoxWithConstraints(Modifier.fillMaxSize()){
         val scale=minOf(constraints.maxWidth/960f,constraints.maxHeight/540f)
@@ -200,7 +200,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                     CinemaLabels(info.show.age,info.warnings)
                 }
                 Box(Modifier.offset(D.margin.px,D.grid.px)){
-                    CinemaTimeline(s,logos)
+                    CinemaTimeline(s,logos,repo)
                 }
             }
         }
@@ -275,7 +275,7 @@ internal class CinemaGuide(private val context:android.content.Context,private v
         val info=Details(s,repo)
         SideEffect { detail=info }
         CinemaResources {
-            CinemaScreen(s,info,logos){
+            CinemaScreen(s,info,logos,repo){
                 var last by remember { mutableStateOf<Rect?>(null) }
                 Box(Modifier.fillMaxSize().onGloballyPositioned {
                     val origin=it.positionInWindow()

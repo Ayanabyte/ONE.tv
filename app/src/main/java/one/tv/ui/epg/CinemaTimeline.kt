@@ -14,6 +14,9 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.*
+import android.graphics.Bitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
 import one.tv.data.logos.*
@@ -39,7 +42,7 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
     }
 }
 
-@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos){
+@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos,repo:CatalogRepository?=null){
     val nowX=D.x(s.now,s.start)
     val context=LocalContext.current
     val bold=remember { context.resources.getFont(R.font.inter_700) }
@@ -75,7 +78,11 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                         val focused=if(active)s.selected else null
                         for(p in programmes)key(g.key,p.start,p.end){
                             val span=D.span(p,s.start)
-                            if(span!=null)CinemaBlock(p,span.first,span.second,nowX.coerceIn(span.first-8,span.second+8),p==focused,s.now>=p.end,bold,normal)
+                            if(span!=null){
+                                val image=if(span.second-span.first>=D.thumbAt)CinemaThumbnail(p,g,repo,s.revision) else null
+                                CinemaBlock(p,span.first,span.second,nowX.coerceIn(span.first-8,span.second+8),
+                                    p==focused,s.now>=p.end,bold,normal,bitmap=image)
+                            }
                         }
                         if(programmes.isEmpty() || (active && focused==null)){
                             val a=if(programmes.isEmpty())s.start else programmes.filter { it.end<=s.cursor }.maxOfOrNull { it.end } ?: s.start
@@ -103,11 +110,10 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
     }
 }
 
-@Composable private fun CinemaBlock(p:GridProgramme,l:Float,r:Float,nowX:Float,selected:Boolean,ended:Boolean,
-    bold:Typeface,normal:Typeface,empty:Boolean=false){
+@Composable internal fun CinemaBlock(p:GridProgramme,l:Float,r:Float,nowX:Float,selected:Boolean,ended:Boolean,
+    bold:Typeface,normal:Typeface,empty:Boolean=false,bitmap:Bitmap?=null){
     val width=r-l
-    val hasImage=width>=D.thumbAt && !empty
-    val thumb=if(hasImage)D.rowH*16f/9 else 0f
+    val thumb=if(empty)0f else cinemaThumbnailWidth(width,bitmap?.width ?: 0,bitmap?.height ?: 0)
     val titlePaint=remember(bold){TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{typeface=bold}}
     val timePaint=remember(normal){TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{typeface=normal}}
     val clock=remember(p.start,p.end){D.time(p.start)+"–"+D.time(p.end)}
@@ -122,8 +128,8 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
         drawRect(if(selected)D.selected else D.normal)
         if(cut>0)drawRect(if(selected)D.selectedPast else D.past,size=Size(cut,size.height))
     }){
-        if(hasImage)Box(Modifier.width(thumb.px).fillMaxHeight().background(D.station)){
-            CinemaArtwork(p,true,Modifier.fillMaxSize())
+        if(bitmap!=null && thumb>0f)Box(Modifier.width(thumb.px).fillMaxHeight()){
+            Image(bitmap.asImageBitmap(),"Miniatura: "+p.title,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
             if(ended)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.65f)))
         }
         if(width>=D.textAt)Canvas(Modifier.fillMaxSize()){

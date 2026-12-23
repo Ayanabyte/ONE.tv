@@ -50,4 +50,19 @@ class CinemaScreenTest {
         ui.onNodeWithTag("cinema-descriptor-sexo").assertDoesNotExist()
         assertEquals(age,ui.onNodeWithTag("cinema-age").getUnclippedBoundsInRoot())
     }
+    @Test fun thumbnailAppearsOnlyWhenDecoded(){
+        val p=cinemaSample().selected!!
+        val bitmap=mutableStateOf<android.graphics.Bitmap?>(null)
+        val typeface=android.graphics.Typeface.DEFAULT
+        ui.setContent {
+            Box(Modifier.size(250.dp,45.dp)){
+                CinemaBlock(p,0f,500f,-10f,true,false,typeface,typeface,bitmap=bitmap.value)
+            }
+        }
+        ui.onNodeWithContentDescription("Miniatura: Origen").assertDoesNotExist()
+        ui.runOnIdle { bitmap.value=android.graphics.Bitmap.createBitmap(160,90,android.graphics.Bitmap.Config.ARGB_8888) }
+        ui.onNodeWithContentDescription("Miniatura: Origen").assertIsDisplayed()
+        ui.runOnIdle { bitmap.value=null }
+        ui.onNodeWithContentDescription("Miniatura: Origen").assertDoesNotExist()
+    }
 }
