@@ -62,7 +62,17 @@ class CinemaScreenTest {
         ui.onNodeWithContentDescription("Miniatura: Origen").assertDoesNotExist()
         ui.runOnIdle { bitmap.value=android.graphics.Bitmap.createBitmap(160,90,android.graphics.Bitmap.Config.ARGB_8888) }
         ui.onNodeWithContentDescription("Miniatura: Origen").assertIsDisplayed()
+        ui.runOnIdle { bitmap.value=android.graphics.Bitmap.createBitmap(90,160,android.graphics.Bitmap.Config.ARGB_8888) }
+        ui.onNodeWithContentDescription("Miniatura: Origen").assertDoesNotExist()
         ui.runOnIdle { bitmap.value=null }
         ui.onNodeWithContentDescription("Miniatura: Origen").assertDoesNotExist()
+    }
+    @Test fun everyAgeBadgeHasTheFullMark(){
+        val age=mutableStateOf("16")
+        ui.setContent { Box(Modifier.size(778.dp,32.dp)){ CinemaLabels(age.value,emptyList()) } }
+        for(key in CinemaRatings.ages.keys){
+            ui.runOnIdle { age.value=key }
+            ui.onNodeWithContentDescription(ageMark(key)).assertIsDisplayed()
+        }
     }
 }

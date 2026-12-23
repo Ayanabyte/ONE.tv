@@ -42,7 +42,7 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
     }
 }
 
-@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos,repo:CatalogRepository?=null){
+@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos){
     val nowX=D.x(s.now,s.start)
     val context=LocalContext.current
     val bold=remember { context.resources.getFont(R.font.inter_700) }
@@ -79,7 +79,7 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                         for(p in programmes)key(g.key,p.start,p.end){
                             val span=D.span(p,s.start)
                             if(span!=null){
-                                val image=if(span.second-span.first>=D.thumbAt)CinemaThumbnail(p,g,repo,s.revision) else null
+                                val image=if(span.second-span.first>=D.thumbAt)CinemaThumbnail(p,g,s.revision) else null
                                 CinemaBlock(p,span.first,span.second,nowX.coerceIn(span.first-8,span.second+8),
                                     p==focused,s.now>=p.end,bold,normal,bitmap=image)
                             }

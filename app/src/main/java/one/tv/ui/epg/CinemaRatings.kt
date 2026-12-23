@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -117,7 +119,7 @@ internal fun ageCaption(key:String):Pair<String,String> = when(key){
     "x" -> "CONTENIDO" to "X"
     else -> "MAYORES" to "DE $key AÑOS"
 }
-private fun ageMark(key:String)=when(key){
+internal fun ageMark(key:String)=when(key){
     "tp"->"TP"
     "0"->"0+"
     "infantil"->"INF"
@@ -141,9 +143,11 @@ private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(t
         verticalAlignment=Alignment.CenterVertically){
         if(rating!=null)Row(frame.width(D.ageCardW.px).testTag("cinema-age").padding(5.px),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.px)){
-            Box(Modifier.size(50.px).background(rating.color,RoundedCornerShape(4.px)),contentAlignment=Alignment.Center){
-                CinemaText(ageMark(key),if(key=="infantil")22 else 29,
-                    if(key in setOf("7","12","tp","0"))D.ink else Color.White,bold=true,center=true)
+            val mark=ageMark(key)
+            Box(Modifier.size(50.px).background(rating.color,RoundedCornerShape(4.px))
+                .semantics { contentDescription=mark },contentAlignment=Alignment.Center){
+                CinemaFit(mark,if(mark.length>2)24 else 29,Modifier.fillMaxWidth().padding(horizontal=3.px),
+                    if(key in setOf("7","12","tp","0"))D.ink else Color.White)
             }
             val (first,second)=ageCaption(key)
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.px)){

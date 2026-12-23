@@ -69,7 +69,14 @@ class CinemaGuideTest {
         assertEquals(0f,cinemaThumbnailWidth(800f,0,0),0f)
         assertEquals(0f,cinemaThumbnailWidth(399f,640,360),0f)
         assertEquals(D.rowH*16f/9f,cinemaThumbnailWidth(500f,640,360),.001f)
-        assertEquals(D.rowH*2f/3f,cinemaThumbnailWidth(500f,200,300),.001f)
+        assertEquals(0f,cinemaThumbnailWidth(500f,200,300),0f)
+        assertEquals(0f,cinemaThumbnailWidth(500f,300,300),0f)
+    }
+    @Test fun allAgeMarksAreComplete(){
+        val marks=mapOf("tp" to "TP","0" to "0+","infantil" to "INF","7" to "+7",
+            "12" to "+12","16" to "+16","18" to "+18","x" to "X")
+        assertEquals(CinemaRatings.ages.keys,marks.keys)
+        marks.forEach { (key,mark)->assertEquals(mark,ageMark(key)) }
     }
     @Test fun replayIsBounded(){
         val p=cinemaSample().selected!!
