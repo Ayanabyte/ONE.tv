@@ -8,6 +8,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import coil.*
@@ -102,37 +104,67 @@ internal val CinemaIcons=staticCompositionLocalOf<Map<String,Bitmap>> { emptyMap
 @Composable private fun Symbol(id:String,fallback:String,modifier:Modifier,color:Color){
     val b=CinemaIcons.current[id]
     Box(modifier,contentAlignment=Alignment.Center){
-        if(b!=null)Image(b.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+        if(b!=null)Image(b.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
         else CinemaText(fallback,14,color,bold=true)
     }
+}
+
+// Fixed widths at the guide's reference density. Even all seven advisories fit.
+internal fun ageCaption(key:String):Pair<String,String> = when(key){
+    "tp" -> "TODOS LOS" to "PÚBLICOS"
+    "0" -> "PRIMERA" to "INFANCIA"
+    "infantil" -> "PÚBLICO" to "INFANTIL"
+    "x" -> "CONTENIDO" to "X"
+    else -> "MAYORES" to "DE $key AÑOS"
+}
+private fun ageMark(key:String)=when(key){
+    "tp"->"TP"
+    "0"->"0+"
+    "infantil"->"INF"
+    "x"->"X"
+    else->"+$key"
+}
+private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(tag.file){
+    "miedo" -> "MIEDO O" to "ANGUSTIA"
+    "drogas" -> "DROGAS Y" to "SUSTANCIAS TÓXICAS"
+    "conductas-imitables" -> "CONDUCTAS" to "IMITABLES"
+    else -> tag.name to null
 }
 
 @Composable internal fun CinemaLabels(age:String,advisories:List<Advisory>){
     val key=CinemaRatings.age(age)
     val rating=CinemaRatings.ages[key]
     val tags=CinemaRatings.group(advisories)
-    val frame=Modifier.fillMaxHeight().background(D.card).border(2.px,D.cardBorder)
-    Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(10.px)){
-        if(rating!=null)Column(frame.width(348.px).padding(2.px)){
-            Row(Modifier.weight(1f)){
-                Symbol("edad-"+key,key.uppercase(),Modifier.width(58.px).fillMaxHeight(),rating.color)
-                Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.SpaceEvenly){
-                    CinemaFit(rating.name,17,Modifier.fillMaxWidth(),rating.color)
-                    CinemaFit(rating.phrase,12,Modifier.fillMaxWidth(),Color.White)
-                }
+    val shape=RoundedCornerShape(0.dp)
+    val frame=Modifier.fillMaxHeight().background(D.card,shape).border(2.px,D.cardBorder,shape)
+    Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(D.cardGap.px),
+        verticalAlignment=Alignment.CenterVertically){
+        if(rating!=null)Row(frame.width(D.ageCardW.px).testTag("cinema-age").padding(5.px),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.px)){
+            Box(Modifier.size(50.px).background(rating.color,RoundedCornerShape(4.px)),contentAlignment=Alignment.Center){
+                CinemaText(ageMark(key),if(key=="infantil")22 else 29,
+                    if(key in setOf("7","12","tp","0"))D.ink else Color.White,bold=true,center=true)
             }
-            CinemaFit(rating.foot,11,Modifier.fillMaxWidth(),D.description,false)
+            val (first,second)=ageCaption(key)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(1.px)){
+                CinemaFit(first,17,Modifier.fillMaxWidth(),Color.White)
+                CinemaFit(second,17,Modifier.fillMaxWidth(),Color.White)
+            }
         }
-        for((tag,lvl) in tags)Row(frame.weight(1f).padding(2.px),verticalAlignment=Alignment.CenterVertically){
-            Symbol(tag.file,tag.name.take(1),Modifier.size(60.px).background(tag.color),D.navy)
-            Spacer(Modifier.width(2.px).fillMaxHeight().background(D.cardBorder))
-            Column(Modifier.weight(1f).padding(horizontal=5.px).fillMaxHeight(),verticalArrangement=Arrangement.SpaceEvenly){
-                CinemaFit(tag.name,19,Modifier.fillMaxWidth(),tag.color)
-                Row(Modifier.fillMaxWidth().height(24.px),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.px)){
-                    Symbol("intensidad-"+lvl.key,lvl.key.uppercase(),Modifier.size(23.px).background(lvl.color),Color.White)
-                    CinemaFit(lvl.name,15,Modifier.weight(1.5f),if(lvl.key=="sd")D.description else lvl.color)
+        for((tag,lvl) in tags)Row(frame.width(D.descriptorCardW.px).testTag("cinema-descriptor-"+tag.file).padding(5.px),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
+            Symbol(tag.file,tag.name.take(1),Modifier.size(46.px).background(tag.color),D.navy)
+            Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.Center){
+                val (first,second)=descriptorLines(tag)
+                Column(Modifier.fillMaxWidth().height(30.px),verticalArrangement=Arrangement.Center){
+                    CinemaFit(first,if(second==null)15 else 12,Modifier.fillMaxWidth(),tag.color)
+                    if(second!=null)CinemaFit(second,12,Modifier.fillMaxWidth(),tag.color)
+                }
+                CinemaFit(if(lvl.key=="sd")lvl.name else lvl.key+" · "+lvl.name,14,
+                    Modifier.fillMaxWidth(),if(lvl.key=="sd")D.description else lvl.color)
+                Row(Modifier.fillMaxWidth().height(7.px),horizontalArrangement=Arrangement.spacedBy(3.px)){
                     repeat(D.segments){ index->
-                        Box(Modifier.weight(.42f).height(13.px).then(if(index<lvl.count)Modifier.background(lvl.color)
+                        Box(Modifier.weight(1f).fillMaxHeight().then(if(index<lvl.count)Modifier.background(lvl.color)
                             else Modifier.border(1.px,D.cardBorder)))
                     }
                 }

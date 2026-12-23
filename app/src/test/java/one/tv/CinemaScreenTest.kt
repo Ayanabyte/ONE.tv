@@ -2,6 +2,11 @@ package one.tv
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -10,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class,qualifiers="w960dp-h540dp-land-xhdpi")
 class CinemaScreenTest {
@@ -22,5 +28,26 @@ class CinemaScreenTest {
         ui.onNodeWithText("Quedan 1 h 43 min").assertIsDisplayed()
         ui.onNodeWithText("Cuatro").assertDoesNotExist()
         for(i in 1..6)ui.onNodeWithText(i.toString()).assertIsDisplayed()
+    }
+    @Test fun cardsKeepTheirWidthWhenTheNumberOfWarningsChanges(){
+        val warnings=mutableStateOf(listOf(Advisory("violencia","Violencia",2)))
+        ui.setContent {
+            Box(Modifier.size(778.dp,32.dp)){
+                CinemaLabels("7",warnings.value)
+            }
+        }
+        val age=ui.onNodeWithTag("cinema-age").getUnclippedBoundsInRoot()
+        val violence=ui.onNodeWithTag("cinema-descriptor-violencia").getUnclippedBoundsInRoot()
+        ui.runOnIdle {
+            warnings.value=CinemaRatings.tags.values.map { Advisory(it.file,it.name,1) }
+        }
+        assertEquals(age,ui.onNodeWithTag("cinema-age").getUnclippedBoundsInRoot())
+        assertEquals(violence,ui.onNodeWithTag("cinema-descriptor-violencia").getUnclippedBoundsInRoot())
+        CinemaRatings.tags.keys.forEach { id ->
+            ui.onNodeWithTag("cinema-descriptor-"+id).assertIsDisplayed()
+        }
+        ui.runOnIdle { warnings.value=listOf(Advisory("sexo","Sexo",0)) }
+        ui.onNodeWithTag("cinema-descriptor-sexo").assertDoesNotExist()
+        assertEquals(age,ui.onNodeWithTag("cinema-age").getUnclippedBoundsInRoot())
     }
 }

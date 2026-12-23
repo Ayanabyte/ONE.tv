@@ -19,6 +19,9 @@ internal object CinemaDesign {
     const val videoX=width-margin-videoW
     const val labels=320
     const val labelH=64
+    const val ageCardW=188
+    const val descriptorCardW=187
+    const val cardGap=8
     const val grid=labels+labelH+18
     const val header=44
     const val gridStart=header+2
