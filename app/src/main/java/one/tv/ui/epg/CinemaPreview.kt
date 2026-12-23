@@ -31,7 +31,7 @@ internal fun cinemaSample():CinemaState {
 }
 
 @Preview(name="ONE.tv · 22:45",widthDp=960,heightDp=540,showBackground=true,backgroundColor=0xFF000000)
-@Composable private fun CinemaPreview(){
+@Composable internal fun CinemaPreview(){
     val c=LocalContext.current
     val s=remember { cinemaSample() }
     val p=requireNotNull(s.selected)

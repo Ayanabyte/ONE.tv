@@ -56,7 +56,12 @@ internal const val cinemaChoice="Cinematográfica"
             if(urls.isEmpty())return@produceState
             val prefs=OnePreferences.sources(context)
             if(prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
-                value=ImageStore.load(context,urls,prefs.getBoolean("cache",true),landscape=wide)
+                val cache=prefs.getBoolean("cache",true)
+                for(url in urls){
+                    val bitmap=if(Trakt.imageUrl(url).isNotBlank())TraktArtwork.load(context,listOf(url),wide)
+                        else ImageStore.load(context,listOf(url),cache,landscape=wide)
+                    if(bitmap!=null){value=bitmap;break}
+                }
             }
         }
     }
@@ -103,7 +108,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                         "epg"->addAll(urls)
                         "tmdb"->if(allowed && tm.on("poster"))add(t?.poster.orEmpty())
                         "trakt"->if(allowed && k!=null){
-                            if(tr.on("season"))addAll(k.seasonPosters)
+                            if(tr.on("season") && Tmdb.query(base)?.episode!=null)addAll(k.seasonPosters)
                             if(tr.on("poster"))addAll(k.poster)
                         }
                     }

@@ -34,7 +34,12 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
             while(isActive){
                 delay(D.clockStep)
                 val now=System.currentTimeMillis()
-                current.update { it.copy(now=now) }
+                val previous=current.value
+                if(previous.cursor==previous.now){
+                    val start=if(now>=previous.start+D.window)now/D.interval*D.interval else previous.start
+                    current.value=previous.copy(now=now,cursor=now,start=start)
+                    if(start!=previous.start)refresh()
+                }else current.update { it.copy(now=now) }
             }
         }
         viewModelScope.launch {
@@ -43,7 +48,7 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
                     repo.io { rows("SELECT MIN(a),MAX(b) FROM shows").firstOrNull() }
                 }.getOrNull()?.let { dates ->
                     earliest=dates[0].toLongOrNull() ?: 0L
-                    limit=dates[1].toLongOrNull() ?: Long.MAX_VALUE
+                    limit=dates[1].toLongOrNull() ?: current.value.now+1
                 }
                 refresh()
             }

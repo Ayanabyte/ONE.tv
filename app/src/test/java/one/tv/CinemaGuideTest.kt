@@ -8,7 +8,7 @@ import org.robolectric.annotation.Config
 import one.tv.CinemaDesign as D
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[30])
+@Config(sdk=[30],application=android.app.Application::class)
 class CinemaGuideTest {
     @Test fun alignAcrossMidnight(){
         val s=cinemaSample()
@@ -39,6 +39,14 @@ class CinemaGuideTest {
         assertEquals("0",CinemaRatings.level(0).key)
         assertEquals(3,D.segments)
         assertEquals(20,CinemaRatings.files.distinct().size)
+    }
+    @Test fun movingBetweenChannelsPreservesTime(){
+        val s=cinemaSample()
+        assertEquals("Documentos TV",s.copy(focus=1).selected?.title)
+        assertEquals("Lo de Évole",s.copy(focus=5).selected?.title)
+        assertEquals("La noche temática",s.copy(focus=1,cursor=s.start+3*D.interval).selected?.title)
+        assertNull(D.span(s.selected!!.copy(end=s.start),s.start))
+        assertNull(D.span(s.selected!!.copy(start=s.start+D.window,end=s.start+D.window+60000),s.start))
     }
     @Test fun replayIsBounded(){
         val p=cinemaSample().selected!!

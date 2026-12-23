@@ -75,7 +75,7 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                         val focused=if(active)s.selected else null
                         for(p in programmes)key(g.key,p.start,p.end){
                             val span=D.span(p,s.start)
-                            if(span!=null)CinemaBlock(p,span.first,span.second,nowX,p==focused,s.now>=p.end,bold,normal)
+                            if(span!=null)CinemaBlock(p,span.first,span.second,nowX.coerceIn(span.first-8,span.second+8),p==focused,s.now>=p.end,bold,normal)
                         }
                         if(programmes.isEmpty() || (active && focused==null)){
                             val a=if(programmes.isEmpty())s.start else programmes.filter { it.end<=s.cursor }.maxOfOrNull { it.end } ?: s.start
@@ -127,7 +127,7 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
             if(ended)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.65f)))
         }
         if(width>=D.textAt)Canvas(Modifier.fillMaxSize()){
-            val scale=size.height/D.rowH
+            val scale=1.px.toPx()
             val tp=titlePaint.apply {
                 textSize=22*scale
                 color=(if(selected)D.ink else if(ended)D.faded else Color.White).toArgb()
