@@ -13,6 +13,7 @@
         <package android:name="com.tcl.tv"/>
         <intent><action android:name="android.media.tv.TvInputService"/></intent>
     </queries>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:label="One.tv" android:allowBackup="false" android:usesCleartextTraffic="true"
         android:icon="@drawable/one_icon" android:banner="@drawable/one_banner"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
@@ -55,6 +56,7 @@
             </intent-filter>
         </activity-alias>
         <activity android:name=".SourceScreen" android:process="com.tcl.tv" android:exported="false"/>
+        <receiver android:name=".CinemaReminder" android:exported="false" android:process="com.tcl.tv"/>
         <activity android:name=".StreamActivity" android:process="com.tcl.tv" android:screenOrientation="landscape" android:exported="false"/>
         <activity android:name=".UpdateActivity" android:process="com.tcl.tv"
             android:screenOrientation="landscape" android:exported="false"/>

@@ -1,0 +1,142 @@
+package one.tv
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import coil.*
+import coil.decode.SvgDecoder
+import coil.request.*
+import kotlinx.coroutines.*
+import one.tv.CinemaDesign as D
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
+
+internal object CinemaRatings {
+    data class Tag(val name:String,val color:Color,val file:String)
+    data class Age(val name:String,val color:Color,val phrase:String,val foot:String)
+    val ages=mapOf(
+        "tp" to Age("TODOS LOS PÚBLICOS",Color(0xFF00CD2E),"APTO PARA TODAS LAS EDADES","Autorizado para todos los públicos"),
+        "0" to Age("INFANTIL 0+",Color(0xFF00CD2E),"RECOMENDADA PARA LA PRIMERA INFANCIA","Especialmente recomendada para niños de 0 a 3 años"),
+        "infantil" to Age("INFANTIL",Color(0xFFFF0080),"ESPECIALMENTE RECOMENDADA PARA LA INFANCIA","Contenido apto para público infantil y familiar"),
+        "7" to Age("MAYORES DE 7 AÑOS",Color(0xFF00BDEB),"NO RECOMENDADA PARA MENORES DE 7 AÑOS","Se sugiere supervisión o acompañamiento parental"),
+        "12" to Age("MAYORES DE 12 AÑOS",Color(0xFFFFDA00),"NO RECOMENDADA PARA MENORES DE 12 AÑOS","Algunos materiales pueden no ser adecuados para menores"),
+        "16" to Age("MAYORES DE 16 AÑOS",Color(0xFFFF6200),"NO RECOMENDADA PARA MENORES DE 16 AÑOS","No recomendada para menores de 16 años por temática"),
+        "18" to Age("MAYORES DE 18 AÑOS",Color(0xFFEF0000),"NO RECOMENDADA PARA MENORES DE 18 AÑOS","Exclusivo para mayores de 18 años / Contenido adulto"),
+        "x" to Age("CONTENIDO X",Color(0xFFEF0000),"PROHIBIDA PARA MENORES DE 18 AÑOS","Contenido pornográfico o de extrema violencia")
+    )
+    val tags=listOf(
+        Tag("VIOLENCIA",Color(0xFFF05555),"violencia"),Tag("SEXO",Color(0xFFF26AA7),"sexo"),
+        Tag("MIEDO O ANGUSTIA",Color(0xFFAA83F2),"miedo"),Tag("LENGUAJE",Color(0xFFF7C451),"lenguaje"),
+        Tag("DROGAS Y SUSTANCIAS TÓXICAS",Color(0xFF8AD64B),"drogas"),
+        Tag("DISCRIMINACIÓN",Color(0xFF61A5FA),"discriminacion"),
+        Tag("CONDUCTAS IMITABLES",Color(0xFF64D6D1),"conductas-imitables")
+    ).associateBy { it.file }
+    data class Level(val name:String,val color:Color,val count:Int,val key:String)
+    val levels=listOf(Level("NINGUNO",Color(0xFF404B5D),0,"0"),Level("LEVE",Color(0xFF00B4CF),1,"1"),
+        Level("MODERADO",Color(0xFFFF9D16),2,"2"),Level("GRAVE",Color(0xFFED3048),3,"3"),
+        Level("SIN DATOS",Color(0xFF404B5D),0,"sd"))
+    fun level(n:Int?)=levels.getOrNull(n ?: -1) ?: levels.last()
+    fun age(raw:String)=raw.lowercase().replace("+","").trim().let { if(it=="inf")"infantil" else it }
+    fun group(items:List<Advisory>):List<Pair<Tag,Level>>{
+        val by=items.groupBy { when(it.icon){
+            "desnudez"->"sexo"
+            "alcohol","tabaco"->"drogas"
+            "apuestas"->"conductas-imitables"
+            else->it.icon
+        } }
+        return tags.mapNotNull { (k,t)->by[k]?.let { values->t to level(values.mapNotNull { it.severity }.maxOrNull()) } }
+    }
+    const val pinned="e10f9f6f444e650e55f84332c7ff62221a69c2e8"
+    const val root="https://cdn.jsdelivr.net/gh/Ayanabyte/OneTV-Assets@"
+    val files=ages.keys.map { "edad-$it" }+tags.keys+levels.map { "intensidad-"+it.key }
+    suspend fun version():String=withContext(Dispatchers.IO){
+        runCatching {
+            val conn=URL("https://api.github.com/repos/Ayanabyte/OneTV-Assets/commits/main").openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout=2400
+                conn.readTimeout=3000
+                conn.setRequestProperty("Accept","application/vnd.github.sha")
+                val raw=conn.inputStream.bufferedReader().use { it.readText().trim() }
+                (if(raw.startsWith("{"))JSONObject(raw).getString("sha") else raw)
+                    .takeIf { it.matches(Regex("[a-f0-9]{40}")) } ?: pinned
+            } finally { conn.disconnect() }
+        }.getOrDefault(pinned)
+    }
+}
+
+internal val CinemaIcons=staticCompositionLocalOf<Map<String,Bitmap>> { emptyMap() }
+@Composable internal fun CinemaResources(content:@Composable ()->Unit){
+    val app=LocalContext.current.applicationContext
+    val icons=remember { mutableStateMapOf<String,Bitmap>() }
+    LaunchedEffect(app){
+        val loader=ImageLoader.Builder(app).components { add(SvgDecoder.Factory()) }.build()
+        try {
+            val version=async { CinemaRatings.version() }
+            suspend fun load(id:String,url:String){
+                val result=loader.execute(ImageRequest.Builder(app).data(url).size(192,192).allowHardware(false)
+                    .diskCachePolicy(CachePolicy.ENABLED).build())
+                if(result is SuccessResult)icons[id]=result.drawable.toBitmap()
+            }
+            for(id in CinemaRatings.files)load(id,"file:///android_asset/cinema/$id.svg")
+            val prefix=CinemaRatings.root+version.await()+"/"
+            val paths=CinemaRatings.files.associateWith { "clasificaciones/one/epg/$it.svg" }+mapOf(
+                "IMDb" to "servicios/valoraciones/imdb-logo-2016.svg",
+                "Rotten Tomatoes" to "servicios/valoraciones/rotten-tomatoes/rotten-tomatoes.svg",
+                "Metacritic" to "servicios/valoraciones/metacritic.svg")
+            for(batch in paths.entries.chunked(4))coroutineScope {
+                batch.forEach { (id,path)->launch { load(id,prefix+path) } }
+            }
+        }finally{loader.shutdown()}
+    }
+    CompositionLocalProvider(CinemaIcons provides icons,content=content)
+}
+
+@Composable private fun Symbol(id:String,fallback:String,modifier:Modifier,color:Color){
+    val b=CinemaIcons.current[id]
+    Box(modifier,contentAlignment=Alignment.Center){
+        if(b!=null)Image(b.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+        else CinemaText(fallback,14,color,bold=true)
+    }
+}
+
+@Composable internal fun CinemaLabels(age:String,advisories:List<Advisory>){
+    val key=CinemaRatings.age(age)
+    val rating=CinemaRatings.ages[key]
+    val tags=CinemaRatings.group(advisories)
+    val frame=Modifier.fillMaxHeight().background(Color.White).border(1.5.dp,D.navy)
+    Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(10.px)){
+        if(rating!=null)Column(frame.width(348.px).padding(2.px)){
+            Row(Modifier.weight(1f)){
+                Symbol("edad-"+key,key.uppercase(),Modifier.width(58.px).fillMaxHeight(),rating.color)
+                Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.SpaceEvenly){
+                    CinemaFit(rating.name,17,Modifier.fillMaxWidth().background(rating.color),D.navy)
+                    CinemaFit(rating.phrase,12,Modifier.fillMaxWidth(),D.navy)
+                }
+            }
+            CinemaFit(rating.foot,11,Modifier.fillMaxWidth(),D.navy,false)
+        }
+        for((tag,lvl) in tags)Row(frame.weight(1f).padding(2.px),verticalAlignment=Alignment.CenterVertically){
+            Symbol(tag.file,tag.name.take(1),Modifier.size(60.px).background(tag.color),D.navy)
+            Spacer(Modifier.width(2.px).fillMaxHeight().background(D.navy))
+            Column(Modifier.weight(1f).padding(horizontal=5.px).fillMaxHeight(),verticalArrangement=Arrangement.SpaceEvenly){
+                CinemaFit(tag.name,19,Modifier.fillMaxWidth(),tag.color)
+                Row(Modifier.fillMaxWidth().height(24.px),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.px)){
+                    Symbol("intensidad-"+lvl.key,lvl.key.uppercase(),Modifier.size(23.px).background(lvl.color),Color.White)
+                    CinemaFit(lvl.name,15,Modifier.weight(1.5f),lvl.color)
+                    repeat(D.segments){ index->
+                        Box(Modifier.weight(.42f).height(13.px).then(if(index<lvl.count)Modifier.background(lvl.color)
+                            else Modifier.background(Color.White).border(1.px,D.outline)))
+                    }
+                }
+            }
+        }
+    }
+}

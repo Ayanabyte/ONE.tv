@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="56 56 308 308">
+<rect x="56" y="56" width="308" height="308" fill="#AA83F2"/>
+<g transform="translate(78 78) scale(2.64)"><g fill="#11151F">
+<!-- Threatening reaching hands above a frightened face. -->
+<path d="M0 39L10 28 13 17 19 9 23 8 19 18 27 9 33 5 38 6 29 14 26 22 33 18 41 17 45 20 37 23 31 30 38 31 40 36 29 40 20 38 6 57 0 59Z"/>
+<path d="M100 39L90 28 87 17 81 9 77 8 81 18 73 9 67 5 62 6 71 14 74 22 67 18 59 17 55 20 63 23 69 30 62 31 60 36 71 40 80 38 94 57 100 59Z"/>
+<path d="M30 53Q31 34 50 34Q70 34 71 53L69 69Q67 82 61 86H40Q33 78 31 68Z"/>
+<path d="M19 100Q20 88 28 80L41 76 60 76 73 80Q80 87 82 100Z"/>
+<!-- Hands holding the cheeks. -->
+<path d="M29 100L32 80 25 65 25 53Q27 48 30 52L32 64 36 69 39 67 36 55Q36 50 40 51L44 65Q45 74 39 83L40 100Z" stroke="#AA83F2" stroke-width="1.8"/>
+<path d="M71 100L68 80 75 65 75 53Q73 48 70 52L68 64 64 69 61 67 64 55Q64 50 60 51L56 65Q55 74 61 83L60 100Z" stroke="#AA83F2" stroke-width="1.8"/>
+<path d="M38 52Q41 48 45 49M55 49Q59 48 62 52" stroke="#AA83F2" stroke-width="2.8" stroke-linecap="round" fill="none"/>
+<ellipse cx="42" cy="58" rx="3.3" ry="5.2" fill="#AA83F2"/>
+<ellipse cx="58" cy="58" rx="3.3" ry="5.2" fill="#AA83F2"/>
+<path d="M44 76Q43 69 50 67Q57 69 56 76Q55 81 50 78Q45 81 44 76Z" fill="#AA83F2"/>
+</g></g>
+</svg>

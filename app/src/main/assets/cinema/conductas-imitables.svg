@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="56 56 308 308">
+<rect x="56" y="56" width="308" height="308" fill="#64D6D1"/>
+<g transform="translate(78 78) scale(2.64)"><g stroke="#11151F" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<!-- Person slipping and hazard sign. -->
+<circle cx="26" cy="29" r="6.8" fill="#11151F" stroke="none"/>
+<path d="M34 41L44 55M34 41L17 43 10 34M34 41L48 32 52 20M44 55L65 49 77 55M44 55L58 65 64 80" stroke-width="7.5"/>
+<path d="M70 9Q73 4 76 9L91 35Q94 40 89 40H57Q52 40 55 35Z" stroke-width="3"/>
+<path d="M73 16V27" stroke-width="4"/><circle cx="73" cy="33" r="2.2" fill="#11151F" stroke="none"/>
+<path d="M23 67Q28 75 39 77M18 72Q27 82 42 84" stroke-width="2.5"/>
+<path d="M8 92H91" stroke-width="3.6" stroke-linecap="butt"/>
+</g></g>
+</svg>

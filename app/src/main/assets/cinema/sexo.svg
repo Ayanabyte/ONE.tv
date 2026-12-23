@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="56 56 308 308">
+<rect x="56" y="56" width="308" height="308" fill="#F26AA7"/>
+<g transform="translate(78 78) scale(2.64)"><g fill="#11151F">
+<!-- Two embracing clothed silhouettes. -->
+<path d="M17 28C12 18 18 8 28 6C35 4 43 8 46 12L49 14 44 20 45 26 41 29 38 35 25 35Z"/>
+<path d="M62 18C74 13 83 21 84 32C84 38 82 42 86 48C90 55 87 59 83 62L78 62C84 58 79 52 76 49L72 43 58 41 55 35 52 33 55 27Q56 21 62 18Z"/>
+<path d="M24 33C16 39 13 49 15 61L18 91H43L45 79 37 62 40 49 50 47 52 41Q42 36 24 33Z"/>
+<path d="M64 42Q79 44 80 59L77 71 82 88 64 92 49 78 46 57 53 46Z"/>
+<path d="M22 43Q16 46 20 56L34 78Q36 82 43 84L70 90Q76 91 78 85Q80 80 74 78L48 71 36 48Q31 40 22 43Z" stroke="#F26AA7" stroke-width="1.7"/>
+<path d="M60 47Q51 38 42 34L29 26Q25 23 22 27Q19 30 24 34L37 44 54 56Q61 61 67 55Q71 51 60 47Z" stroke="#F26AA7" stroke-width="1.7"/>
+<path d="M31 67L36 79 45 88 69 92" fill="none" stroke="#F26AA7" stroke-width="1.6" stroke-linecap="round"/>
+</g></g>
+</svg>

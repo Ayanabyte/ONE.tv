@@ -29,6 +29,7 @@ final class Catalog {
   prefs=one.tv.system.preferences.OnePreferences.sources(c);
   db=c.openOrCreateDatabase("catalog",0,null);
   db.enableWriteAheadLogging();
+  db.execSQL("CREATE TABLE IF NOT EXISTS cinema_archive(s INTEGER,id TEXT,template TEXT,days INTEGER,PRIMARY KEY(s,id))");
   db.execSQL("CREATE TABLE IF NOT EXISTS prepared_epg(channel TEXT,day INTEGER,revision TEXT,payload TEXT,PRIMARY KEY(channel,day))");
   db.execSQL("CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY AUTOINCREMENT,k INTEGER,name TEXT,url TEXT,stamp INTEGER,status TEXT,embedded TEXT)");
   db.execSQL("CREATE TABLE IF NOT EXISTS channels(s INTEGER,id TEXT,name TEXT,alias TEXT,logo TEXT,url TEXT,PRIMARY KEY(s,id))");
@@ -55,7 +56,7 @@ final class Catalog {
  GuideResolver guideResolver(){return guides;}
  List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
-  for(String table:new String[]{"channels","shows","show_details","show_editorial","show_artwork","show_image_options"})db.delete(table,"s=?",new String[]{id});
+  for(String table:new String[]{"cinema_archive","channels","shows","show_details","show_editorial","show_artwork","show_image_options"})db.delete(table,"s=?",new String[]{id});
  }
  static String attr(String line,String key){
   Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=\"([^\"]+)\"").matcher(line);
@@ -160,6 +161,11 @@ final class Catalog {
   if(name.isEmpty()||name.contains("://"))name="Canal "+n;
   if(id.isEmpty())id=alias.isEmpty()?name:alias;
   db.execSQL("INSERT OR IGNORE INTO channels VALUES(?,?,?,?,?,?)",new Object[]{s,id,name,alias,attr(meta,"tvg-logo"),url});
+  String template=attr(meta,"catchup-source");
+  if(!template.isEmpty()){
+   if("append".equalsIgnoreCase(attr(meta,"catchup")))template=url+template;
+   db.execSQL("INSERT OR REPLACE INTO cinema_archive VALUES(?,?,?,?)",new Object[]{s,id,template,attr(meta,"catchup-days")});
+  }
  }
  static long time(String v)throws Exception{
   String x=v.trim().replace(" ","");

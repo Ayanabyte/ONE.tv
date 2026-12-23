@@ -44,6 +44,7 @@ internal class PlaybackGuide(
     private var index by mutableIntStateOf(0)
 
     private var fullGuide:FullGuide?=null
+    private var cinema:CinemaGuide?=null
     private var localChannels=emptyList<Channels.Channel>()
     private var internetChannels=emptyList<one.tv.domain.models.Entry>()
     private val sourcePreferences=one.tv.system.preferences.OnePreferences.sources(context)
@@ -51,9 +52,14 @@ internal class PlaybackGuide(
     private fun reloadEditedChannels(channel:Broadcast){
         groups=unifyChannels(localChannels,internetChannels,sourcePreferences,includeHidden=fullGuide!=null)
         fullGuide?.setChannels(groups,channel)
+        cinema?.setChannels(groups,channel)
     }
 
     fun startFullGuide(preview:(android.graphics.Rect?)->Unit) {
+        if(preferences.getString("guideDesign","Clásica")==cinemaChoice){
+            cinema=CinemaGuide(context,repository,logos,playing,tune,dismiss,preview,::reloadEditedChannels)
+            return
+        }
         fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss,preview,::reloadEditedChannels)
     }
 
@@ -71,6 +77,7 @@ internal class PlaybackGuide(
     }
 
     fun key(event: KeyEvent): Boolean {
+        cinema?.let { return it.key(event) }
         fullGuide?.let { return it.key(event) }
         val code = event.keyCode
         if (code !in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
@@ -146,7 +153,9 @@ internal class PlaybackGuide(
             index = result.indexOfFirst { it.broadcasts.any(playing) }.coerceAtLeast(0)
             groups = result
             fullGuide?.setChannels(result)
+            cinema?.setChannels(result)
         }
+        cinema?.let { it.Screen();return }
         fullGuide?.let {
             it.Screen()
             return

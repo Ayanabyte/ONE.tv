@@ -52,6 +52,7 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.4'
     implementation 'io.coil-kt:coil:2.7.0'
     implementation 'io.coil-kt:coil-svg:2.7.0'
+    implementation 'com.caverock:androidsvg-aar:1.4'
 }
 
 dependencies {
@@ -66,4 +67,10 @@ tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
     maxParallelForks = 1
     forkEvery = 2
     testLogging { exceptionFormat = 'full' }
+}
+
+dependencies {
+    implementation 'androidx.tv:tv-foundation:1.0.0'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
 }

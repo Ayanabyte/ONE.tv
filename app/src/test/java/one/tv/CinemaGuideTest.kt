@@ -1,0 +1,50 @@
+package one.tv
+
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import one.tv.CinemaDesign as D
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[30])
+class CinemaGuideTest {
+    @Test fun alignAcrossMidnight(){
+        val s=cinemaSample()
+        assertEquals(6,s.visible.size)
+        assertEquals("Origen",s.selected?.title)
+        assertEquals("00:28",D.time(s.selected!!.end))
+        assertEquals(501.6f,D.x(s.now,s.start),.001f)
+        val a=D.span(s.rows.getValue("2")[1],s.start)!!
+        assertEquals(a,D.span(s.rows.getValue("6")[1],s.start))
+        assertEquals(334.4f,a.first,.001f)
+        val full=D.span(s.selected!!.copy(start=s.start-1000,end=s.start+D.window+1000),s.start)!!
+        assertEquals(0f,full.first,0f)
+        assertEquals(D.width-D.margin,(D.axis+full.second+D.gap).toInt())
+        assertEquals(D.height-D.margin,D.grid+D.gridStart+D.rows*D.rowH+(D.rows-1)*D.spacing)
+    }
+    @Test fun textNeverStraddlesLiveLine(){
+        for(x in 0..500){
+            val (a,b)=safeTextArea(12f,490f,x.toFloat(),160f)
+            assertTrue(b<x || a>x)
+        }
+    }
+    @Test fun levelsFollowData(){
+        val p=cinemaSample().selected!!
+        fun levels(raw:String)=CinemaRatings.group(Ratings.combine(raw,emptyList(),true)).map { it.second.count }
+        assertEquals(listOf(2,2,1,1),levels(p.descriptors))
+        assertEquals(listOf(3,0),levels("violencia:3|lenguaje"))
+        assertEquals("sd",CinemaRatings.level(null).key)
+        assertEquals("0",CinemaRatings.level(0).key)
+        assertEquals(3,D.segments)
+        assertEquals(20,CinemaRatings.files.distinct().size)
+    }
+    @Test fun replayIsBounded(){
+        val p=cinemaSample().selected!!
+        val url="https://example.org/{utc}/{duration}"
+        assertEquals("https://example.org/"+p.start/1000+"/8880",archiveUrl(url,1,p,p.end))
+        assertNull(archiveUrl(url,1,p,p.end+86400000L))
+        assertNull(archiveUrl(url+"{unsupported}",1,p,p.end))
+    }
+}

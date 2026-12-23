@@ -160,7 +160,7 @@ internal class GuideResolver(private val store:Catalog) {
         val end=other[1].toLong()
         return (minOf(b,end)-maxOf(a,start))*2>=maxOf(b-a,end-start)
     }
-    fun grid(list:String,ch:Array<String>,start:Long,end:Long):List<GridProgramme>{
+    @JvmOverloads fun grid(list:String,ch:Array<String>,start:Long,end:Long,landscapeOverride:Boolean?=null):List<GridProgramme>{
         val ids=mutableMapOf<String,String>()
         val decorated=mutableMapOf<String,List<Array<String>>>()
         fun rows(source:String,field:Int=0):List<Array<String>> = decorated.getOrPut("$field/$source"){
@@ -184,7 +184,7 @@ internal class GuideResolver(private val store:Catalog) {
             }
         }
         val descriptions=rankedChannel(list,1,ch)
-        val fanart=store.prefs.getString("epg_artwork","poster")=="fanart"
+        val fanart=landscapeOverride ?: (store.prefs.getString("epg_artwork","poster")=="fanart")
         val images=if(store.flag("images")&&store.flag("epg"))rankedChannel(list,if(fanart)4 else 2,ch) else emptyList()
         return schedule.sortedBy { it[0].toLong() }.map { row ->
             fun enrichment(field:Int, sources:List<String>):String {
@@ -251,4 +251,3 @@ internal class GuideResolver(private val store:Catalog) {
         return result
     }
 }
-

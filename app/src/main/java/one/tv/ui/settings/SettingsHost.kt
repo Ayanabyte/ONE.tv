@@ -169,7 +169,7 @@ internal class SettingsHost(
             4 -> listOf(link("Canales","TDT e IPTV"){
                     page("Canales",listOf(link("TDT","DVB-T2"){terrestrial(Service.TV)},link("IPTV","M3U y Xtream Codes"){source(Kind.CHANNELS)}))
                 },link("Radio"){source(Kind.RADIO)},link("EPG","TV y radio"){
-                    page("EPG",listOf(link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
+                    page("EPG",listOf(choice("Diseño de la guía","guideDesign","Clásica","Cinematográfica"),link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
                 },link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){logoSettings()},
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},

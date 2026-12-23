@@ -107,9 +107,10 @@ class StreamActivity : ComponentActivity() {
                     }
                 } catch(_:RuntimeException){ emptyList() }
             }
-        },{ it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id },{
+        },{ !intent.hasExtra("cinemaReplay") && it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id },{
             when(it){
                 is Broadcast.Internet -> {
+                    intent.removeExtra("cinemaReplay")
                     entries=listOf(it.entry)
                     play(0)
                 }
@@ -189,7 +190,7 @@ class StreamActivity : ComponentActivity() {
             } catch(_:android.database.SQLException){ null }
             if(entry==null) status="El canal ya no está disponible"
             else {
-                entries=listOf(entry)
+                entries=listOf(intent.getStringExtra("cinemaReplay")?.let { entry.copy(uri=it) } ?: entry)
                 play(0)
                 if(intent.getBooleanExtra("editGuideOpacity",false)) openPlaybackGuide(editOpacity=true)
             }

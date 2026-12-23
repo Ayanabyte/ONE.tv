@@ -54,7 +54,7 @@ internal class GuideChannelEditor(
         },0)
     }
 
-    private fun showChannel(group:ChannelGroup,groups:List<ChannelGroup>){
+    fun showChannel(group:ChannelGroup,groups:List<ChannelGroup>){
         val channel=group.preferred
         val key=when(channel){
             is Broadcast.Terrestrial -> LogoKey(Medium.TDT,channel.channel.input,channel.channel.id.toString())
