@@ -123,14 +123,34 @@ internal object Tmdb {
     }
     private fun JSONObject.str(name:String)=if(isNull(name))"" else optString(name,"")
     private fun image(path:String,size:String)=if(path.matches(Regex("/[A-Za-z0-9._-]+"))) "https://image.tmdb.org/t/p/$size$path" else ""
-    internal fun choose(q:TmdbQuery,results:List<JSONObject>):JSONObject?=results.filter { item ->
+    private fun candidates(q:TmdbQuery,results:List<JSONObject>):List<JSONObject> = results.filter { item ->
         val type=item.str("media_type")
         if(type !in listOf("movie","tv") || (q.type!=null && type!=q.type) || item.optBoolean("adult"))return@filter false
         val titles=listOf(item.str("title"),item.str("original_title"),item.str("name"),item.str("original_name"))
         if(titles.none { normalize(it)==normalize(q.title) })return@filter false
         val year=item.str(if(type=="movie")"release_date" else "first_air_date").take(4)
         q.year.isBlank() || q.year==year
-    }.distinctBy { it.str("media_type")+it.optInt("id") }.singleOrNull()
+    }.distinctBy { it.str("media_type")+it.optInt("id") }
+
+    internal fun choose(q:TmdbQuery,results:List<JSONObject>):JSONObject?=candidates(q,results).singleOrNull()
+
+    internal fun chooseByArtwork(matches:List<JSONObject>,urls:List<String>):JSONObject? {
+        val known=urls.mapNotNull(Ratings::artworkIdentity).toSet()
+        if(known.isEmpty())return null
+        return matches.filter { candidate ->
+            listOf(candidate.str("poster_path"),candidate.str("backdrop_path")).mapNotNull { path ->
+                Ratings.artworkIdentity(image(path,"original"))
+            }.any { it in known }
+        }.singleOrNull()
+    }
+
+    // Broadcast length is supporting evidence, not an unrestricted closest-runtime guess.
+    internal fun chooseByRuntime(minutes:Int,runtimes:Map<Int,Int>):Int? {
+        if(minutes !in 60..240 || runtimes.size !in 2..4 || runtimes.values.any { it<=0 })return null
+        val distances=runtimes.mapValues { kotlin.math.abs(minutes-it.value) }
+        val close=distances.filterValues { it<=12 }.keys.singleOrNull() ?: return null
+        return close.takeIf { distances.filterKeys { it!=close }.values.all { it>=25 } }
+    }
 
     suspend fun lookup(context:Context,show:GridProgramme):TmdbInfo?=withContext(Dispatchers.IO){
         val settings=TmdbSettings(context)
@@ -138,21 +158,33 @@ internal object Tmdb {
         val query=query(show) ?: return@withContext null
         val key=settings.credential() ?: return@withContext null
         val lang=settings.language
-        val cacheKey="$lang/$query"
+        val images=(listOf(show.image)+show.imageAlternatives).filter(String::isNotBlank)
+        val minutes=((show.end-show.start)/60000L).coerceIn(0L,Int.MAX_VALUE.toLong()).toInt()
+        val cacheKey="$lang/$query/$minutes/"+images.mapNotNull(Ratings::artworkIdentity).sorted().joinToString("|")
         cache.get(cacheKey)?.takeIf { System.currentTimeMillis()-it.at<15*60_000L }?.let { return@withContext it.info }
         try {
-            val result=fetch(key,lang,query)
+            val result=fetch(key,lang,query,images,minutes)
             ensureActive()
             cache.put(cacheKey,CacheEntry(System.currentTimeMillis(),result))
             result
         }catch(e:CancellationException){throw e}
         catch(_:Exception){null}
     }
-    private fun fetch(key:String,lang:String,q:TmdbQuery):TmdbInfo?{
+    private fun fetch(key:String,lang:String,q:TmdbQuery,images:List<String>,minutes:Int):TmdbInfo?{
         val search=request(key,"search/multi",mapOf("query" to q.title,"language" to lang,"include_adult" to "false"))
         // Do not guess if the result list is truncated.
         if(search.optInt("total_pages",1)>1)return null
-        val match=choose(q,search.items("results")) ?: return null
+        val matches=candidates(q,search.items("results"))
+        val match=matches.singleOrNull() ?: chooseByArtwork(matches,images) ?: run {
+            if(q.type!="movie" || q.year.isNotBlank() || minutes !in 60..240 || matches.size !in 2..4 ||
+                matches.any { it.optInt("id")<=0 })return null
+            val runtimes=matches.associate { item ->
+                val candidateId=item.optInt("id")
+                candidateId to request(key,"movie/$candidateId",mapOf("language" to lang)).optInt("runtime")
+            }
+            val chosen=chooseByRuntime(minutes,runtimes) ?: return null
+            matches.singleOrNull { it.optInt("id")==chosen }
+        } ?: return null
         val type=match.str("media_type")
         val id=match.optInt("id")
         if(id<=0)return null

@@ -32,6 +32,16 @@ class TmdbTest {
         assertNull(Tmdb.choose(q.copy(year=""),listOf(a,b)))
         assertNull(Tmdb.choose(q.copy(title="Titan"),listOf(a)))
     }
+    @Test fun disambiguatesSameTitleByArtworkOrStrongRuntime(){
+        val old=JSONObject("""{"id":1,"media_type":"movie","title":"Million Dollar Baby","poster_path":"/old.jpg"}""")
+        val film=JSONObject("""{"id":70,"media_type":"movie","title":"Million Dollar Baby","poster_path":"/new.jpg"}""")
+        assertSame(film,Tmdb.chooseByArtwork(listOf(old,film),listOf("https://image.tmdb.org/t/p/w500/new.jpg")))
+        assertNull(Tmdb.chooseByArtwork(listOf(old,film),listOf("https://example.org/new.jpg")))
+        assertEquals(70,Tmdb.chooseByRuntime(127,mapOf(1 to 80,2 to 100,70 to 132)))
+        assertNull(Tmdb.chooseByRuntime(127,mapOf(1 to 120,70 to 132)))
+        assertNull(Tmdb.chooseByRuntime(127,mapOf(1 to 0,70 to 132)))
+        assertNull(Tmdb.chooseByRuntime(127,mapOf(1 to 110,70 to 132)))
+    }
     @Test fun credentialFormat(){
         assertTrue(Tmdb.validCredential("a".repeat(32)))
         assertFalse(Tmdb.validCredential("https://example.com/"))

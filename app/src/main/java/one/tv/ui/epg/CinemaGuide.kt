@@ -93,12 +93,16 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
             }
             val urls=posters?.let { listOf(it.image)+it.imageAlternatives }.orEmpty().filter(String::isNotBlank)
             val poster=initial.copy(image=urls.firstOrNull().orEmpty(),imageAlternatives=urls.drop(1))
-            value=value?.copy(show=poster)
+            val lookup=base.copy(year=base.year.ifBlank { posters?.year.orEmpty() },
+                image=poster.image, imageAlternatives=(urls.drop(1)+listOf(base.image)+base.imageAlternatives).filter(String::isNotBlank).distinct())
+            val local=Ratings.resolve(c,lookup,null,null)
+            value=CinemaDetail(poster.copy(age=poster.age.ifBlank { local.age }),Ratings.combine(base.descriptors,local.levels,true))
             val tm=TmdbSettings(c)
             val tr=TraktSettings(c)
-            val t=if(tm.enabled)Tmdb.lookup(c,base) else null
-            val k=if(tr.enabled)Trakt.lookup(c,base,t) else null
-            val match=Ratings.resolve(c,base,t,k)
+            val t=if(tm.enabled)Tmdb.lookup(c,lookup) else null
+            val k=if(tr.enabled)Trakt.lookup(c,lookup,t) else null
+            val resolved=Ratings.resolve(c,lookup,t,k)
+            val match=if(resolved.id.isBlank() && t?.imdbId.isNullOrBlank() && k?.metadata?.imdbId.isNullOrBlank())local else resolved
             val desc=Tmdb.allowsGuideField(c,group,1)
             val enriched=Trakt.enrich(c,Tmdb.enrich(c,poster,t,desc),k,desc)
             val allowed=Tmdb.allowsGuideField(c,group,2)

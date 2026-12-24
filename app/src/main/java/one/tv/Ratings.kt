@@ -89,6 +89,40 @@ internal object Ratings {
         }finally{tmp.delete()}
     }
 
+    // TMDB sizes refer to the same image. Never treat a generic filename on another host as an ID.
+    internal fun artworkIdentity(raw:String):String? {
+        val uri=runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return null
+        if(uri.scheme !in listOf("https","http"))return null
+        val path=uri.path ?: return null
+        if(uri.host.equals("image.tmdb.org",true) && path.matches(Regex("/t/p/(original|[wh][0-9]+|[wh][0-9]+_and_h[0-9]+_face)/[A-Za-z0-9._-]+")))
+            return "tmdb:"+path.substringAfterLast('/')
+        return raw.trim().takeIf { uri.host!=null && path.isNotBlank() }
+    }
+    private fun findByProgramme(db:SQLiteDatabase,q:TmdbQuery,show:GridProgramme):String? {
+        if(q.type !in listOf("movie","tv") || q.episode!=null)return null
+        val type=if(q.type=="movie")"('movie','tvMovie')" else "('tvSeries','tvMiniSeries')"
+        val title=Tmdb.normalize(q.title)
+        val sql="SELECT imdb_id FROM titles WHERE kind IN $type AND (?='' OR release_year=?) AND (normalized_title=? OR normalized_original=?) "+
+            "UNION SELECT t.imdb_id FROM aliases a JOIN titles t ON t.imdb_id=a.imdb_id WHERE t.kind IN $type AND (?='' OR t.release_year=?) AND a.normalized_alias=? LIMIT 51"
+        val candidates=db.rawQuery(sql,arrayOf(q.year,q.year,title,title,q.year,q.year,title)).use { rows ->
+            buildList { while(rows.moveToNext())add(rows.getString(0)) }
+        }
+        if(candidates.size>50 || candidates.isEmpty())return null
+        if(q.year.isNotBlank() && candidates.size==1)return candidates.single()
+        // A missing year requires corroboration; don't confuse remakes with the same title.
+        val images=(listOf(show.image)+show.imageAlternatives).mapNotNull(::artworkIdentity).toSet()
+        if(images.isNotEmpty() && db.version>=2){
+            val matching=candidates.filter { id ->
+                db.rawQuery("SELECT poster,fanart FROM artwork WHERE imdb_id=?",arrayOf(id)).use { rows ->
+                    rows.moveToFirst() && listOf(rows.getString(0).orEmpty(),rows.getString(1).orEmpty())
+                        .mapNotNull(::artworkIdentity).any { it in images }
+                }
+            }
+            if(matching.isNotEmpty())return matching.singleOrNull()
+        }
+        return null
+    }
+
     suspend fun lookup(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):List<Advisory> = resolve(c,show,tmdb,trakt).levels
     suspend fun resolve(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):CatalogMatch = withContext(Dispatchers.IO){
         val q=Tmdb.query(show) ?: return@withContext CatalogMatch()
@@ -102,13 +136,11 @@ internal object Ratings {
                 fun unique(sql:String,vararg args:String)=db.rawQuery(sql,args).use {
                     if(it.moveToFirst() && it.count==1)it.getString(0) else null
                 }
-                val id=ids.singleOrNull() ?: if(tmdb?.tmdbId!=null && tmdb.mediaType!=null){
-                    unique("SELECT DISTINCT imdb_id FROM external_ids WHERE provider='tmdb' AND media_type=? AND external_id=? LIMIT 2",tmdb.mediaType,tmdb.tmdbId.toString())
-                }else if(q.year.isNotEmpty() && q.type!=null){
-                    val type=if(q.type=="movie")"('movie','tvMovie')" else "('tvSeries','tvMiniSeries')"
-                    val title=Tmdb.normalize(q.title)
-                    unique("SELECT imdb_id FROM titles WHERE release_year=? AND kind IN "+type+" AND (normalized_title=? OR normalized_original=?) UNION SELECT t.imdb_id FROM aliases a JOIN titles t ON t.imdb_id=a.imdb_id WHERE a.normalized_alias=? AND t.release_year=? AND t.kind IN "+type+" LIMIT 2",q.year,title,title,title,q.year)
-                }else null
+                val external=if(tmdb?.tmdbId!=null && tmdb.mediaType!=null && db.version>=2)
+                    unique("SELECT DISTINCT imdb_id FROM external_ids WHERE provider='tmdb' AND media_type=? AND external_id=? LIMIT 2",tmdb.mediaType,tmdb.tmdbId.toString()) else null
+                val years=listOfNotNull(tmdb?.year,trakt?.metadata?.year).filter { it.matches(Regex("[0-9]{4}")) }.distinct()
+                val query=if(q.year.isBlank() && years.size==1)q.copy(year=years.single()) else q
+                val id=ids.singleOrNull() ?: external ?: findByProgramme(db,query,show)
                 if(id==null)return@use fallback
                 val result=categories.toMutableMap()
                 db.rawQuery("SELECT category,severity,conflict FROM ratings WHERE imdb_id=?",arrayOf(id)).use { rows ->
