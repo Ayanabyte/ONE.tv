@@ -84,6 +84,11 @@ class CinemaGuideTest {
         assertEquals(0f,cinemaMarqueeDistance(true,300f,0f,30f),0f)
         assertEquals(330f,cinemaMarqueeDistance(true,300f,100f,30f),0f)
     }
+    @Test fun shortDescriptorNamesPreserveTheirCategoryIds(){
+        assertEquals("ANGUSTIA",CinemaRatings.tags.getValue("miedo").name)
+        assertEquals("SUSTANCIAS TÓXICAS",CinemaRatings.tags.getValue("drogas").name)
+        assertEquals(2,CinemaRatings.group(listOf(Advisory("miedo","Miedo",2))).single().second.count)
+    }
     @Test fun replayIsBounded(){
         val p=cinemaSample().selected!!
         val url="https://example.org/{utc}/{duration}"

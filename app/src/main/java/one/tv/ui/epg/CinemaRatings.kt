@@ -38,8 +38,8 @@ internal object CinemaRatings {
     )
     val tags=listOf(
         Tag("VIOLENCIA",Color(0xFFF05555),"violencia"),Tag("SEXO",Color(0xFFF26AA7),"sexo"),
-        Tag("MIEDO O ANGUSTIA",Color(0xFFAA83F2),"miedo"),Tag("LENGUAJE",Color(0xFFF7C451),"lenguaje"),
-        Tag("DROGAS Y SUSTANCIAS TÓXICAS",Color(0xFF8AD64B),"drogas"),
+        Tag("ANGUSTIA",Color(0xFFAA83F2),"miedo"),Tag("LENGUAJE",Color(0xFFF7C451),"lenguaje"),
+        Tag("SUSTANCIAS TÓXICAS",Color(0xFF8AD64B),"drogas"),
         Tag("DISCRIMINACIÓN",Color(0xFF61A5FA),"discriminacion"),
         Tag("CONDUCTAS IMITABLES",Color(0xFF64D6D1),"conductas-imitables")
     ).associateBy { it.file }
@@ -127,8 +127,7 @@ internal fun ageMark(key:String)=when(key){
     else->"+$key"
 }
 private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(tag.file){
-    "miedo" -> "MIEDO O" to "ANGUSTIA"
-    "drogas" -> "DROGAS Y" to "SUSTANCIAS TÓXICAS"
+    "drogas" -> "SUSTANCIAS" to "TÓXICAS"
     "conductas-imitables" -> "CONDUCTAS" to "IMITABLES"
     else -> tag.name to null
 }
@@ -155,16 +154,16 @@ private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(t
                 CinemaFit(second,17,Modifier.fillMaxWidth(),Color.White)
             }
         }
-        for((tag,lvl) in tags)Row(frame.width(D.descriptorCardW.px).testTag("cinema-descriptor-"+tag.file).padding(5.px),
+        for((tag,lvl) in tags)Row(frame.width(D.descriptorCardW.px).testTag("cinema-descriptor-"+tag.file).semantics { contentDescription=tag.name }.padding(horizontal=5.px,vertical=2.px),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
             Symbol(tag.file,tag.name.take(1),Modifier.size(46.px).background(tag.color),D.navy)
             Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.Center){
                 val (first,second)=descriptorLines(tag)
-                Column(Modifier.fillMaxWidth().height(30.px),verticalArrangement=Arrangement.Center){
-                    CinemaFit(first,if(second==null)15 else 12,Modifier.fillMaxWidth(),tag.color)
-                    if(second!=null)CinemaFit(second,12,Modifier.fillMaxWidth(),tag.color)
+                Column(Modifier.fillMaxWidth().height(34.px),verticalArrangement=Arrangement.Center){
+                    CinemaFit(first,if(second==null)18 else 14,Modifier.fillMaxWidth(),tag.color)
+                    if(second!=null)CinemaFit(second,14,Modifier.fillMaxWidth(),tag.color)
                 }
-                CinemaFit(if(lvl.key=="sd")lvl.name else lvl.key+" · "+lvl.name,14,
+                CinemaFit(if(lvl.key=="sd")lvl.name else lvl.key+" · "+lvl.name,16,
                     Modifier.fillMaxWidth(),if(lvl.key=="sd")D.description else lvl.color)
                 Row(Modifier.fillMaxWidth().height(7.px),horizontalArrangement=Arrangement.spacedBy(3.px)){
                     repeat(D.segments){ index->
