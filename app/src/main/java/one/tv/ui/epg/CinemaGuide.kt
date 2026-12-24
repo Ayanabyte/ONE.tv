@@ -169,7 +169,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
     }
 }
 
-@Composable internal fun CinemaScreen(s:CinemaState,info:CinemaDetail?,logos:ChannelLogos,
+@Composable internal fun CinemaScreen(s:CinemaState,info:CinemaDetail?,logos:ChannelLogos,management:CinemaManagementUi=CinemaManagementUi(),
     video:@Composable BoxScope.()->Unit){
     BoxWithConstraints(Modifier.fillMaxSize()){
         val scale=minOf(constraints.maxWidth/960f,constraints.maxHeight/540f)
@@ -200,7 +200,13 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                     CinemaLabels(info.show.age,info.warnings)
                 }
                 Box(Modifier.offset(D.margin.px,D.grid.px)){
-                    CinemaTimeline(s,logos)
+                    CinemaTimeline(s,logos,management)
+                }
+                if(management.hint.isNotBlank()){
+                    Box(Modifier.offset(D.margin.px,0.px).width((D.width-2*D.margin).px).height(D.top.px),
+                        contentAlignment=Alignment.Center){
+                        CinemaText(management.hint,22,Color.White,bold=true)
+                    }
                 }
             }
         }
@@ -215,39 +221,39 @@ internal class CinemaGuide(private val context:android.content.Context,private v
         @Suppress("UNCHECKED_CAST")
         override fun <T:androidx.lifecycle.ViewModel> create(modelClass:Class<T>):T=CinemaGuideViewModel(repo) as T
     })[CinemaGuideViewModel::class.java]
-    private val editor=GuideChannelEditor(context,repo,edited,{ move() },{}, {})
     private var held=false
     private var detail:CinemaDetail?=null
     private var scope:CoroutineScope?=null
-    private fun move(){
-        val s=model.state.value
-        val g=s.group ?: return
-        android.app.AlertDialog.Builder(context).setTitle("Mover canal a la posición")
-            .setItems(s.channels.mapIndexed { i,c->"${i+1} · ${c.name}" }.toTypedArray()){_,pos->
-                val order=s.channels.toMutableList()
-                order.removeAt(s.focus)
-                order.add(pos,g)
-                GuideChannelSettings.order(OnePreferences.sources(context),order.map { it.key })
-                edited(g.preferred)
-            }.show()
+    private val management=CinemaChannelManagement(context,repo,model,edited){
+        model.state.value.selected?.let { cinemaDialog(context,detail?.show?.takeIf { show->show.start==it.start && show.title==it.title } ?: it) }
     }
     fun setChannels(groups:List<ChannelGroup>,changed:Broadcast?=null){
         if(changed!=null)logos.invalidateLogos()
-        model.channels(groups,groups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) },changed)
+        management.setChannels(groups,groups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) },changed)
     }
     fun key(e:KeyEvent):Boolean{
-        if(editor.open)return editor.key(e)
+        if(management.editor.open){
+            if(e.action==KeyEvent.ACTION_UP)held=false
+            return management.editor.key(e)
+        }
+        if(management.batchActive)return management.batchKey(e)
         val s=model.state.value
         val code=e.keyCode
         if(code==KeyEvent.KEYCODE_ENTER || code==KeyEvent.KEYCODE_DPAD_CENTER || code==KeyEvent.KEYCODE_NUMPAD_ENTER){
-            if(e.action==KeyEvent.ACTION_DOWN && e.repeatCount==0)held=true
+            if(e.action==KeyEvent.ACTION_DOWN){
+                if(e.repeatCount==0)held=true
+                else if(held && e.eventTime-e.downTime>=500L){
+                    held=false
+                    management.openMenu()
+                }
+            }
             if(e.action==KeyEvent.ACTION_UP && held){
                 held=false
                 if(e.isCanceled)return true
+                if(e.eventTime-e.downTime>=500){management.openMenu();return true}
                 val g=s.group ?: return true
                 val p=s.selected
-                if(e.eventTime-e.downTime>=500)editor.showChannel(g,s.channels)
-                else if(p==null || System.currentTimeMillis() in p.start until p.end){
+                if(p==null || System.currentTimeMillis() in p.start until p.end){
                     dismiss()
                     if(g.broadcasts.none(playing))tune(g.preferred)
                 }else scope?.launch { cinemaAction(context,repo,g,p,detail?.takeIf { it.show.start==p.start && it.show.title==p.title }?.show ?: p,dismiss) }
@@ -262,7 +268,7 @@ internal class CinemaGuide(private val context:android.content.Context,private v
             KeyEvent.KEYCODE_DPAD_UP->model.vertical(-1)
             KeyEvent.KEYCODE_DPAD_DOWN->model.vertical(1)
             KeyEvent.KEYCODE_GUIDE->model.home()
-            KeyEvent.KEYCODE_MENU->s.group?.let { editor.showChannel(it,s.channels) }
+            KeyEvent.KEYCODE_MENU->if(e.repeatCount==0)management.openMenu()
             KeyEvent.KEYCODE_INFO->s.selected?.let { cinemaDialog(context,it) }
             else->return false
         }
@@ -275,7 +281,7 @@ internal class CinemaGuide(private val context:android.content.Context,private v
         val info=Details(s,repo)
         SideEffect { detail=info }
         CinemaResources {
-            CinemaScreen(s,info,logos){
+            CinemaScreen(s,info,logos,management.ui(s)){
                 var last by remember { mutableStateOf<Rect?>(null) }
                 Box(Modifier.fillMaxSize().onGloballyPositioned {
                     val origin=it.positionInWindow()
@@ -286,6 +292,6 @@ internal class CinemaGuide(private val context:android.content.Context,private v
                 })
             }
         }
-        editor.Content()
+        management.Content()
     }
 }

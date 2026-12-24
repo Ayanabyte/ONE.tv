@@ -4,6 +4,11 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,7 +47,7 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
     }
 }
 
-@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos){
+@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos,management:CinemaManagementUi=CinemaManagementUi()){
     val nowX=D.x(s.now,s.start)
     val context=LocalContext.current
     val bold=remember { context.resources.getFont(R.font.inter_700) }
@@ -64,13 +69,16 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                 val active=i+s.first==s.focus
                 val list=s.rows[g.key]
                 Row(Modifier.height(D.rowH.px).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Row(Modifier.size(D.channel.px,D.rowH.px).background(D.station,RoundedCornerShape(D.radius.px)).padding(horizontal=6.px),
+                    Row(Modifier.size(D.channel.px,D.rowH.px).background(D.station,RoundedCornerShape(D.radius.px))
+                        .then(if(management.editing && active)Modifier.border(2.px,D.selected,RoundedCornerShape(D.radius.px)) else Modifier)
+                        .padding(horizontal=6.px),
                         verticalAlignment=Alignment.CenterVertically){
                         val number=(g.preferred as? Broadcast.Terrestrial)?.channel?.number.orEmpty()
                         CinemaText(number.ifBlank { (i+s.first+1).toString() },22,D.number,Modifier.width(44.px),center=true)
                         Box(Modifier.weight(1f).height(62.px),contentAlignment=Alignment.Center){
                             CinemaLogo(logos,g.preferred,s.revision)
                         }
+                        management.marks[g.key]?.let { mark->CinemaText(mark,20,D.selected,bold=true) }
                     }
                     Spacer(Modifier.width((D.axis-D.margin-D.channel).px))
                     Box(Modifier.width(D.track.px).fillMaxHeight().clipToBounds()){
@@ -110,6 +118,9 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
     }
 }
 
+internal fun cinemaMarqueeDistance(selected:Boolean,titleWidth:Float,available:Float,gap:Float):Float =
+    if(selected && available>0f && titleWidth>available)titleWidth+gap else 0f
+
 @Composable internal fun CinemaBlock(p:GridProgramme,l:Float,r:Float,nowX:Float,selected:Boolean,ended:Boolean,
     bold:Typeface,normal:Typeface,empty:Boolean=false,bitmap:Bitmap?=null){
     val width=r-l
@@ -118,6 +129,28 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
     val timePaint=remember(normal){TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{typeface=normal}}
     val clock=remember(p.start,p.end){D.time(p.start)+"–"+D.time(p.end)}
     val title=p.title.replace('\n',' ').replace('\r',' ')
+    val scale=with(LocalDensity.current){1.px.toPx()}
+    val titleWidth=remember(title,bold,scale){
+        TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface=bold;textSize=22*scale }.measureText(title)
+    }
+    val clockWidth=remember(clock,normal,scale){
+        TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { typeface=normal;textSize=16*scale }.measureText(clock)
+    }
+    val needed=titleWidth+12*scale+clockWidth
+    val (a,b)=safeTextArea(thumb+12,width-9,nowX-l,needed/scale)
+    val available=(b-a)*scale
+    val distance=cinemaMarqueeDistance(selected && !empty && width>=D.textAt,titleWidth,available,36*scale)
+    val scroll=remember(title,selected,distance){Animatable(0f)}
+    val preview=LocalInspectionMode.current
+    LaunchedEffect(scroll,preview){
+        if(!preview && distance>0f){
+            while(true){
+                delay(1100L)
+                scroll.animateTo(distance,tween(durationMillis=(distance/(45*scale)*1000).toInt().coerceAtLeast(600),easing=LinearEasing))
+                scroll.snapTo(0f)
+            }
+        }
+    }
     Box(Modifier.layout { measurable,constraints->
         val left=l.px.roundToPx()
         val w=(r.px.roundToPx()-left).coerceAtLeast(1)
@@ -133,7 +166,6 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
             if(ended)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.65f)))
         }
         if(width>=D.textAt)Canvas(Modifier.fillMaxSize()){
-            val scale=1.px.toPx()
             val tp=titlePaint.apply {
                 textSize=22*scale
                 color=(if(selected)D.ink else if(ended)D.faded else Color.White).toArgb()
@@ -142,15 +174,18 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                 textSize=16*scale
                 color=(if(selected)D.inkTime else if(ended)D.fadedTime else D.muted).toArgb()
             }
-            val needed=tp.measureText(title)+12*scale+sp.measureText(clock)
-            val (a,b)=safeTextArea(thumb+12,width-9,nowX-l,needed/scale)
-            val available=(b-a)*scale
             if(available>0){
                 val baseline=size.height/2-(tp.ascent()+tp.descent())/2
-                val display=TextUtils.ellipsize(title,tp,available,TextUtils.TruncateAt.END).toString()
                 clipRect(a*scale,0f,b*scale,size.height){
-                    drawContext.canvas.nativeCanvas.drawText(display,a*scale,baseline,tp)
-                    if(needed<=available)drawContext.canvas.nativeCanvas.drawText(clock,a*scale+tp.measureText(title)+12*scale,baseline,sp)
+                    if(distance>0f){
+                        val x=a*scale-scroll.value
+                        drawContext.canvas.nativeCanvas.drawText(title,x,baseline,tp)
+                        drawContext.canvas.nativeCanvas.drawText(title,x+distance,baseline,tp)
+                    }else{
+                        val display=TextUtils.ellipsize(title,tp,available,TextUtils.TruncateAt.END).toString()
+                        drawContext.canvas.nativeCanvas.drawText(display,a*scale,baseline,tp)
+                        if(needed<=available)drawContext.canvas.nativeCanvas.drawText(clock,a*scale+titleWidth+12*scale,baseline,sp)
+                    }
                 }
             }
         }

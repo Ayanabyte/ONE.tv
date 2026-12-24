@@ -75,4 +75,46 @@ class CinemaScreenTest {
             ui.onNodeWithContentDescription(ageMark(key)).assertIsDisplayed()
         }
     }
+    @Test fun cinematicEditorOpensTheSameOptionsAndReturnsFromChannelPage(){
+        lateinit var manager:CinemaChannelManagement
+        lateinit var model:CinemaGuideViewModel
+        val store=androidx.lifecycle.ViewModelStore()
+        val context=ui.activity
+        ui.runOnUiThread {
+            val repo=CatalogRepository(context)
+            model=androidx.lifecycle.ViewModelProvider(store,object:androidx.lifecycle.ViewModelProvider.Factory{
+                @Suppress("UNCHECKED_CAST")
+                override fun <T:androidx.lifecycle.ViewModel> create(modelClass:Class<T>):T=CinemaGuideViewModel(repo) as T
+            })[CinemaGuideViewModel::class.java]
+            manager=CinemaChannelManagement(context,repo,model,{}, {})
+            val sample=cinemaSample()
+            manager.setChannels(sample.channels,sample.live,null)
+            manager.openMenu()
+        }
+        try{
+            ui.setContent { one.tv.ui.theme.OneTheme { manager.Content() } }
+            ui.onNodeWithText("Opciones de la parrilla").assertIsDisplayed()
+            ui.onAllNodesWithText("Editar canal").onFirst().assertIsDisplayed()
+            ui.onNodeWithText("Gestionar visibilidad").assertIsDisplayed()
+            ui.onNodeWithText("Asignar EPG por lotes").assertIsDisplayed()
+            ui.onNodeWithText("Reordenar canales").assertIsDisplayed()
+            ui.runOnIdle {
+                manager.editor.key(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+            }
+            ui.onNodeWithText("EPG para fanart").assertIsDisplayed()
+            ui.runOnIdle {
+                manager.editor.key(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_BACK))
+            }
+            ui.onNodeWithText("Opciones de la parrilla").assertIsDisplayed()
+            ui.runOnIdle {
+                manager.editor.key(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+                manager.editor.key(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+                assertEquals(true,manager.batchActive)
+                val before=manager.ui(model.state.value).marks[model.state.value.group!!.key]
+                manager.batchKey(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+                manager.batchKey(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+                assertEquals(if(before=="✓")"×" else "✓",manager.ui(model.state.value).marks[model.state.value.group!!.key])
+            }
+        }finally{ui.runOnUiThread { store.clear() }}
+    }
 }

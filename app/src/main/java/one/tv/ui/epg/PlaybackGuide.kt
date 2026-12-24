@@ -50,7 +50,7 @@ internal class PlaybackGuide(
     private val sourcePreferences=one.tv.system.preferences.OnePreferences.sources(context)
 
     private fun reloadEditedChannels(channel:Broadcast){
-        groups=unifyChannels(localChannels,internetChannels,sourcePreferences,includeHidden=fullGuide!=null)
+        groups=unifyChannels(localChannels,internetChannels,sourcePreferences,includeHidden=fullGuide!=null || cinema!=null)
         fullGuide?.setChannels(groups,channel)
         cinema?.setChannels(groups,channel)
     }
@@ -149,7 +149,7 @@ internal class PlaybackGuide(
             val local = terrestrial()
             localChannels=local
             internetChannels=online
-            val result = withContext(Dispatchers.Default){ unifyChannels(local,online,sourcePreferences,includeHidden=fullGuide!=null) }
+            val result = withContext(Dispatchers.Default){ unifyChannels(local,online,sourcePreferences,includeHidden=fullGuide!=null || cinema!=null) }
             index = result.indexOfFirst { it.broadcasts.any(playing) }.coerceAtLeast(0)
             groups = result
             fullGuide?.setChannels(result)

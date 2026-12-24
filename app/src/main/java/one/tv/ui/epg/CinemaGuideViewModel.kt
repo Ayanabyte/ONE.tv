@@ -62,11 +62,22 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
     }
     fun channels(groups:List<ChannelGroup>,live:Broadcast?,edited:Broadcast?){
         val s=current.value
-        val index=groups.indexOfFirst { g->g.broadcasts.any { it==(edited ?: live) } }
+        val index=groups.indexOfFirst { g->g.broadcasts.any { it.editorId()==(edited ?: live)?.editorId() } }
             .takeIf { it>=0 } ?: s.focus.coerceAtMost(maxOf(0,groups.lastIndex))
         val first=(index-3).coerceIn(0,maxOf(0,groups.size-D.rows))
         current.value=s.copy(channels=groups,first=first,focus=index,live=live,revision=s.revision+1,rows=emptyMap())
         refresh()
+    }
+    // Batch editing can reorder the list without discarding the programme rows.
+    fun present(groups:List<ChannelGroup>,selectedKey:String?){
+        val s=current.value
+        val index=groups.indexOfFirst { it.key==selectedKey }.takeIf { it>=0 }
+            ?: s.focus.coerceIn(0,groups.lastIndex.coerceAtLeast(0))
+        val first=s.first.coerceIn(maxOf(0,index-D.rows+1),index)
+            .coerceAtMost((groups.size-D.rows).coerceAtLeast(0))
+        val next=s.copy(channels=groups,first=first,focus=index)
+        current.value=next
+        if(next.visible.map { it.key }!=s.visible.map { it.key }) refresh(reuseVisible=load?.isActive!=true)
     }
     private fun refresh(reuseVisible:Boolean=false){
         load?.cancel()

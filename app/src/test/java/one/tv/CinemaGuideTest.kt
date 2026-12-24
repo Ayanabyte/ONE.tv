@@ -78,6 +78,12 @@ class CinemaGuideTest {
         assertEquals(CinemaRatings.ages.keys,marks.keys)
         marks.forEach { (key,mark)->assertEquals(mark,ageMark(key)) }
     }
+    @Test fun onlyFocusedOverflowingTitlesScroll(){
+        assertEquals(0f,cinemaMarqueeDistance(false,300f,100f,30f),0f)
+        assertEquals(0f,cinemaMarqueeDistance(true,100f,100f,30f),0f)
+        assertEquals(0f,cinemaMarqueeDistance(true,300f,0f,30f),0f)
+        assertEquals(330f,cinemaMarqueeDistance(true,300f,100f,30f),0f)
+    }
     @Test fun replayIsBounded(){
         val p=cinemaSample().selected!!
         val url="https://example.org/{utc}/{duration}"
