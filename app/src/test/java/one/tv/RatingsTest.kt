@@ -36,11 +36,18 @@ class RatingsTest {
                 for((id,year) in listOf("tt0025504" to 1934,"tt0033910" to 1941,"tt0405159" to 2004)){
                     db.execSQL("INSERT INTO titles VALUES(?,?,?,?,?,?,?)",arrayOf(id,"Million Dollar Baby","Million Dollar Baby",year,"movie","million dollar baby","million dollar baby"))
                 }
+                db.execSQL("INSERT INTO titles VALUES('tt1386697','Suicide Squad','Suicide Squad',2016,'movie','suicide squad','suicide squad')")
+                db.execSQL("INSERT INTO ratings VALUES('tt1386697','profanity',2,0)")
                 db.execSQL("INSERT INTO artwork VALUES('tt0405159','https://image.tmdb.org/t/p/original/film.jpg','')")
                 db.execSQL("INSERT INTO ratings VALUES('tt0405159','violence_gore',2,0)")
                 db.execSQL("INSERT INTO ratings VALUES('tt0405159','sex_nudity',0,0)")
             }
             val p=GridProgramme(0,127*60000L,"Million Dollar Baby","","https://image.tmdb.org/t/p/w500/film.jpg","","","","","",genre="Cine")
+            val spanish=p.copy(title="Escuadrón Suicida",image="")
+            assertEquals("tt1386697",Ratings.resolve(c,spanish,null,null).id)
+            assertTrue(Ratings.resolve(c,spanish.copy(year="2021"),null,null).id.isBlank())
+            val translated=TmdbInfo(year="2016",movieTitles=listOf("Suicide Squad"))
+            assertEquals("tt1386697",Ratings.resolve(c,spanish.copy(title="Otro título"),translated,null).id)
             val matched=Ratings.resolve(c,p,null,null)
             assertEquals("tt0405159",matched.id)
             assertEquals(2,matched.levels.single { it.icon=="violencia" }.severity)

@@ -96,6 +96,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
             val lookup=base.copy(year=base.year.ifBlank { posters?.year.orEmpty() },
                 image=poster.image, imageAlternatives=(urls.drop(1)+listOf(base.image)+base.imageAlternatives).filter(String::isNotBlank).distinct())
             val local=Ratings.resolve(c,lookup,null,null)
+            Ratings.report(c,lookup,local,null,null)
             value=CinemaDetail(poster.copy(age=poster.age.ifBlank { local.age }),Ratings.combine(base.descriptors,local.levels,true))
             val tm=TmdbSettings(c)
             val tr=TraktSettings(c)
@@ -103,6 +104,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
             val k=if(tr.enabled)Trakt.lookup(c,lookup,t) else null
             val resolved=Ratings.resolve(c,lookup,t,k)
             val match=if(resolved.id.isBlank() && t?.imdbId.isNullOrBlank() && k?.metadata?.imdbId.isNullOrBlank())local else resolved
+            Ratings.report(c,lookup,match,t,k)
             val desc=Tmdb.allowsGuideField(c,group,1)
             val enriched=Trakt.enrich(c,Tmdb.enrich(c,poster,t,desc),k,desc)
             val allowed=Tmdb.allowsGuideField(c,group,2)

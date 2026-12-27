@@ -42,6 +42,10 @@ class TmdbTest {
         assertNull(Tmdb.chooseByRuntime(127,mapOf(1 to 0,70 to 132)))
         assertNull(Tmdb.chooseByRuntime(127,mapOf(1 to 110,70 to 132)))
     }
+    @Test fun englishTitleFromTranslations(){
+        val d=JSONObject("""{"translations":{"translations":[{"iso_639_1":"en","data":{"title":"Suicide Squad"}},{"iso_639_1":"es","data":{"title":"Escuadrón Suicida"}}]}}""")
+        assertEquals(listOf("Suicide Squad"),Tmdb.translatedTitles(d,"en"))
+    }
     @Test fun credentialFormat(){
         assertTrue(Tmdb.validCredential("a".repeat(32)))
         assertFalse(Tmdb.validCredential("https://example.com/"))

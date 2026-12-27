@@ -41,8 +41,11 @@ class TclNativeEpgProbe {
             if(active(token)){
                 val result=read(context,target,token)
                 if(result!=STOP && active(token)){
-                    if(result==EMPTY && attempt==1)queue(context,target,token,2,13)
-                    else queue(context,target,token,1,600)
+                    if(result==EMPTY){
+                        val wait=when(attempt){1->10L;2->25L;else->90L}
+                        Log.i(TAG,"EPG incomplete for "+target.name+"; retry in "+wait+"s")
+                        queue(context,target,token,minOf(3,attempt+1),wait)
+                    }else queue(context,target,token,1,600)
                 }
             }
         },delay,TimeUnit.SECONDS)
@@ -59,7 +62,7 @@ class TclNativeEpgProbe {
         try {
             if(!active(token))return STOP
             val catalog=Catalog.open(context)
-            if(!NativeGuideStore.wantsRead(catalog))return STOP
+            if(!NativeGuideStore.wantsRead(catalog))return OK
             val channels=manager(context,"TTvChannelManager")
             val current=channels.javaClass.getMethod("getCurrentProgramInfo").invoke(channels)
                 ?.let(::nativeChannel)?:return EMPTY
@@ -70,7 +73,7 @@ class TclNativeEpgProbe {
             }
             val epg=manager(context,"TTvEpgManager")
             val now=System.currentTimeMillis()
-            val events=events(epg,current.index,now,token)
+            val events=events(epg,current.index,now,token).filter { it.end>now }
             if(!active(token))return STOP
             val saved=NativeGuideStore.save(catalog,listOf(NativeStation(target.key,target.name,events)),now)
             Log.i(TAG,"Imported "+saved+" programmes for "+target.name+" index="+current.index)
@@ -78,10 +81,10 @@ class TclNativeEpgProbe {
 
             // TCL's vendor API may terminate this process when queried for an
             // non-tuned channel. Only the verified current channel is read.
-            return if(saved>0)OK else EMPTY
+            return if(saved>0 && events.any { it.start<=now && it.end>now } && events.any { it.start>now })OK else EMPTY
         }catch(e:Exception){
-            Log.w(TAG,"Native EPG stopped: "+root(e).javaClass.simpleName+" "+clean(root(e).message.orEmpty(),200))
-            return STOP
+            Log.w(TAG,"Native EPG read failed: "+root(e).javaClass.simpleName+" "+clean(root(e).message.orEmpty(),200))
+            return if(e is NoSuchMethodException || e is ClassNotFoundException)STOP else EMPTY
         }catch(e:LinkageError){
             Log.w(TAG,"Native EPG library unavailable")
             return STOP

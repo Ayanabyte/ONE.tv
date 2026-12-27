@@ -10,7 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal data class Advisory(val icon:String,val label:String,val severity:Int?=null,val conflict:Boolean=false)
-internal data class CatalogMatch(val levels:List<Advisory> = emptyList(),val id:String="",val poster:String="",val fanart:String="",val age:String="")
+internal data class CatalogMatch(val levels:List<Advisory> = emptyList(),val id:String="",val poster:String="",val fanart:String="",val age:String="",val reason:String="Sin coincidencia fiable")
 internal object Ratings {
     private const val V1="a81541f0b3b0b3611f577c10bd360c76c75d4fa044849d4b23587b12e6f644f6"
     private fun file(c:Context)=File(c.noBackupFilesDir,"ratings-v1.sqlite")
@@ -123,6 +123,35 @@ internal object Ratings {
         return null
     }
 
+    private val offline=mapOf("escuadron suicida" to ("Suicide Squad" to "2016"),
+        "el escuadron suicida" to ("The Suicide Squad" to "2021"))
+    @Volatile var lastMovie="Selecciona una película en la guía cinematográfica."
+        private set
+    fun report(c:Context,p:GridProgramme,m:CatalogMatch,t:TmdbInfo?,k:TraktInfo?,remember:Boolean=true):String {
+        val lines=listOf(p.title.take(100)+" "+p.year,m.reason,
+            "IMDb "+m.id.ifBlank { "—" }+" · TMDB "+(t?.tmdbId?.toString() ?: "—"),
+            (t?.movieTitles.orEmpty()+k?.metadata?.movieTitles.orEmpty()).distinct().joinToString(" / ").take(120),
+            m.levels.filter { it.severity!=null }.joinToString(" · ") { it.label+" "+it.severity })
+        val message=lines.filter(String::isNotBlank).joinToString("\n")
+        if(remember && (Tmdb.query(p)?.type=="movie" || t?.mediaType=="movie" || k?.mediaType=="movie")){
+            lastMovie=message
+            if(c.getSharedPreferences("ratings_sync",0).getBoolean("trace",false))
+                android.util.Log.i("OneRatings",message.replace('\n',' '))
+        }
+        return message
+    }
+    suspend fun stats(c:Context):String=withContext(Dispatchers.IO){
+        if(!installed(c))return@withContext "Base sin instalar"
+        try {
+            SQLiteDatabase.openDatabase(file(c).path,null,SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { db ->
+                fun count(sql:String)=android.database.DatabaseUtils.longForQuery(db,sql,null)
+                val films=count("SELECT count(*) FROM titles WHERE kind IN ('movie','tvMovie')")
+                val levels=count("SELECT count(*) FROM ratings")
+                "SQLite v"+db.version+" · "+file(c).length()/1048576+" MiB · $films películas · $levels niveles"
+            }
+        }catch(_:android.database.SQLException){"Error de lectura de SQLite"}
+    }
+
     suspend fun lookup(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):List<Advisory> = resolve(c,show,tmdb,trakt).levels
     suspend fun resolve(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):CatalogMatch = withContext(Dispatchers.IO){
         val q=Tmdb.query(show) ?: return@withContext CatalogMatch()
@@ -130,7 +159,7 @@ internal object Ratings {
         val ids=listOfNotNull(tmdb?.imdbId,trakt?.metadata?.imdbId).filter { it.matches(Regex("tt[0-9]+")) }.distinct()
         if(ids.size>1 || (q.episode!=null && ids.isEmpty()))return@withContext CatalogMatch()
         val fallback=CatalogMatch(id=ids.singleOrNull().orEmpty())
-        if(!installed(c))return@withContext fallback
+        if(!installed(c))return@withContext fallback.copy(reason="Base sin instalar")
         try {
             SQLiteDatabase.openDatabase(file(c).path,null,SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { db ->
                 fun unique(sql:String,vararg args:String)=db.rawQuery(sql,args).use {
@@ -140,7 +169,21 @@ internal object Ratings {
                     unique("SELECT DISTINCT imdb_id FROM external_ids WHERE provider='tmdb' AND media_type=? AND external_id=? LIMIT 2",tmdb.mediaType,tmdb.tmdbId.toString()) else null
                 val years=listOfNotNull(tmdb?.year,trakt?.metadata?.year).filter { it.matches(Regex("[0-9]{4}")) }.distinct()
                 val query=if(q.year.isBlank() && years.size==1)q.copy(year=years.single()) else q
-                val id=ids.singleOrNull() ?: external ?: findByProgramme(db,query,show)
+                val direct=ids.singleOrNull() ?: external
+                var source=if(direct!=null)"Identificador" else "Título EPG"
+                val id=direct ?: findByProgramme(db,query,show) ?: run {
+                    if(q.episode!=null || q.type=="tv" || years.size>1)return@run null
+                    val known=offline[Tmdb.normalize(q.title)]
+                    val names=(tmdb?.movieTitles.orEmpty()+trakt?.metadata?.movieTitles.orEmpty()+listOfNotNull(known?.first))
+                        .distinctBy { Tmdb.normalize(it) }
+                    val hits=names.mapNotNull { name ->
+                        val year=if(known?.first==name)known.second else query.year
+                        if(query.year.isNotBlank() && year!=query.year)return@mapNotNull null
+                        findByProgramme(db,query.copy(title=name,year=year,type="movie"),show)?.let { it to name }
+                    }.distinctBy { it.first }.singleOrNull()
+                    if(hits!=null)source="Título alternativo · "+hits.second
+                    hits?.first
+                }
                 if(id==null)return@use fallback
                 val result=categories.toMutableMap()
                 db.rawQuery("SELECT category,severity,conflict FROM ratings WHERE imdb_id=?",arrayOf(id)).use { rows ->
@@ -151,13 +194,14 @@ internal object Ratings {
                     }
                 }
                 val levels=if(result.values.any { it.severity!=null })result.values.toList() else emptyList()
-                if(db.version<2)return@use CatalogMatch(levels,id)
+                val reason=source+if(levels.isEmpty())" · Sin niveles en SQLite" else " · SQLite leído"
+                if(db.version<2)return@use CatalogMatch(levels,id,reason=reason)
                 val age=unique("SELECT DISTINCT rating FROM certificates WHERE imdb_id=? AND note='' AND rating IN ('0','7','12','16','18','TP','X','A') LIMIT 2",id).orEmpty()
                 val art=db.rawQuery("SELECT poster,fanart FROM artwork WHERE imdb_id=?",arrayOf(id)).use {
                     if(it.moveToFirst())it.getString(0).orEmpty() to it.getString(1).orEmpty() else "" to ""
                 }
-                CatalogMatch(levels,id,art.first,art.second,if(age=="A")"TP" else age)
+                CatalogMatch(levels,id,art.first,art.second,if(age=="A")"TP" else age,reason)
             }
-        }catch(_:android.database.SQLException){fallback}
+        }catch(_:android.database.SQLException){fallback.copy(reason="Error de lectura de SQLite")}
     }
 }

@@ -71,7 +71,7 @@ internal class TmdbSettings(context:Context,private val provider:String="tmdb"){
 internal data class TmdbQuery(val title:String,val year:String,val season:Int?,val episode:Int?,val type:String?)
 internal data class TmdbInfo(val description:String="",val poster:String="",val fanart:String="",val still:String="",
     val logo:String="",val genre:String="",val year:String="",val country:String="",val credits:String="",
-    val age:String="",val score:String="",val tmdbId:Int?=null,val mediaType:String?=null,val imdbId:String?=null)
+    val age:String="",val score:String="",val tmdbId:Int?=null,val mediaType:String?=null,val imdbId:String?=null,val movieTitles:List<String> = emptyList())
 
 internal object Tmdb {
     private val http=OkHttpClient.Builder().connectTimeout(6,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
@@ -170,11 +170,32 @@ internal object Tmdb {
         }catch(e:CancellationException){throw e}
         catch(_:Exception){null}
     }
+    internal fun translatedTitles(d:JSONObject,language:String):List<String> =
+        d.optJSONObject("translations")?.items("translations").orEmpty()
+            .filter { it.str("iso_639_1")==language }
+            .mapNotNull { it.optJSONObject("data")?.str("title") }.filter(String::isNotBlank).distinct()
+
     private fun fetch(key:String,lang:String,q:TmdbQuery,images:List<String>,minutes:Int):TmdbInfo?{
         val search=request(key,"search/multi",mapOf("query" to q.title,"language" to lang,"include_adult" to "false"))
         // Do not guess if the result list is truncated.
         if(search.optInt("total_pages",1)>1)return null
-        val matches=candidates(q,search.items("results"))
+        var matches=candidates(q,search.items("results"))
+        if(matches.isEmpty() && q.type=="movie"){
+            // Verify the Spanish title against official translations before accepting an English hit.
+            val english=request(key,"search/movie",mapOf("query" to q.title,"language" to "en-US","include_adult" to "false"))
+            if(english.optInt("total_pages",1)>1)return null
+            val possible=english.items("results").filter { item ->
+                item.optInt("id")>0 && !item.optBoolean("adult") &&
+                    (q.year.isBlank() || item.str("release_date").take(4)==q.year)
+            }.distinctBy { it.optInt("id") }
+            if(possible.size !in 1..4)return null
+            matches=possible.filter { item ->
+                val translations=request(key,"movie/"+item.optInt("id")+"/translations",emptyMap())
+                val names=translations.items("translations").filter { it.str("iso_639_1") in setOf("es","en") }
+                    .mapNotNull { it.optJSONObject("data")?.str("title") }
+                (names+listOf(item.str("title"),item.str("original_title"))).any { normalize(it)==normalize(q.title) }
+            }.map { it.put("media_type","movie") }
+        }
         val match=matches.singleOrNull() ?: chooseByArtwork(matches,images) ?: run {
             if(q.type!="movie" || q.year.isNotBlank() || minutes !in 60..240 || matches.size !in 2..4 ||
                 matches.any { it.optInt("id")<=0 })return null
@@ -189,7 +210,7 @@ internal object Tmdb {
         val id=match.optInt("id")
         if(id<=0)return null
         val d=request(key,"$type/$id",mapOf("language" to lang,
-            "append_to_response" to if(type=="movie")"credits,release_dates,images,external_ids" else "credits,content_ratings,images,external_ids",
+            "append_to_response" to if(type=="movie")"credits,release_dates,images,external_ids,translations" else "credits,content_ratings,images,external_ids",
             "include_image_language" to lang.substringBefore('-')+",null,en"))
         val episode=if(type=="tv" && q.season!=null && q.episode!=null)
             request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits,external_ids")) else null
@@ -210,7 +231,8 @@ internal object Tmdb {
             image(logo?.str("file_path").orEmpty(),"w500"),d.items("genres").joinToString(", "){it.str("name")},
             d.str(if(type=="movie")"release_date" else "first_air_date").take(4),
             d.items("production_countries").joinToString(", "){it.str("iso_3166_1")},credits,age,
-            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type,if(q.episode!=null && episode==null)null else (episode ?: d).optJSONObject("external_ids")?.str("imdb_id"))
+            if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type,if(q.episode!=null && episode==null)null else (episode ?: d).optJSONObject("external_ids")?.str("imdb_id"),
+            movieTitles=if(type=="movie")(listOf(d.str("original_title"),d.str("title"))+translatedTitles(d,"en")).filter(String::isNotBlank).distinct() else emptyList())
     }
     fun allowsGuideField(context:Context,group:ChannelGroup?,field:Int):Boolean {
         val (list,station)=group?.preferred?.guideStation() ?: return false

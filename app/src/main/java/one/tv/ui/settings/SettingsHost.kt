@@ -177,6 +177,7 @@ internal class SettingsHost(
                 link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()},
                 link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings activo" else "Avisos XMLTV · Importar por QR"){
                     page("Clasificaciones y niveles",listOf(
+                        Option("Diagnóstico de OneTV-Ratings"){ratingsDiagnostics()},
                         Option("Introducir token mediante QR"){startTmdbQr(forGithub=true)},
                         Option("Introducir token manualmente",if(ratingsKey.hasKey)"Guardado" else "OneTV-Ratings · Contents: Read-only"){
                             form=Form("Token de acceso específico",listOf("github_pat_…"),setOf(0)){values->
@@ -197,6 +198,41 @@ internal class SettingsHost(
                 host.startActivity(Intent(host,UpdateActivity::class.java))
             })
         })
+    }
+    private fun ratingsDiagnostics(){
+        val prefs=host.getSharedPreferences("ratings_sync",0)
+        scope.launch {
+            val stats=Ratings.stats(host)
+            if(host.isFinishing || host.isDestroyed)return@launch
+            val trace=prefs.getBoolean("trace",false)
+            android.app.AlertDialog.Builder(host).setTitle("OneTV-Ratings")
+                .setMessage(stats+"\n"+OnlineRatings.status(host)+"\n\nÚltima película · EPG cinematográfica\n"+Ratings.lastMovie)
+                .setPositiveButton("Cerrar",null)
+                .setNeutralButton(if(trace)"Desactivar registro" else "Registrar en OneRatings"){_,_->
+                    prefs.edit().putBoolean("trace",!trace).apply()
+                    toast(if(trace)"Registro desactivado" else "Registro de títulos activado en Logcat")
+                }
+                .setNegativeButton("Buscar película"){_,_->
+                    form=Form("Buscar película",listOf("Título","Año (opcional)")){ values ->
+                        val title=values.first().trim()
+                        val year=values.getOrNull(1).orEmpty().trim()
+                        if(title.isEmpty() || (year.isNotEmpty() && !year.matches(Regex("[0-9]{4}"))))"Revisa el título y el año"
+                        else {
+                            scope.launch {
+                                val p=GridProgramme(0,0,title,"","","","","","","",genre="Cine",year=year)
+                                val local=Ratings.resolve(host,p,null,null)
+                                val t=if(local.levels.isEmpty() && tmdb.enabled)Tmdb.lookup(host,p) else null
+                                val k=if(local.levels.isEmpty() && trakt.enabled)Trakt.lookup(host,p,t) else null
+                                val m=if(t==null && k==null)local else Ratings.resolve(host,p,t,k)
+                                if(!host.isFinishing && !host.isDestroyed)android.app.AlertDialog.Builder(host)
+                                    .setTitle("Consulta de película").setMessage(Ratings.report(host,p,m,t,k,false))
+                                    .setPositiveButton("Cerrar",null).show()
+                            }
+                            null
+                        }
+                    }
+                }.show()
+        }
     }
     private fun updateRatings(){
         scope.launch { toast("Comprobando OneTV-Ratings…");toast(OnlineRatings.sync(host));refresh() }
