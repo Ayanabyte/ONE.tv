@@ -155,12 +155,14 @@ internal class PlaybackGuide(
             fullGuide?.setChannels(result)
             cinema?.setChannels(result)
         }
+        NativeProviderGuide.Watch(context,groups.flatMap { it.broadcasts }.filterIsInstance<Broadcast.Terrestrial>().map { it.channel })
         cinema?.let { it.Screen();return }
         fullGuide?.let {
             it.Screen()
             return
         }
         val group = groups.getOrNull(index)
+        NativeProviderGuide.Watch(context,group?.broadcasts.orEmpty().filterIsInstance<Broadcast.Terrestrial>().map { it.channel })
         val channel = group?.broadcasts?.firstOrNull(playing) ?: group?.preferred
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         val schedules=remember { mutableStateMapOf<String,Pair<Long,Window?>>() }

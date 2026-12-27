@@ -345,6 +345,7 @@ internal class FullGuide(
 
     @Composable fun Screen(){
 
+        NativeProviderGuide.Watch(context,selectedGroup?.broadcasts.orEmpty().filterIsInstance<Broadcast.Terrestrial>().map { it.channel })
         val assignment=batchRequest
         val cacheRevision by GuideRowsCache.revision.collectAsState()
         LaunchedEffect(assignment){

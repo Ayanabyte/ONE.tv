@@ -40,6 +40,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService epgIo = Executors.newSingleThreadExecutor();
     private final TclNativeEpgProbe nativeEpgProbe = new TclNativeEpgProbe();
+    // The idle collector owns the same TvView only on the foreground home screen.
+    private final java.util.HashMap<Long,Long> idleGuideAttempts=new java.util.HashMap<>();
+    private boolean idleGuideRunning;
+    private long idleGuideGeneration;
+    private final Runnable idleGuideCheck=this::checkIdleGuide;
+    private final Runnable idleGuideFinish=this::finishIdleGuide;
     private final HashSet<Integer> consumed=new HashSet<>();
     private List<Channels.Channel> terrestrial = List.of();
     private List<Channels.Channel> channels = List.of();
@@ -413,6 +419,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             status = "Activa los canales en Ajustes → Fuentes → Canales → TDT.";
         View dashboard = new TvDashboard(this, hp(), active, channels, index, returningFromSettings, status, loading).view();
         overlay.addView(dashboard, new FrameLayout.LayoutParams(-1, -1));
+        startIdleGuide();
     }
     private void syncInteractiveTv(boolean startingTdt) {
         if (preview || browserHost == null) return;
@@ -430,7 +437,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return hbb != null && hbb.interactive() && browserHost.hasFocus();
     }
 
-    private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}nativeEpgProbe.cancel();index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;syncInteractiveTv(true);if(hbb!=null)hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
+    private void select(int next){if(channels.isEmpty())return;stopIdleGuide();if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.HOME);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}nativeEpgProbe.cancel();index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;syncInteractiveTv(true);if(hbb!=null)hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
             @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());if(tdtGuideVideo!=null)tdtGuideVideo.refresh();show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);if(c.service==Channels.Service.TV)nativeEpgProbe.schedule(MainActivity.this,c.input,c.id,c.name,c.serviceId);}
             @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;nativeEpgProbe.cancel();if(hbb!=null)hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
@@ -440,7 +447,84 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{tv.tune(c.input,TvContract.buildChannelUri(c.id));tv.setStreamVolume(1f);getPreferences(MODE_PRIVATE).edit().putLong("lastChannel",c.id).apply();Log.i(TAG,"tune channel="+c.id+" generation="+token);}catch(RuntimeException e){Log.e(TAG,"Tune failed",e);stopPlayback();show("Error de sintonización",false);}
     }
 
+    private boolean idleGuideAllowed() {
+        return !preview && !destroyed && resumed && applicationOpened && tv!=null && !tuning
+                && nav.screen==Navigation.Screen.HOME && libraryTab.isEmpty()
+                && settingsView==null && playbackGuide==null && !loading && !channels.isEmpty();
+    }
+
+    private void startIdleGuide() {
+        main.removeCallbacks(idleGuideCheck);
+        if(idleGuideAllowed() && !idleGuideRunning)main.postDelayed(idleGuideCheck,8000L);
+    }
+
+    private void checkIdleGuide() {
+        if(!idleGuideAllowed() || idleGuideRunning)return;
+        long token=++idleGuideGeneration;
+        long now=SystemClock.elapsedRealtime();
+        List<Channels.Channel> candidates=new ArrayList<>();
+        for(Channels.Channel c:channels){
+            Long last=idleGuideAttempts.get(c.id);
+            if(last==null || now-last>=30*60000L)candidates.add(c);
+        }
+        epgIo.execute(()->{
+            Channels.Channel next=null;
+            for(Channels.Channel c:candidates){
+                if(nativeEpgProbe.needsRefresh(this,c.input,c.id)){next=c;break;}
+            }
+            Channels.Channel chosen=next;
+            main.post(()->{
+                if(token!=idleGuideGeneration || !idleGuideAllowed() || idleGuideRunning)return;
+                if(chosen==null){main.postDelayed(idleGuideCheck,60000L);return;}
+                idleGuideAttempts.put(chosen.id,SystemClock.elapsedRealtime());
+                idleGuideRunning=true;
+                tv.setCallback(new TvView.TvInputCallback(){
+                    private boolean current(String input){return idleGuideRunning && token==idleGuideGeneration &&
+                            idleGuideAllowed() && chosen.input.equals(input);}
+                    @Override public void onVideoAvailable(String input){
+                        if(!current(input))return;
+                        tv.setStreamVolume(0f);
+                        nativeEpgProbe.schedule(MainActivity.this,chosen.input,chosen.id,chosen.name,chosen.serviceId);
+                    }
+                    @Override public void onConnectionFailed(String input){if(current(input))finishIdleGuide();}
+                    @Override public void onDisconnected(String input){if(current(input))finishIdleGuide();}
+                });
+                try {
+                    tv.setStreamVolume(0f);
+                    tv.tune(chosen.input,TvContract.buildChannelUri(chosen.id));
+                    tv.setStreamVolume(0f);
+                    Log.i("OneEpgNative","Idle collection: "+chosen.name);
+                    main.postDelayed(idleGuideFinish,25000L);
+                }catch(RuntimeException e){
+                    Log.w("OneEpgNative","Idle tune unavailable",e);
+                    finishIdleGuide();
+                }
+            });
+        });
+    }
+
+    private void finishIdleGuide(){
+        stopIdleGuide();
+        if(idleGuideAllowed())main.postDelayed(idleGuideCheck,3000L);
+    }
+
+    private void stopIdleGuide(){
+        ++idleGuideGeneration;
+        main.removeCallbacks(idleGuideCheck);
+        main.removeCallbacks(idleGuideFinish);
+        if(!idleGuideRunning)return;
+        idleGuideRunning=false;
+        nativeEpgProbe.cancel();
+        if(tv==null)return;
+        try {
+            tv.setCallback(null);
+            tv.setStreamVolume(0f);
+            tv.reset();
+        }catch(RuntimeException e){Log.w("OneEpgNative","Could not release idle session",e);}
+    }
+
     private void stopPlayback() {
+        stopIdleGuide();
         nativeEpgProbe.cancel();
         if (!tuning) return;
         if (tdtGuideVideo != null) tdtGuideVideo.restore();
@@ -576,6 +660,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         }
         if (nav.screen == Navigation.Screen.LIVE && index >= 0 && !tuning) select(index);
+        else startIdleGuide();
     }
 
     @Override protected void onDestroy() {

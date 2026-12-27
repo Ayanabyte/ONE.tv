@@ -282,6 +282,7 @@ internal class CinemaGuide(private val context:android.content.Context,private v
     }
     @Composable fun Screen(){
         val s by model.state.collectAsState()
+        NativeProviderGuide.Watch(context,s.group?.broadcasts.orEmpty().filterIsInstance<Broadcast.Terrestrial>().map { it.channel })
         val coroutineScope=rememberCoroutineScope()
         DisposableEffect(this){scope=coroutineScope;onDispose {scope=null;preview(null);store.clear()}}
         val info=Details(s,repo)

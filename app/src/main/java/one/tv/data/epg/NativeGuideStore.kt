@@ -44,6 +44,55 @@ internal object NativeGuideStore {
         return source
     }
 
+    // Provider data may be older than a direct EIT read. Fill gaps only;
+    // never replace an overlapping event already received from the tuner.
+    fun mergeProvider(c:Catalog,stations:List<NativeStation>,now:Long):Int {
+        if(stations.isEmpty())return 0
+        var added=0
+        c.db.beginTransaction()
+        try {
+            if(!wantsRead(c))return 0
+            val source=id(c)?:create(c)
+            for(station in stations){
+                val events=station.programmes.filter { it.end>now && it.title.isNotBlank() &&
+                    TclNativeEpgProbe.validInterval(it.start,it.end,now) }.distinctBy { it.start }.sortedBy { it.start }
+                if(events.isEmpty())continue
+                for(event in events){
+                    if(c.rows("SELECT a FROM shows WHERE s=? AND id=? AND a<? AND b>? LIMIT 1",
+                            source,station.id,event.end.toString(),event.start.toString()).isNotEmpty())continue
+                    c.db.execSQL("INSERT OR REPLACE INTO channels VALUES(?,?,?,?,?,?)",
+                        arrayOf<Any>(source,station.id,station.name,"","",""))
+                    c.db.execSQL("INSERT INTO shows VALUES(?,?,?,?,?,?,?,?)",
+                        arrayOf<Any>(source,station.id,event.start,event.end,event.title,event.description,"",""))
+                    added++
+                }
+            }
+            if(added>0){
+                c.db.delete("shows","s=? AND b<?",arrayOf(source,(now-2*DAY).toString()))
+                c.db.execSQL("UPDATE sources SET stamp=?,status=? WHERE id=?",
+                    arrayOf<Any>(now,"Correcta · TDT",source))
+            }
+            c.db.setTransactionSuccessful()
+        }finally{c.db.endTransaction()}
+        if(added>0)GuideRowsCache.invalidate()
+        return added
+    }
+
+    fun needsRefresh(c:Catalog,key:String,now:Long):Boolean{
+        if(!wantsRead(c))return false
+        val source=id(c) ?: return true
+        val rows=c.rows("SELECT a,b FROM shows WHERE s=? AND id=? AND a<? AND b>? ORDER BY a",
+            source,key,(now+2*3600000L).toString(),now.toString())
+        var until=now
+        for(row in rows){
+            val a=row[0].toLongOrNull() ?: continue
+            val b=row[1].toLongOrNull() ?: continue
+            if(a>until+60000L)break
+            until=maxOf(until,b)
+        }
+        return until<now+2*3600000L
+    }
+
     fun save(c:Catalog,stations:List<NativeStation>,now:Long):Int {
         if(stations.none { it.programmes.isNotEmpty() })return 0
         var saved=0

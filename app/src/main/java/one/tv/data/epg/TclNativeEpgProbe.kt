@@ -26,6 +26,12 @@ class TclNativeEpgProbe {
     }
     private data class NativeChannel(val index:Int,val name:String,val locked:Boolean)
 
+    fun needsRefresh(context:Context,input:String,id:Long):Boolean{
+        if(!input.startsWith("com.tcl.tvinput/"))return false
+        return try { NativeGuideStore.needsRefresh(Catalog.open(context),"tdt/$input/$id",System.currentTimeMillis()) }
+        catch(e:RuntimeException){Log.w(TAG,"Could not check guide freshness",e);false}
+    }
+
     @Synchronized fun schedule(context:Context,input:String,id:Long,name:String,serviceId:Int){
         if(worker.isShutdown || !input.startsWith("com.tcl.tvinput/") || name.isBlank())return
         if(activeId==id)return
