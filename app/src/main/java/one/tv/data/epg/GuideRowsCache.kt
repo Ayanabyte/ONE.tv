@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.update
 
 /** Short time windows only. The imported programmes remain in SQLite. */
 internal object GuideRowsCache {
-    data class Key(val channels:List<List<String>>,val start:Long,val end:Long,val revision:Long)
+    data class Key(val channels:List<List<String>>,val start:Long,val end:Long,val revision:Long,val landscape:Boolean?=null)
 
     private val cache=object:LruCache<Key,List<GridProgramme>>(6*1024*1024){
         override fun sizeOf(key:Key,value:List<GridProgramme>):Int = 4096+value.sumOf {
@@ -40,10 +40,10 @@ internal object GuideRowsCache {
         cache.evictAll()
     }
 
-    fun key(group:ChannelGroup,start:Long,end:Long)=Key(group.broadcasts.map {
+    fun key(group:ChannelGroup,start:Long,end:Long,landscape:Boolean?=null)=Key(group.broadcasts.map {
         val (list,station)=it.guideStation()
         listOf(list)+station.take(3)
-    },start,end,revision.value)
+    },start,end,revision.value,landscape)
 
     operator fun get(key:Key)=cache.get(key)
 

@@ -196,7 +196,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                     video()
                     Row(Modifier.padding(12.px).background(D.red,RoundedCornerShape(15.px)).padding(horizontal=10.px,vertical=4.px),
                         verticalAlignment=Alignment.CenterVertically){
-                        CinemaText("●  EN DIRECTO",15,Color.White,bold=true)
+                        CinemaText(if(s.live!=null)"●  EN DIRECTO" else "VISTA PREVIA",15,Color.White,bold=true)
                     }
                     s.live?.let { b->Box(Modifier.align(Alignment.TopEnd).padding(10.px).size(83.px,45.px)){
                         CinemaLogo(logos,b,s.revision)

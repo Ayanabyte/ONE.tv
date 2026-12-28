@@ -147,14 +147,20 @@ internal class SettingsHost(
         rebuild={section()}
         page(categories[category],when(category){
             0 -> listOf(link("Apartados visibles"){tabs(false)},link("Orden de apartados"){tabs(true)},
-                choice("Alineación","alignment","Centrado","Izquierda"),toggle("Mostrar logo","logo"),toggle("Mostrar reloj","clock",false))
-            1 -> listOf(toggle("Mostrar último canal","continue"),
-                choice("Tamaño de tarjetas","cards","Mediano","Pequeño","Grande"))
+                choice("Alineación","alignment","Centrado","Izquierda"),toggle("Mostrar logo","logo"),toggle("Mostrar reloj","clock",true))
+            1 -> listOf(
+                Option("Mostrar último canal",checked=TvWidgetSettings.enabled(prefs,TvWidget.LIVE)){
+                    prefs.edit().putBoolean("tv.widget.LIVE",!TvWidgetSettings.enabled(prefs,TvWidget.LIVE)).apply();refresh()
+                },
+                link("Personalizar widgets"){widgetsPage()},
+                link("Restablecer widgets"){page("¿Restablecer widgets?",listOf(
+                    Option("Cancelar"){backPanel()},Option("Restablecer"){TvWidgetSettings.reset(prefs);backPanel()}))}
+            )
             2 -> listOf(link("Icono del launcher",LauncherIcon.current(host).label){icons()},
                 Option("Opacidad del panel","Ajustar sobre el vídeo",submenu=true){
                     (host as? MainActivity)?.previewGuideOpacity()
                 },
-                choice("Acento","accent","Celeste","Blanco"),
+                choice("Acento","accent","Amarillo","Celeste","Blanco"),
                 choice("Escala de texto","scale","100 %","80 %","90 %","110 %","120 %"),
                 choice("Tamaño de tarjetas","cards","Mediano","Pequeño","Grande"),
                 choice("Tamaño del menú","menuSize","Compacto","Normal"),
@@ -621,7 +627,7 @@ internal class SettingsHost(
         }
     }
     private fun tabs(reorder:Boolean){
-        val order=prefs.getString("tabs","TV,Música,Películas,Series").orEmpty().split(",").toMutableList()
+        val order=TvWidgetSettings.tabs(prefs).toMutableList()
         page(if(reorder)"Orden de apartados" else "Apartados visibles",order.mapIndexed { i,tab->
             if(!reorder)if(tab=="TV")Option("TV","Siempre visible") else toggle(tab,"tab.$tab") else Option(tab,if(i==0)"Primero" else "Mover a la izquierda"){
                 if(i>0){
@@ -630,6 +636,26 @@ internal class SettingsHost(
                     refresh(i-1)
                 }
             }
+        })
+    }
+    private fun widgetsPage(){
+        page("Personalizar widgets",TvWidgetSettings.order(prefs).map { widget->
+            link(widget.title,if(TvWidgetSettings.enabled(prefs,widget))TvWidgetSettings.size(prefs,widget) else "Oculto"){
+                widgetPage(widget)
+            }
+        },message="Activa, ordena y cambia el tamaño de cada widget de TV.")
+    }
+    private fun widgetPage(widget:TvWidget){
+        val items=TvWidgetSettings.order(prefs)
+        val index=items.indexOf(widget)
+        page(widget.title,buildList {
+            add(Option("Mostrar widget",checked=TvWidgetSettings.enabled(prefs,widget)){
+                prefs.edit().putBoolean("tv.widget.${widget.name}",!TvWidgetSettings.enabled(prefs,widget)).apply();refresh()
+            })
+            add(choice("Tamaño","tv.widget.size.${widget.name}","Mediano","Pequeño","Grande"))
+            if(index>0)add(Option("Mover hacia arriba"){TvWidgetSettings.move(prefs,widget,-1);backPanel()})
+            if(index<items.lastIndex)add(Option("Mover hacia abajo"){TvWidgetSettings.move(prefs,widget,1);backPanel()})
+            add(Option("Volver"){backPanel()})
         })
     }
     private fun icons(){

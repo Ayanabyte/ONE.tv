@@ -48,6 +48,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private TdtGuideVideo tdtGuideVideo;
     private PlaybackGuide playbackGuide;
     private boolean fullPlaybackGuide;
+    private View dashboardGuideView;
     private NativeHbb hbb;
     private TextView hud;
     private int index=-1;
@@ -247,11 +248,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     void dashboardTab(String tab) {
         if ("Inicio".equals(tab) || "TV".equals(tab)) screen(Navigation.Screen.CHANNELS);
+        else if ("EPG".equals(tab)) openDashboardGuide();
         else library(tab);
     }
     void dashboardTune(int position) { select(position); }
     void dashboardReload() { load(); }
     void dashboardSettings() { openSettings(); }
+
+    // Open the full EPG with no TV session: do not tune until the user chooses a channel.
+    private void openDashboardGuide() {
+        if (playbackGuide != null || overlay == null) return;
+        stopPlayback();
+        PlaybackGuide guide = PlaybackGuide.forTdt(this, List.copyOf(channels), -1);
+        playbackGuide = guide;
+        fullPlaybackGuide = true;
+        guide.startFullGuide(bounds -> kotlin.Unit.INSTANCE);
+        dashboardGuideView = guide.view();
+        overlay.addView(dashboardGuideView, new FrameLayout.LayoutParams(-1, -1));
+        dashboardGuideView.setFocusableInTouchMode(true);
+        dashboardGuideView.requestFocus();
+    }
 
     private void screen(Navigation.Screen target) {
         libraryTab = "";
@@ -313,6 +329,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }
                 }
             }
+            if (nav.screen == Navigation.Screen.CHANNELS) render();
             return;
         }
         SourceCatalog.Kind kind = SourceCatalog.Kind.forRequest(requestCode);
@@ -364,6 +381,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     void closePlaybackGuide() {
         if (playbackGuide == null) return;
         playbackGuide = null;
+        if (dashboardGuideView != null) {
+            overlay.removeView(dashboardGuideView);
+            dashboardGuideView = null;
+            fullPlaybackGuide = false;
+            return;
+        }
         if (tdtGuideVideo != null) tdtGuideVideo.restore();
         overlay.removeAllViews();
         overlay.setVisibility(View.GONE);
@@ -427,7 +450,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void select(int next){if(channels.isEmpty())return;if(preview){index=Math.floorMod(next,channels.size());Toast.makeText(this,channels.get(index).label()+" · Canal de ejemplo",Toast.LENGTH_SHORT).show();screen(Navigation.Screen.CHANNELS);return;}int i=Math.floorMod(next,channels.size());boolean same=index==i&&tuning;nav.selected();render();if(same){show(channels.get(index).label(),true);return;}nativeEpgProbe.cancel();index=i;Channels.Channel c=channels.get(i);long token=++generation;tuning=true;syncInteractiveTv(true);if(hbb!=null)hbb.channel(c.id,c.serviceId,c.name);show("Sintonizando "+c.label(),false);
         tv.setCallback(new TvView.TvInputCallback(){private boolean current(String input){return !destroyed&&generation==token&&c.input.equals(input);}
-            @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());if(tdtGuideVideo!=null)tdtGuideVideo.refresh();show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);if(c.service==Channels.Service.TV)nativeEpgProbe.schedule(MainActivity.this,c.input,c.id,c.name,c.serviceId);}
+            @Override public void onVideoAvailable(String input){if(!current(input))return;if(hbb!=null)hbb.video(true,sessionId());if(tdtGuideVideo!=null)tdtGuideVideo.refresh();show(c.label(),true);Log.i(TAG,"video ready channel="+c.id);TvHistory.tunedTdt(MainActivity.this,c.input,c.id);if(c.service==Channels.Service.TV)nativeEpgProbe.schedule(MainActivity.this,c.input,c.id,c.name,c.serviceId);}
             @Override public void onVideoUnavailable(String input,int reason){if(!current(input))return;nativeEpgProbe.cancel();if(hbb!=null)hbb.video(false,-1);Log.d(TAG,"video unavailable reason="+reason);}
             @Override public void onConnectionFailed(String input){if(current(input)){nativeEpgProbe.cancel();if(hbb!=null)hbb.video(false,-1);show("No se pudo conectar al sintonizador",false);}}
             @Override public void onDisconnected(String input){if(current(input)){nativeEpgProbe.cancel();if(hbb!=null)hbb.video(false,-1);show("Sintonizador desconectado",false);}}

@@ -555,8 +555,10 @@ internal class FullGuide(
                 Column(Modifier.width(258.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     val playingBroadcast=allGroups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) }
                     val liveChannel=playingBroadcast?.name.orEmpty()
-                    Label(listOf("EN DIRECTO",liveChannel).filter(String::isNotBlank).joinToString(" · "),11,Muted,true)
-                    if(tdtPreview!=null){
+                    Label(if(playingBroadcast==null)"VISTA PREVIA" else "EN DIRECTO · $liveChannel",11,Muted,true)
+                    if(playingBroadcast==null){
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Color.Black),contentAlignment=Alignment.Center){ Label("Selecciona un canal para verlo",12,Muted) }
+                    } else if(tdtPreview!=null){
                         val frame by produceState<Bitmap?>(null,tdtPreview){
                             while(true){
                                 val image=tdtPreview.frame()

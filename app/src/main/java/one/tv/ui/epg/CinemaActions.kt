@@ -52,6 +52,7 @@ internal suspend fun cinemaAction(context:Context,repo:CatalogRepository,g:Chann
             if(old!=null){
                 alarm.cancel(old)
                 old.cancel()
+                TvHistory.reminder(context,TvReminder(g.key,p.start,p.title,g.name),false)
             }else if(p.start>System.currentTimeMillis()){
                 val pi=requireNotNull(PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 try {
@@ -59,6 +60,7 @@ internal suspend fun cinemaAction(context:Context,repo:CatalogRepository,g:Chann
                         alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,p.start,pi)
                     else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,p.start,pi)
                 }catch(_:SecurityException){ alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,p.start,pi) }
+                TvHistory.reminder(context,TvReminder(g.key,p.start,p.title,g.name),true)
             }
         }.show()
         return

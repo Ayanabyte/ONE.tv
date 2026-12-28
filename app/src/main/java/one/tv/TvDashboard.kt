@@ -51,11 +51,10 @@ internal class TvDashboard(
     private val badges by lazy { ChannelLogos(host) }
     private fun flag(key:String,default:Boolean=true)=prefs.getBoolean(key,default)
     private fun value(key:String,default:String)=prefs.getString(key,default) ?: default
-    private val tabs=(value("tabs","TV,Música,Películas,Series").split(",")+listOf("TV"))
-        .filter { it != "Inicio" && it.isNotBlank() && (it=="TV" || flag("tab."+it)) }.distinct()
+    private val tabs=TvWidgetSettings.tabs(prefs).filter { it=="TV" || flag("tab."+it) }
     private var searching by mutableStateOf(false)
     private val last=index.takeIf { it in channels.indices }
-    private val accent=if(value("accent","Celeste")=="Blanco") Paper else Accent
+    private val accent=when(value("accent","Amarillo")){"Blanco"->Paper;"Celeste"->Accent;else->TvGold}
 
     fun view():View=ComposeView(host).apply {
         setContent {
@@ -63,7 +62,7 @@ internal class TvDashboard(
                     if(searching) SearchSheet()
                     val initial=remember { FocusRequester() }
                     val body=remember { FocusRequester() }
-                    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal=Margin)) {
+                    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal=if(current=="TV")16.dp else Margin)) {
                         Header(initial)
                         when(current){
                             "TV" -> Television(body)
@@ -91,14 +90,13 @@ internal class TvDashboard(
         val indicator=value("indicator","Línea")
         val normal=value("menuSize","Compacto")=="Normal"
         val centered=value("alignment","Centrado")=="Centrado"
-        Row(Modifier.fillMaxWidth().height(78.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().height(if(current=="TV")68.dp else 78.dp),verticalAlignment=Alignment.CenterVertically){
             if(flag("logo")){
-                Text(buildAnnotatedString {
-                    append("One")
-                    withStyle(SpanStyle(color=accent)){append(".")}
-                    append("tv")
-                },fontSize=21.sp,fontWeight=FontWeight.Bold,color=Paper)
-                Spacer(Modifier.width(20.dp))
+                AndroidView(factory={ c -> ImageView(c).apply {
+                    scaleType=ImageView.ScaleType.FIT_CENTER
+                    setImageResource(R.drawable.one_dashboard_logo)
+                }},modifier=Modifier.size(115.dp,47.dp))
+                Spacer(Modifier.width(14.dp))
             }
             Row(Modifier.weight(1f).focusGroup(),horizontalArrangement=if(centered) Arrangement.Center else Arrangement.Start){
                 tabs.forEach { tab ->
@@ -109,43 +107,59 @@ internal class TvDashboard(
                                 Label(tab,if(normal)17 else 16,if(!focused && tab==current && indicator=="Texto")accent else if(focused||tab==current) ink else Muted,tab==current)
                             }
                         }
-                        Box(Modifier.width(26.dp).height(2.dp).background(if(current==tab && indicator=="Línea") accent else Color.Transparent))
+                        Box(Modifier.width(60.dp).height(3.dp).background(if(current==tab && indicator=="Línea") accent else Color.Transparent))
                     }
                 }
             }
-            if(flag("clock",false)){
-                AndroidView(factory={ c -> TextClock(c).apply {
-                    format24Hour="HH:mm";format12Hour="HH:mm"
-                    setTextColor(Paper.toArgb())
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,host.resources.displayMetrics.widthPixels/48f)
-                    typeface=Typeface.DEFAULT_BOLD
-                }})
-                Spacer(Modifier.width(10.dp))
-            }
-            IconButton(TvArtwork.Icon.SEARCH,"Buscar canales TDT"){searching=true}
+            IconButton(TvArtwork.Icon.SEARCH,"Buscar canales"){searching=true}
             IconButton(TvArtwork.Icon.GEAR,"Ajustes",Modifier.focusRequester(gear)){host.dashboardSettings()}
+            if(flag("clock",true)){
+                Spacer(Modifier.width(12.dp))
+                Column(horizontalAlignment=Alignment.End){
+                    AndroidView(factory={ c -> TextClock(c).apply {
+                        format24Hour="HH:mm";format12Hour="HH:mm"
+                        setTextColor(Paper.toArgb())
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,host.resources.displayMetrics.widthPixels/49f)
+                        typeface=Typeface.DEFAULT_BOLD
+                    }})
+                    AndroidView(factory={ c -> TextClock(c).apply {
+                        format24Hour="EEE, d MMM";format12Hour="EEE, d MMM"
+                        setTextColor(Muted.toArgb())
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,host.resources.displayMetrics.widthPixels/94f)
+                    }})
+                }
+            }
         }
     }
 
     @Composable private fun SearchSheet(){
         var query by remember { mutableStateOf("") }
         val request=remember { FocusRequester() }
-        val labels=remember(channels){channels.map { Catalog.norm(it.label()) }}
-        val results=remember(query,labels){
-            val q=Catalog.norm(query)
-            labels.indices.filter { labels[it].contains(q) }
+        val groups by produceState<List<ChannelGroup>>(emptyList(),channels){
+            val online=try { catalog.entries(SourceKind.TV) }catch(_:android.database.SQLException){emptyList()}
+            value=withContext(Dispatchers.Default){unifyChannels(channels,online,one.tv.system.preferences.OnePreferences.sources(host))}
         }
-        Sheet("Buscar en la TDT",{searching=false}){
+        val results=remember(query,groups){
+            val q=Catalog.norm(query)
+            groups.filter { g->Catalog.norm(g.name).contains(q) || g.broadcasts.any { b->
+                b is Broadcast.Terrestrial && b.channel.number.contains(query)
+            } }
+        }
+        Sheet("Buscar canales",{searching=false}){
             Label("Nombre o número",14,Muted)
             BasicTextField(query,{query=it},Modifier.fillMaxWidth().focusRequester(request)
                 .border(1.dp,accent).padding(10.dp),textStyle=TextStyle(color=Paper,fontSize=18.sp),
                 singleLine=true,cursorBrush=androidx.compose.ui.graphics.SolidColor(Paper))
             if(results.isEmpty())Label("Sin coincidencias",16,Muted)
             LazyColumn(Modifier.heightIn(max=232.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                items(results){i->
-                    Target(Modifier.fillMaxWidth().height(40.dp),{searching=false;host.dashboardTune(i)}){
-                        ink,_->Label(channels[i].label(),16,ink)
-                    }
+                items(results,key={it.key}){g->
+                    Target(Modifier.fillMaxWidth().height(40.dp),{
+                        searching=false
+                        when(val b=g.preferred){
+                            is Broadcast.Terrestrial->host.dashboardTune(b.index)
+                            is Broadcast.Internet->StreamActivity.openChannel(host,b.entry)
+                        }
+                    }){ ink,_->Label(g.name,16,ink) }
                 }
             }
         }
@@ -158,134 +172,9 @@ internal class TvDashboard(
         }
     }
 
-    @Composable private fun Signal(number:String){
-        Box(Modifier.fillMaxHeight().fillMaxWidth(.39f),contentAlignment=Alignment.Center){
-            Canvas(Modifier.fillMaxSize()){
-                val radius=size.minDimension*.31f
-                repeat(6){ i ->
-                    drawCircle(accent.copy(alpha=.32f-i*.046f),radius*(1+i*.265f),center,style=Stroke(1.dp.toPx()))
-                }
-                drawCircle(accent,4.dp.toPx(),Offset(center.x+radius,center.y))
-            }
-            Label(number,if(number.length>3) 36 else 58,Paper,true)
-        }
-    }
-
-    @Composable private fun Home(focus:FocusRequester){
-        val showRow=flag("channels") && channels.isNotEmpty()
-        val first=showRow && value("rowOrder","Destacado primero")=="Canales primero"
-        val banner=value("banner","Compacto")
-        val resume=last?.takeIf { flag("continue") }
-        val action={ if(resume!=null) host.dashboardTune(resume) else host.dashboardTab("TV") }
-        val caption=if(resume!=null)"Continuar viendo" else "Ver TV"
-        val target=if(first) Modifier else Modifier.focusRequester(focus)
-        if(first) Strip(focus)
-        if(flag("featured") && banner!="Sin banner"){
-            Row(Modifier.fillMaxWidth().height(if(banner=="Grande") 242.dp else 218.dp)
-                .clip(RoundedCornerShape(18.dp)).background(Color(0xFF101012)),
-                verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f).padding(start=30.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    Label(if(resume!=null)"ÚLTIMO CANAL   /   TDT" else "TELEVISIÓN   /   TDT",12,accent,true)
-                    Label(if(resume!=null)channels[resume].name else "TV en directo",36,Paper,true)
-                    Action(caption,target,action)
-                }
-                Signal(resume?.let {channels[it].number.ifBlank {"TV"}} ?: "TV")
-            }
-        } else Action(caption,target,action)
-        if(showRow && !first) Strip(null)
-    }
-
-    @Composable private fun Strip(focus:FocusRequester?){
-        val width=when(value("cards","Mediano")){"Pequeño"->121;"Grande"->184;else->150}
-        val start=last ?: 0
-        val list=rememberLazyListState(start)
-        Column(Modifier.fillMaxWidth().height(182.dp).padding(top=14.dp)){
-            Label("Canales",20,Paper,true)
-            LazyRow(state=list,modifier=Modifier.fillMaxWidth().focusGroup(),
-                contentPadding=PaddingValues(5.dp,10.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                itemsIndexed(channels){ i,c ->
-                    val mod=if(focus!=null && i==start)Modifier.focusRequester(focus) else Modifier
-                    Target(mod.width(width.dp).height(102.dp),{host.dashboardTune(i)}){ ink,on ->
-                        Column(Modifier.fillMaxSize().padding(13.dp),verticalArrangement=Arrangement.SpaceBetween){
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                Box(Modifier.weight(1f)){Label(c.number,14,if(on)ink else accent,true)}
-                                ChannelBadge(badges,c)
-                            }
-                            Label(c.name,15,ink,true,2)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     @Composable private fun Television(focus:FocusRequester){
-        var failed by remember { mutableStateOf(false) }
-        val groups by produceState<List<ChannelGroup>?>(null,channels){
-            val online=try {
-                catalog.entries(SourceKind.TV)
-            } catch(_:android.database.SQLException){
-                failed=true
-                emptyList()
-            }
-            value=withContext(Dispatchers.Default){ unifyChannels(channels,online,one.tv.system.preferences.OnePreferences.sources(host)) }
-        }
-        val results=groups.orEmpty()
-        Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically){
-            Label("TV en directo",28,Paper,true)
-            Spacer(Modifier.width(15.dp))
-            if(groups!=null)Label("${results.size} canales",15,Muted)
-        }
-        if(results.isEmpty()){
-            Spacer(Modifier.height(38.dp))
-            Label(when {
-                groups==null -> "Cargando canales…"
-                failed -> "No se pudieron leer las listas IPTV"
-                else -> empty
-            },18,Muted,false,3)
-            if(groups!=null && !loading){
-                Spacer(Modifier.height(20.dp))
-                Action("Actualizar canales",Modifier.focusRequester(focus)){host.dashboardReload()}
-                LaunchedEffect(Unit){if(!settingsFocus) focus.requestFocus()}
-            }
-            return
-        }
-        val start=results.indexOfFirst { group ->
-            group.broadcasts.any { it is Broadcast.Terrestrial && it.index==last }
-        }.coerceAtLeast(0)
-        val list=rememberLazyListState(start)
-        LazyColumn(state=list,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,10.dp,18.dp,32.dp),
-            verticalArrangement=Arrangement.spacedBy(7.dp)){
-            itemsIndexed(results,key={ _,group -> group.key }) { i,group ->
-                val broadcast=group.preferred
-                val terrestrial=broadcast as? Broadcast.Terrestrial
-                val internet=broadcast as? Broadcast.Internet
-                val mod=if(i==start)Modifier.focusRequester(focus) else Modifier
-                Target(mod.fillMaxWidth().height(when(value("cards","Mediano")){"Pequeño"->46;"Grande"->68;else->55}.dp),{
-                    when(broadcast){
-                        is Broadcast.Terrestrial -> host.dashboardTune(broadcast.index)
-                        is Broadcast.Internet -> StreamActivity.openChannel(host,broadcast.entry)
-                    }
-                }){ ink,on ->
-                    Row(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-                        Box(Modifier.width(76.dp)){
-                            Label(terrestrial?.channel?.number ?: "IPTV",17,if(on)ink else accent,true)
-                        }
-                        if(terrestrial!=null) ChannelBadge(badges,terrestrial.channel)
-                        if(internet!=null){
-                            val entry=internet.entry
-                            ChannelBadge(badges,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel)
-                        }
-                        Box(Modifier.weight(1f)){Label(group.name,18,ink,true)}
-                        if(flag("continue") && i==start && last!=null && group.broadcasts.any { it is Broadcast.Terrestrial && it.index==last })
-                            Label("Último canal",14,if(on)ink else Muted)
-                    }
-                }
-                if(i==start)LaunchedEffect(Unit){
-                    if(!settingsFocus) focus.requestFocus()
-                }
-            }
-        }
+        val widgets=remember { TvWidgets(host,prefs,channels,last,empty,loading,settingsFocus,accent) }
+        widgets.Screen(focus)
     }
 
     @Composable private fun Library(focus:FocusRequester){

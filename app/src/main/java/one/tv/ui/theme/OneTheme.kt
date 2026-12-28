@@ -33,7 +33,7 @@ internal val Highlight=staticCompositionLocalOf { Accent }
     val scale=prefs.getString("scale","100 %")?.substringBefore("%")?.trim()?.toFloatOrNull() ?: 100f
     val metrics=context.resources.displayMetrics
     val density=minOf(metrics.widthPixels/960f,metrics.heightPixels/540f)
-    val accent=if(prefs.getString("accent","Celeste")=="Blanco") Paper else Accent
+    val accent=when(prefs.getString("accent","Celeste")){"Blanco"->Paper;"Amarillo"->Color(0xFFFFCF00);else->Accent}
     CompositionLocalProvider(LocalDensity provides Density(density,scale.coerceIn(80f,120f)/100f),
         Highlight provides accent){ MaterialTheme { content() } }
 }

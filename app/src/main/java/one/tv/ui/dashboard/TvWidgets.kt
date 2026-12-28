@@ -1,0 +1,456 @@
+package one.tv
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import androidx.lifecycle.lifecycleScope
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import one.tv.data.cache.ImageStore
+import one.tv.data.logos.*
+import one.tv.domain.models.SourceKind
+import one.tv.system.preferences.OnePreferences
+import one.tv.ui.components.Sheet
+import one.tv.ui.theme.*
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+internal val TvGold=Color(0xFFFFCF00)
+private val tile=Color(0xFF171A21)
+private val outline=Color(0xFF373B46)
+private const val HOUR=3600000L
+private val localArtDispatcher=Dispatchers.IO.limitedParallelism(2)
+
+internal data class DashboardShow(val group:ChannelGroup,val show:GridProgramme)
+
+internal object DashboardProgrammes {
+    fun current(row:List<GridProgramme>,now:Long)=row.firstOrNull { now in it.start until it.end }
+    fun next(row:List<GridProgramme>,now:Long)=row.firstOrNull { it.start>=now }
+    fun progress(p:GridProgramme,now:Long)=((now-p.start).toFloat()/(p.end-p.start).coerceAtLeast(1)).coerceIn(0f,1f)
+    fun genre(p:GridProgramme,vararg terms:String):Boolean {
+        val normalized=Tmdb.normalize(p.genre)
+        return terms.any { term -> term in normalized }
+    }
+}
+
+private fun clock(ms:Long)=SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(ms))
+private fun times(p:GridProgramme)=clock(p.start)+" – "+clock(p.end)
+private fun tonight(now:Long)=Calendar.getInstance().run {
+    timeInMillis=now;set(Calendar.HOUR_OF_DAY,20);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);timeInMillis
+}
+private fun tomorrow(now:Long)=Calendar.getInstance().run {
+    timeInMillis=now;add(Calendar.DAY_OF_YEAR,1);set(Calendar.HOUR_OF_DAY,0);set(Calendar.MINUTE,0);set(Calendar.SECOND,0);set(Calendar.MILLISECOND,0);timeInMillis
+}
+
+/** All entries are read from the same unified TV/EPG repository, never tuned to obtain data. */
+internal class TvWidgets(
+    private val host:MainActivity,private val prefs:SharedPreferences,private val channels:List<Channels.Channel>,
+    private val last:Int?,private val empty:String,private val loading:Boolean,private val settingsFocus:Boolean,
+    private val accent:Color=TvGold
+){
+    private val repo=CatalogRepository(host)
+    private val logos=ChannelLogos(host)
+    private val sources=OnePreferences.sources(host)
+    private fun tune(group:ChannelGroup){
+        when(val broadcast=group.preferred){
+            is Broadcast.Terrestrial->host.dashboardTune(broadcast.index)
+            is Broadcast.Internet->StreamActivity.openChannel(host,broadcast.entry)
+        }
+    }
+
+    @Composable fun Screen(focus:FocusRequester){
+        val widgets=remember { TvWidgetSettings.order(prefs).filter { TvWidgetSettings.enabled(prefs,it) } }
+        var groups by remember { mutableStateOf<List<ChannelGroup>?>(null) }
+        var sourceFailed by remember { mutableStateOf(false) }
+        var historyRevision by remember { mutableIntStateOf(0) }
+        var guideSettingsRevision by remember { mutableIntStateOf(0) }
+        var allChannels by remember { mutableStateOf(false) }
+        DisposableEffect(Unit){
+            val historyPrefs=host.getSharedPreferences("tv_history",Context.MODE_PRIVATE)
+            val h=SharedPreferences.OnSharedPreferenceChangeListener { _,_-> historyRevision++ }
+            val s=SharedPreferences.OnSharedPreferenceChangeListener { _,key->
+                if(key==null || key.startsWith("editor."))guideSettingsRevision++
+            }
+            historyPrefs.registerOnSharedPreferenceChangeListener(h)
+            sources.registerOnSharedPreferenceChangeListener(s)
+            onDispose {
+                historyPrefs.unregisterOnSharedPreferenceChangeListener(h)
+                sources.unregisterOnSharedPreferenceChangeListener(s)
+            }
+        }
+        LaunchedEffect(channels,guideSettingsRevision){
+            val online=try { repo.entries(SourceKind.TV) }
+                catch(_:android.database.SQLException){sourceFailed=true;emptyList()}
+            groups=withContext(Dispatchers.Default){ unifyChannels(channels,online,sources) }
+        }
+        val visible=groups.orEmpty()
+        if(visible.isEmpty()){
+            Column(Modifier.fillMaxSize().padding(top=32.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+                Label(if(groups==null || loading)"Cargando canales…" else if(sourceFailed)"No se pudieron leer las listas IPTV" else empty,18,Muted,false,3)
+                if(groups!=null && !loading){
+                    WidgetTarget(Modifier.width(220.dp).height(48.dp).focusRequester(focus),{host.dashboardReload()}){
+                        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Label("Actualizar canales",16,Paper,true)}
+                    }
+                    LaunchedEffect(Unit){if(!settingsFocus)focus.requestFocus()}
+                }
+            }
+            return
+        }
+        val recentIds=remember(historyRevision){TvHistory.recent(host)}
+        val recent=remember(visible,recentIds){
+            val byId=visible.flatMap { g->g.broadcasts.map { it.editorId() to g } }.toMap()
+            recentIds.mapNotNull { byId[it] }.distinctBy { it.key }
+        }
+        val main=recent.firstOrNull() ?: visible.firstOrNull { g->g.broadcasts.any { it is Broadcast.Terrestrial && it.index==last } } ?: visible.first()
+        val favourites=remember(visible,guideSettingsRevision){
+            val keys=GuideChannelSettings.favourites(sources)
+            visible.filter { it.key in keys }
+        }
+        val prioritized=remember(visible,recent,favourites,main){(listOf(main)+recent+favourites+visible).distinctBy { it.key }}
+        NativeProviderGuide.Watch(host,channels,listOfNotNull((main.preferred as? Broadcast.Terrestrial)?.channel))
+        val data=remember { mutableStateMapOf<String,List<GridProgramme>>() }
+        var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        val revision by GuideRowsCache.revision.collectAsState()
+        LaunchedEffect(Unit){while(isActive){now=System.currentTimeMillis();delay(30000)}}
+        val timeBucket=now/(30*60000L)
+        val broad=widgets.any { it in listOf(TvWidget.HIGHLIGHTS,TvWidget.MOVIES,TvWidget.SERIES,TvWidget.TONIGHT,TvWidget.SPORTS,TvWidget.NEXT,TvWidget.NOW) }
+        val queryEnd=if(widgets.any { it==TvWidget.MOVIES || it==TvWidget.SERIES || it==TvWidget.TONIGHT })tomorrow(now)+2*HOUR else now+3*HOUR
+        LaunchedEffect(prioritized,timeBucket,revision,broad){
+            // A stable time window makes repeat passes cheap. Load the hero and recent channels first.
+            delay(180)
+            val from=timeBucket*30*60000L
+            val until=if(queryEnd>from+4*HOUR)tomorrow(from)+2*HOUR else from+4*HOUR
+            val candidates=prioritized.take(if(broad)180 else 12)
+            data.keys.toList().filter { id -> candidates.none { it.key==id } }.forEach { data.remove(it) }
+            for(batch in candidates.chunked(6)){
+                ensureActive()
+                val values=coroutineScope {
+                    batch.map { group->async {
+                        val row=try { repo.guideRow(group,from,until,true) }
+                        catch(_:android.database.SQLException){emptyList()}
+                        catch(_:SecurityException){emptyList()}
+                        catch(_:IllegalArgumentException){emptyList()}
+                        group.key to row
+                    } }.awaitAll()
+                }
+                values.forEach { (id,row)->data[id]=row }
+                // Yield between batches to avoid blocking focus or the full guide.
+                if(batch.size==6)delay(12)
+            }
+        }
+        val current=DashboardProgrammes.current(data[main.key].orEmpty(),now)
+        val next=DashboardProgrammes.next(data[main.key].orEmpty(),now)
+        val nowItems=prioritized.take(180).mapNotNull { g->DashboardProgrammes.current(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }
+        val nextItems=prioritized.take(180).mapNotNull { g->DashboardProgrammes.next(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }.sortedBy { it.show.start }
+        val future=prioritized.take(180).flatMap { g->data[g.key].orEmpty().filter { it.end>now }.map { DashboardShow(g,it) } }
+        val highlights=(nowItems+nextItems).distinctBy { Tmdb.normalize(it.show.title) }
+            .sortedWith(compareByDescending<DashboardShow>{it.show.image.isNotBlank()}
+                .thenByDescending { DashboardProgrammes.genre(it.show,"cine","pelicula","serie","entretenimiento","deporte") })
+            .take(18)
+        val resumes=remember(historyRevision){TvHistory.local(host)}
+        val reminders=remember(historyRevision,timeBucket){TvHistory.reminders(host,now)}
+        if(allChannels)AllChannels(visible){allChannels=false}
+        val ordered=if(widgets.isEmpty())listOf(TvWidget.RECENT) else widgets
+        // Pair the two bottom widgets by default, keeping arbitrary user reordering intact.
+        val paired=ordered.zipWithNext().any { it.first==TvWidget.CONTINUE && it.second==TvWidget.HIGHLIGHTS }
+        val initialRecent=ordered.firstOrNull()==TvWidget.LIVE && ordered.getOrNull(1)==TvWidget.RECENT
+        val firstWidget=if(initialRecent)TvWidget.RECENT else ordered.first()
+        LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=2.dp,bottom=18.dp)){
+            for(widget in ordered){
+                if(paired && widget==TvWidget.HIGHLIGHTS)continue
+                item(key=widget.name){
+                    val f=if(widget==firstWidget)focus else null
+                    when(widget){
+                        TvWidget.LIVE -> Live(main,current,next,nowItems.filter { it.group.key!=main.key }.take(4),now,f)
+                        TvWidget.RECENT -> ChannelRow(if(recent.isEmpty())"Canales" else widget.title,
+                            widget,if(recent.isEmpty())visible.take(7) else recent.take(7),f,{allChannels=true})
+                        TvWidget.FAVOURITES -> ChannelRow(widget.title,widget,favourites,f,{allChannels=true})
+                        TvWidget.CONTINUE -> if(paired){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                Box(Modifier.weight(1.25f)){ResumeRow(resumes,f)}
+                                Box(Modifier.weight(1f)){ProgrammeRow(TvWidget.HIGHLIGHTS,highlights,now,null,compact=true)}
+                            }
+                        }else ResumeRow(resumes,f)
+                        TvWidget.HIGHLIGHTS -> ProgrammeRow(widget,highlights,now,f)
+                        TvWidget.NOW -> ProgrammeRow(widget,nowItems,now,f)
+                        TvWidget.NEXT -> ProgrammeRow(widget,nextItems,now,f)
+                        TvWidget.MOVIES -> ProgrammeRow(widget,future.filter { it.show.start<tomorrow(now) && DashboardProgrammes.genre(it.show,"cine","pelicula","movie","film") }.sortedBy { it.show.start },now,f)
+                        TvWidget.SERIES -> ProgrammeRow(widget,future.filter { it.show.start<tomorrow(now) && (it.show.episode.isNotBlank() || DashboardProgrammes.genre(it.show,"serie","series")) }.sortedBy { it.show.start },now,f)
+                        TvWidget.SPORTS -> ProgrammeRow(widget,nowItems.filter { DashboardProgrammes.genre(it.show,"deporte","sport","futbol","baloncesto","tenis") },now,f)
+                        TvWidget.TONIGHT -> ProgrammeRow(widget,future.filter { it.show.end>tonight(now) && it.show.start<tomorrow(now)+2*HOUR }.sortedBy { it.show.start },now,f)
+                        TvWidget.REMINDERS -> ReminderRow(reminders,f)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(firstWidget){
+            if(!settingsFocus){withFrameNanos {};runCatching { focus.requestFocus() }}
+        }
+    }
+
+    @Composable private fun WidgetTarget(mod:Modifier,action:()->Unit,content:@Composable BoxScope.()->Unit){
+        var focused by remember { mutableStateOf(false) }
+        val shape=RoundedCornerShape(10.dp)
+        Box(mod.onFocusChanged { focused=it.isFocused }.clip(shape).background(tile)
+            .border(if(focused)2.dp else 1.dp,if(focused)accent else outline,shape)
+            .clickable(role=Role.Button,onClick=action),content=content)
+    }
+
+    @Composable private fun Logo(group:ChannelGroup){
+        when(val b=group.preferred){
+            is Broadcast.Terrestrial->ChannelBadge(logos,b.channel,guide=true)
+            is Broadcast.Internet->ChannelBadge(logos,LogoKey(Medium.IPTV,b.entry.source,b.entry.channel.id),b.entry.channel,guide=true)
+        }
+    }
+
+    @Composable private fun Progress(value:Float,modifier:Modifier=Modifier){
+        Box(modifier.height(5.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF5C626C))){
+            Box(Modifier.fillMaxWidth(value.coerceIn(0f,1f)).fillMaxHeight().background(accent,RoundedCornerShape(8.dp)))
+        }
+    }
+
+    @Composable private fun Artwork(group:ChannelGroup,show:GridProgramme?,modifier:Modifier){
+        val bitmap by key(group.key,show?.start,show?.image,show?.imageAlternatives){
+            produceState<Bitmap?>(null){
+                if(show==null || !sources.getBoolean("images",true) || !sources.getBoolean("epg",true))return@produceState
+                val tm=TmdbSettings(host);val tr=TraktSettings(host)
+                val permitted=Tmdb.allowsGuideField(host,group,4)
+                val episode=Tmdb.query(show)?.episode!=null
+                val cache=sources.getBoolean("cache",true)
+                var tmdb:TmdbInfo?=null
+                for(source in ArtworkPriority.chosen(host,if(episode)"episode" else "fanart")){
+                    val art=when(source){
+                        "epg"->ImageStore.load(host,listOf(show.image)+show.imageAlternatives,cache,landscape=true)
+                        "tmdb"->if(permitted && tm.enabled){
+                            tmdb=Tmdb.lookup(host,show)
+                            ImageStore.load(host,listOfNotNull(tmdb?.still?.takeIf { episode && tm.on("still") },
+                                tmdb?.fanart?.takeIf { tm.on("fanart") }),cache,landscape=true)
+                        }else null
+                        "trakt"->if(permitted && tr.enabled){
+                            val m=Trakt.lookup(host,show,tmdb)
+                            val urls=m?.still?.takeIf { episode && tr.on("still") }.orEmpty()+m?.fanart?.takeIf { tr.on("fanart") }.orEmpty()
+                            TraktArtwork.load(host,urls,true)
+                        }else null
+                        else->null
+                    }
+                    if(art!=null){value=art;break}
+                }
+            }
+        }
+        Box(modifier.background(tile),contentAlignment=Alignment.Center){
+            val image=bitmap
+            if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            else if(sources.getBoolean("fallback",true))Logo(group)
+        }
+    }
+
+    @Composable private fun Live(group:ChannelGroup,show:GridProgramme?,next:GridProgramme?,others:List<DashboardShow>,now:Long,focus:FocusRequester?){
+        val h=TvWidgetSettings.height(prefs,TvWidget.LIVE,158,192,232)
+        Row(Modifier.fillMaxWidth().height(h.dp).clip(RoundedCornerShape(13.dp)).background(tile).border(1.dp,outline,RoundedCornerShape(13.dp)),
+            horizontalArrangement=Arrangement.spacedBy(9.dp)){
+            WidgetTarget(Modifier.weight(1.8f).fillMaxHeight().then(if(focus!=null)Modifier.focusRequester(focus) else Modifier),{tune(group)}){
+                Artwork(group,show,Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.45f),Color.Transparent,Color.Black.copy(alpha=.94f)))))
+                Column(Modifier.fillMaxSize().padding(11.dp),verticalArrangement=Arrangement.SpaceBetween){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Logo(group)
+                        Box(Modifier.weight(1f)){Label(group.name,15,Paper,true)}
+                        Box(Modifier.background(Color(0xFFE30613),RoundedCornerShape(5.dp)).padding(7.dp,3.dp)){Label("● DIRECTO",11,Paper,true)}
+                    }
+                    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Label(show?.title ?: "Ver canal",23,Paper,true,2)
+                        if(show!=null){
+                            Label(times(show),14,Muted,true)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                                Progress(DashboardProgrammes.progress(show,now),Modifier.weight(1f))
+                                Label("${((show.end-now+59999)/60000).coerceAtLeast(0)} min",13,Paper)
+                            }
+                        }else Label("Sin programación disponible",13,Muted)
+                    }
+                }
+            }
+            Column(Modifier.weight(.73f).fillMaxHeight().padding(top=9.dp,bottom=9.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                Label("Siguiente",16,Paper,true)
+                if(next!=null)WidgetTarget(Modifier.fillMaxWidth().weight(1f),{showDetails(group,next,now)}){
+                    Column(Modifier.fillMaxSize()){
+                        Artwork(group,next,Modifier.fillMaxWidth().weight(1f))
+                        Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                            Label(next.title,15,Paper,true,2)
+                            Label(times(next),12,Muted)
+                        }
+                    }
+                }else Label("Sin programación disponible",12,Muted,false,3)
+            }
+            Column(Modifier.weight(1f).fillMaxHeight().padding(top=9.dp,end=8.dp,bottom=5.dp)){
+                Label("Ahora en otros canales",16,Paper,true)
+                Spacer(Modifier.height(4.dp))
+                if(others.isEmpty())Label("Sin programación disponible",12,Muted,false,3)
+                others.forEach { entry->
+                    WidgetTarget(Modifier.fillMaxWidth().weight(1f),{tune(entry.group)}){
+                        Row(Modifier.fillMaxSize().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+                            Logo(entry.group)
+                            Box(Modifier.weight(1f)){Label(entry.show.title,13,Paper,true,2)}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable private fun ChannelRow(title:String,widget:TvWidget,items:List<ChannelGroup>,focus:FocusRequester?,all:()->Unit){
+        val height=TvWidgetSettings.height(prefs,widget,48,62,82)
+        Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Label(title,16,Paper,true)
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=2.dp)){
+                itemsIndexed(items,key={_,g->g.key}){ i,g->
+                    WidgetTarget(Modifier.width(106.dp).height(height.dp).then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),{tune(g)}){
+                        Column(Modifier.fillMaxSize().padding(4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                            Logo(g)
+                            Label(g.name,12,Paper,true)
+                        }
+                    }
+                }
+                item {
+                    WidgetTarget(Modifier.width(106.dp).height(height.dp).then(if(items.isEmpty() && focus!=null)Modifier.focusRequester(focus) else Modifier),all){
+                        Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                            Label("▦",20,Paper,true);Label("+ Ver todos",12,Paper,true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showDetails(group:ChannelGroup,show:GridProgramme,now:Long){
+        if(now in show.start until show.end){tune(group);return}
+        host.lifecycleScope.launch { cinemaAction(host,repo,group,show,show){} }
+    }
+
+    @Composable private fun ProgrammeRow(widget:TvWidget,items:List<DashboardShow>,now:Long,focus:FocusRequester?,compact:Boolean=false){
+        val height=TvWidgetSettings.height(prefs,widget,78,101,132)
+        Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Label(widget.title,16,Paper,true)
+            LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp),contentPadding=PaddingValues(bottom=2.dp)){
+                itemsIndexed(items.distinctBy { it.group.key to it.show.start }.take(30),key={_,it->it.group.key+"/"+it.show.start}){ i,entry->
+                    WidgetTarget(Modifier.width((if(compact)128 else 162).dp).height(height.dp)
+                        .then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),{showDetails(entry.group,entry.show,now)}){
+                        Artwork(entry.group,entry.show,Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.95f)))))
+                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(7.dp)){
+                            Label(entry.show.title,13,Paper,true,2)
+                            Label(entry.group.name+" · "+clock(entry.show.start),11,Muted)
+                        }
+                    }
+                }
+                if(items.isEmpty())item { EmptyWidget("Sin programación disponible",height,focus) }
+            }
+        }
+    }
+
+    @Composable private fun EmptyWidget(message:String,height:Int,focus:FocusRequester?){
+        Box(Modifier.height(height.dp).width(190.dp).clip(RoundedCornerShape(10.dp)).background(tile)
+            .then(if(focus!=null)Modifier.focusRequester(focus).focusable() else Modifier).padding(10.dp),contentAlignment=Alignment.Center){
+            Label(message,13,Muted,false,2)
+        }
+    }
+
+    @Composable private fun ResumeRow(items:List<LocalResume>,focus:FocusRequester?){
+        val height=TvWidgetSettings.height(prefs,TvWidget.CONTINUE,78,101,132)
+        Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Label(TvWidget.CONTINUE.title,16,Paper,true)
+            LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp),contentPadding=PaddingValues(bottom=2.dp)){
+                itemsIndexed(items.take(24),key={_,it->it.uri}){ i,item->
+                    WidgetTarget(Modifier.width(155.dp).height(height.dp).then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),
+                        {StreamActivity.resumeLocal(host,item)}){
+                        LocalArt(item,Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.95f)))))
+                        Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.SpaceBetween){
+                            Label("▶",19,accent,true)
+                            Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Label(item.title,13,Paper,true,2)
+                                Progress(item.position.toFloat()/item.duration.coerceAtLeast(1),Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+                item {
+                    WidgetTarget(Modifier.width(155.dp).height(height.dp).then(if(items.isEmpty() && focus!=null)Modifier.focusRequester(focus) else Modifier),
+                        {StreamActivity.open(host,"Películas")}){
+                        Column(Modifier.fillMaxSize().padding(10.dp),verticalArrangement=Arrangement.Center){
+                            Label("▶",22,accent,true)
+                            Label(if(items.isEmpty())"Abrir vídeo local" else "Añadir vídeo",14,Paper,true)
+                            if(items.isEmpty())Label("Todavía no hay vídeos pendientes",11,Muted,false,2)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable private fun LocalArt(item:LocalResume,modifier:Modifier){
+        val thumbnail by key(item.uri,item.position/60000L){
+            produceState<Bitmap?>(null){
+                value=withContext(localArtDispatcher){
+                    val retriever=android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(host,android.net.Uri.parse(item.uri))
+                        retriever.getScaledFrameAtTime(item.position*1000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,320,180)
+                    }catch(_:Exception){null}finally{runCatching { retriever.release() }}
+                }
+            }
+        }
+        thumbnail?.let { Image(it.asImageBitmap(),null,modifier,contentScale=ContentScale.Crop) }
+    }
+
+    @Composable private fun ReminderRow(items:List<TvReminder>,focus:FocusRequester?){
+        val height=TvWidgetSettings.height(prefs,TvWidget.REMINDERS,55,72,95)
+        Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Label(TvWidget.REMINDERS.title,16,Paper,true)
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                itemsIndexed(items,key={_,it->it.group+"/"+it.start}){ i,item->
+                    WidgetTarget(Modifier.width(200.dp).height(height.dp).then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),
+                        { android.app.AlertDialog.Builder(host).setTitle(item.title).setMessage(item.station+" · "+clock(item.start)).setPositiveButton("Cerrar",null).show() }){
+                        Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.Center){
+                            Label(item.title,14,Paper,true,2);Label(item.station+" · "+clock(item.start),12,Muted)
+                        }
+                    }
+                }
+                if(items.isEmpty())item { EmptyWidget("No tienes recordatorios",height,focus) }
+            }
+        }
+    }
+
+    @Composable private fun AllChannels(groups:List<ChannelGroup>,close:()->Unit){
+        val first=remember { FocusRequester() }
+        Sheet("Todos los canales",close){
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max=340.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                itemsIndexed(groups,key={_,g->g.key}){ i,g->
+                    WidgetTarget(Modifier.fillMaxWidth().height(47.dp).then(if(i==0)Modifier.focusRequester(first) else Modifier),{close();tune(g)}){
+                        Row(Modifier.fillMaxSize().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                            val b=g.preferred
+                            Box(Modifier.width(54.dp)){Label(if(b is Broadcast.Terrestrial)b.channel.number else "IPTV",13,Muted)}
+                            Logo(g);Box(Modifier.weight(1f)){Label(g.name,16,Paper,true)}
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit){withFrameNanos {};runCatching { first.requestFocus() }}
+    }
+}

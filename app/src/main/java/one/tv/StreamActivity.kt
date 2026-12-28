@@ -67,6 +67,11 @@ class StreamActivity : ComponentActivity() {
         @JvmStatic fun open(host:Activity, section:String) {
             host.startActivity(Intent(host,StreamActivity::class.java).putExtra("section",section))
         }
+        internal fun resumeLocal(host:Activity,item:LocalResume) {
+            host.startActivity(Intent(host,StreamActivity::class.java)
+                .putExtra("section",item.section).putExtra("localUri",item.uri)
+                .putExtra("localTitle",item.title).putExtra("localPosition",item.position))
+        }
         internal fun openChannel(host:Activity, entry:Entry, editOpacity:Boolean=false) {
             host.startActivityForResult(Intent(host,StreamActivity::class.java)
                 .putExtra("liveSource",entry.source)
@@ -125,8 +130,10 @@ class StreamActivity : ComponentActivity() {
     }
 
     private val directSource by lazy { intent.getStringExtra("liveSource") }
+    private val directLocal by lazy { intent.getStringExtra("localUri") }
     private fun closePlayer() {
-        if(directSource!=null) finish() else playing=false
+        engine?.let { saveLocal(it) }
+        if(directSource!=null || directLocal!=null) finish() else playing=false
     }
 
     private val badges by lazy { ChannelLogos(applicationContext) }
@@ -150,7 +157,7 @@ class StreamActivity : ComponentActivity() {
                         BackHandler { closePlayer() }
                         if(resumed) PlayerScreen(entries[selected])
                         playbackGuide?.GuidePanel()
-                    } else if(directSource!=null) DirectChannel() else Browser()
+                    } else if(directSource!=null) DirectChannel() else if(directLocal!=null) DirectLocal() else Browser()
                 }
             }
         }
@@ -163,6 +170,7 @@ class StreamActivity : ComponentActivity() {
         guideKeys.clear()
         resumed=false
         engine?.let {
+            saveLocal(it)
             position=if(it.isCurrentMediaItemLive) 0 else it.currentPosition
             autoPlay=it.playWhenReady
             it.pause()
@@ -173,6 +181,27 @@ class StreamActivity : ComponentActivity() {
         engine?.release()
         engine=null
         super.onStop()
+    }
+
+    private fun saveLocal(player:ExoPlayer){
+        if(!local)return
+        val item=entries.getOrNull(selected) ?: return
+        val uri=Uri.parse(item.uri)
+        if(contentResolver.persistedUriPermissions.none { it.uri==uri && it.isReadPermission })return
+        val duration=player.duration
+        if(duration>0)TvHistory.saveLocal(this,LocalResume(item.uri,item.name,section,
+            player.currentPosition.coerceAtLeast(0L),duration))
+    }
+
+    @Composable private fun DirectLocal(){
+        LaunchedEffect(Unit){
+            val uri=directLocal.orEmpty()
+            entries=listOf(Entry("",section,Station("",intent.getStringExtra("localTitle").orEmpty().ifBlank { section }),uri))
+            selected=0
+            position=intent.getLongExtra("localPosition",0L).coerceAtLeast(0L)
+            autoPlay=true
+            playing=true
+        }
     }
 
     private fun play(index:Int) {
@@ -205,7 +234,13 @@ class StreamActivity : ComponentActivity() {
         var message by remember { mutableStateOf("Cargando…") }
         val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri:Uri? ->
             if(uri!=null) {
-                entries=listOf(Entry("",section,Station("",section),uri.toString()))
+                try { contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }catch(_:RuntimeException){}
+                val title=runCatching {
+                    contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                        if(it.moveToFirst())it.getString(0) else null
+                    }
+                }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: section
+                entries=listOf(Entry("",section,Station("",title),uri.toString()))
                 play(0)
             }
         }
@@ -266,6 +301,9 @@ class StreamActivity : ComponentActivity() {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 player.addListener(object: Player.Listener {
                     override fun onPlaybackStateChanged(state:Int) {
+                        if(state==Player.STATE_READY && section=="TV" && !intent.hasExtra("cinemaReplay"))
+                            TvHistory.tunedIptv(context,item.source,item.channel.id)
+                        if(state==Player.STATE_ENDED && local)saveLocal(player)
                         status=when(state) {
                             Player.STATE_READY -> ""
                             Player.STATE_BUFFERING -> "Cargando…"
@@ -284,6 +322,7 @@ class StreamActivity : ComponentActivity() {
                 player.prepare()
                 onDispose {
                     if(engine===player) {
+                        saveLocal(player)
                         player.release()
                         engine=null
                     }

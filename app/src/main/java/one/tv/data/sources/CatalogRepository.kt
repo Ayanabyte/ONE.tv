@@ -145,14 +145,14 @@ internal class CatalogRepository(context:Context):MediaRepository {
     fun cachedGuideRow(group:ChannelGroup,start:Long,end:Long):List<GridProgramme>? =
         GuideRowsCache[GuideRowsCache.key(group,start,end)]
 
-    suspend fun guideRow(group:ChannelGroup,start:Long,end:Long):List<GridProgramme> {
-        val key=GuideRowsCache.key(group,start,end)
+    suspend fun guideRow(group:ChannelGroup,start:Long,end:Long,landscape:Boolean?=null):List<GridProgramme> {
+        val key=GuideRowsCache.key(group,start,end,landscape)
         GuideRowsCache[key]?.let { return it }
         return withContext(guideReader){
             GuideRowsCache[key]?.let { return@withContext it }
             val row=group.broadcasts.firstNotNullOfOrNull { broadcast ->
                 val (list,station)=broadcast.guideStation()
-                store.grid(list,station,start,end).takeIf { it.isNotEmpty() }
+                store.guideResolver().grid(list,station,start,end,landscape).takeIf { it.isNotEmpty() }
             }.orEmpty()
             GuideRowsCache.put(key,row)
             row
