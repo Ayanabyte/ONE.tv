@@ -23,9 +23,9 @@ class SettingsComposeTest {
             a.setContentView(host.view())
         }
         ui.onNode(hasText("Menú superior") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        ui.onNode(hasText("Contenido de Inicio") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
-        ui.onNode(hasText("Contenido destacado") and hasClickAction()).assertIsFocused()
+        ui.onNode(hasText("Contenido de TV") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        ui.onNode(hasText("Mostrar último canal") and hasClickAction()).assertIsFocused()
         ui.runOnIdle { Assert.assertTrue(host.backPanel()) }
-        ui.onNode(hasText("Contenido de Inicio") and hasClickAction()).assertIsFocused()
+        ui.onNode(hasText("Contenido de TV") and hasClickAction()).assertIsFocused()
     }
 }
