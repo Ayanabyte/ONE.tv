@@ -23,6 +23,7 @@ import kotlinx.coroutines.*
 import one.tv.data.cache.ImageStore
 import one.tv.data.logos.*
 import one.tv.domain.models.SourceKind
+import one.tv.domain.models.Station
 import one.tv.system.preferences.OnePreferences
 import one.tv.ui.components.Sheet
 import one.tv.ui.theme.*
@@ -43,6 +44,12 @@ internal object DashboardProgrammes {
     fun current(row:List<GridProgramme>,now:Long)=row.firstOrNull { now in it.start until it.end }
     fun next(row:List<GridProgramme>,now:Long)=row.firstOrNull { it.start>=now }
     fun progress(p:GridProgramme,now:Long)=((now-p.start).toFloat()/(p.end-p.start).coerceAtLeast(1)).coerceIn(0f,1f)
+    fun usesPoster(widget:TvWidget)=widget==TvWidget.MOVIES || widget==TvWidget.SERIES
+    fun otherChannels(groups:List<ChannelGroup>,current:Map<String,DashboardShow>,main:String):List<DashboardShow> =
+        groups.asSequence().filter { it.key!=main }.mapNotNull { current[it.key] }
+            .filter { it.show.title.isNotBlank() }.take(4).toList()
+    fun sameProgramme(a:GridProgramme,b:GridProgramme)=a.start==b.start &&
+        a.title.trim().equals(b.title.trim(),ignoreCase=true)
     fun genre(p:GridProgramme,vararg terms:String):Boolean {
         val normalized=Tmdb.normalize(p.genre)
         return terms.any { term -> term in normalized }
@@ -157,6 +164,7 @@ internal class TvWidgets(
         val current=DashboardProgrammes.current(data[main.key].orEmpty(),now)
         val next=DashboardProgrammes.next(data[main.key].orEmpty(),now)
         val nowItems=prioritized.take(180).mapNotNull { g->DashboardProgrammes.current(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }
+        val otherNow=DashboardProgrammes.otherChannels(visible,nowItems.associateBy { it.group.key },main.key)
         val nextItems=prioritized.take(180).mapNotNull { g->DashboardProgrammes.next(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }.sortedBy { it.show.start }
         val future=prioritized.take(180).flatMap { g->data[g.key].orEmpty().filter { it.end>now }.map { DashboardShow(g,it) } }
         val highlights=(nowItems+nextItems).distinctBy { Tmdb.normalize(it.show.title) }
@@ -177,7 +185,7 @@ internal class TvWidgets(
                 item(key=widget.name){
                     val f=if(widget==firstWidget)focus else null
                     when(widget){
-                        TvWidget.LIVE -> Live(main,current,next,nowItems.filter { it.group.key!=main.key }.take(4),now,f)
+                        TvWidget.LIVE -> Live(main,current,next,otherNow,now,f)
                         TvWidget.RECENT -> ChannelRow(if(recent.isEmpty())"Canales" else widget.title,
                             widget,if(recent.isEmpty())visible.take(7) else recent.take(7),f,{allChannels=true})
                         TvWidget.FAVOURITES -> ChannelRow(widget.title,widget,favourites,f,{allChannels=true})
@@ -225,38 +233,40 @@ internal class TvWidgets(
         }
     }
 
-    @Composable private fun Artwork(group:ChannelGroup,show:GridProgramme?,modifier:Modifier){
-        val bitmap by key(group.key,show?.start,show?.image,show?.imageAlternatives){
+    @Composable private fun Artwork(
+        group:ChannelGroup,show:GridProgramme?,modifier:Modifier,
+        landscape:Boolean=true,allowAlternate:Boolean=landscape
+    ){
+        val bitmap by key(group.key,show,landscape,allowAlternate){
             produceState<Bitmap?>(null){
                 if(show==null || !sources.getBoolean("images",true) || !sources.getBoolean("epg",true))return@produceState
-                val tm=TmdbSettings(host);val tr=TraktSettings(host)
-                val permitted=Tmdb.allowsGuideField(host,group,4)
-                val episode=Tmdb.query(show)?.episode!=null
-                val cache=sources.getBoolean("cache",true)
-                var tmdb:TmdbInfo?=null
-                for(source in ArtworkPriority.chosen(host,if(episode)"episode" else "fanart")){
-                    val art=when(source){
-                        "epg"->ImageStore.load(host,listOf(show.image)+show.imageAlternatives,cache,landscape=true)
-                        "tmdb"->if(permitted && tm.enabled){
-                            tmdb=Tmdb.lookup(host,show)
-                            ImageStore.load(host,listOfNotNull(tmdb?.still?.takeIf { episode && tm.on("still") },
-                                tmdb?.fanart?.takeIf { tm.on("fanart") }),cache,landscape=true)
-                        }else null
-                        "trakt"->if(permitted && tr.enabled){
-                            val m=Trakt.lookup(host,show,tmdb)
-                            val urls=m?.still?.takeIf { episode && tr.on("still") }.orEmpty()+m?.fanart?.takeIf { tr.on("fanart") }.orEmpty()
-                            TraktArtwork.load(host,urls,true)
-                        }else null
-                        else->null
-                    }
-                    if(art!=null){value=art;break}
-                }
+                value=DashboardArtwork.load(host,repo,group,show,landscape,allowAlternate)
             }
         }
         Box(modifier.background(tile),contentAlignment=Alignment.Center){
             val image=bitmap
-            if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-            else if(sources.getBoolean("fallback",true))Logo(group)
+            if(image!=null){
+                // An alternative portrait remains fully visible instead of stretching it across a horizontal card.
+                val matches=ImageStore.matchesArtworkFormat(image.width,image.height,landscape)
+                Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=if(matches)ContentScale.Crop else ContentScale.Fit)
+            }
+        }
+    }
+
+    /** Fixed size logo with a stable channel identity. Only used for channel labels, never programme artwork. */
+    @Composable private fun CompactLogo(group:ChannelGroup){
+        val (key,station)=when(val b=group.preferred){
+            is Broadcast.Terrestrial->LogoKey(Medium.TDT,b.channel.input,b.channel.id.toString()) to Station("",b.channel.name)
+            is Broadcast.Internet->LogoKey(Medium.IPTV,b.entry.source,b.entry.channel.id) to b.entry.channel
+        }
+        val bitmap by androidx.compose.runtime.key(key,station){
+            produceState<Bitmap?>(logos.cachedLogo(key,station,true)){
+                value=logos.load(key,station,darkBackground=true)
+            }
+        }
+        Box(Modifier.size(44.dp,27.dp),contentAlignment=Alignment.Center){
+            bitmap?.let { Image(it.asImageBitmap(),group.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
+                ?: Label(group.name.take(4),11,Muted,true)
         }
     }
 
@@ -297,15 +307,24 @@ internal class TvWidgets(
                     }
                 }else Label("Sin programación disponible",12,Muted,false,3)
             }
-            Column(Modifier.weight(1f).fillMaxHeight().padding(top=9.dp,end=8.dp,bottom=5.dp)){
+            Column(Modifier.weight(1.05f).fillMaxHeight().padding(top=9.dp,end=8.dp,bottom=6.dp),
+                verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Label("Ahora en otros canales",16,Paper,true)
-                Spacer(Modifier.height(4.dp))
                 if(others.isEmpty())Label("Sin programación disponible",12,Muted,false,3)
-                others.forEach { entry->
-                    WidgetTarget(Modifier.fillMaxWidth().weight(1f),{tune(entry.group)}){
-                        Row(Modifier.fillMaxSize().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                            Logo(entry.group)
-                            Box(Modifier.weight(1f)){Label(entry.show.title,13,Paper,true,2)}
+                // One aligned row per channel in the unified guide's order; no logo-only cards.
+                val rowCount=if(h<=158)3 else 4
+                val lineHeight=((h-50)/rowCount).coerceAtLeast(27)
+                others.take(rowCount).forEach { entry->
+                    key(entry.group.key){
+                        WidgetTarget(Modifier.fillMaxWidth().height(lineHeight.dp),{tune(entry.group)}){
+                            Row(Modifier.fillMaxSize().padding(horizontal=5.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                CompactLogo(entry.group)
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.Center){
+                                    Label(entry.show.title,13,Paper,true,1)
+                                    Label(entry.group.name+" · "+clock(entry.show.start),10,Muted,lines=1)
+                                }
+                            }
                         }
                     }
                 }
@@ -343,18 +362,28 @@ internal class TvWidgets(
     }
 
     @Composable private fun ProgrammeRow(widget:TvWidget,items:List<DashboardShow>,now:Long,focus:FocusRequester?,compact:Boolean=false){
-        val height=TvWidgetSettings.height(prefs,widget,78,101,132)
+        val portrait=DashboardProgrammes.usesPoster(widget)
+        val width=if(portrait)TvWidgetSettings.height(prefs,widget,86,106,132)
+            else if(compact)TvWidgetSettings.height(prefs,widget,109,128,154)
+            else TvWidgetSettings.height(prefs,widget,130,162,200)
+        // Posters are 2:3; programme fanart is 16:9. The caption has its own area below the artwork.
+        val imageHeight=if(portrait)(width*1.5f).toInt() else (width*9f/16f).toInt()
+        val captionHeight=if(portrait)57 else 42
+        val height=imageHeight+captionHeight
         Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
             Label(widget.title,16,Paper,true)
-            LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp),contentPadding=PaddingValues(bottom=2.dp)){
+            LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=2.dp)){
                 itemsIndexed(items.distinctBy { it.group.key to it.show.start }.take(30),key={_,it->it.group.key+"/"+it.show.start}){ i,entry->
-                    WidgetTarget(Modifier.width((if(compact)128 else 162).dp).height(height.dp)
+                    WidgetTarget(Modifier.width(width.dp).height(height.dp)
                         .then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),{showDetails(entry.group,entry.show,now)}){
-                        Artwork(entry.group,entry.show,Modifier.fillMaxSize())
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.95f)))))
-                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(7.dp)){
-                            Label(entry.show.title,13,Paper,true,2)
-                            Label(entry.group.name+" · "+clock(entry.show.start),11,Muted)
+                        Column(Modifier.fillMaxSize()){
+                            Artwork(entry.group,entry.show,Modifier.fillMaxWidth().height(imageHeight.dp),
+                                landscape=!portrait,allowAlternate=!portrait)
+                            Column(Modifier.fillMaxWidth().height(captionHeight.dp).background(tile).padding(horizontal=7.dp,vertical=3.dp),
+                                verticalArrangement=Arrangement.Center){
+                                Label(entry.show.title,13,Paper,true,if(portrait)2 else 1)
+                                Label(entry.group.name+" · "+clock(entry.show.start),10,Muted,lines=1)
+                            }
                         }
                     }
                 }

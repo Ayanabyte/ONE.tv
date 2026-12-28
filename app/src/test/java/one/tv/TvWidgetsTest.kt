@@ -21,4 +21,25 @@ class TvWidgetsTest {
         assertEquals(1f,DashboardProgrammes.progress(p,250),.001f)
         assertNull(DashboardProgrammes.current(listOf(p,next),300))
     }
+    @Test fun onlyMoviesAndSeriesUsePortraitArtwork(){
+        assertTrue(DashboardProgrammes.usesPoster(TvWidget.MOVIES))
+        assertTrue(DashboardProgrammes.usesPoster(TvWidget.SERIES))
+        assertFalse(DashboardProgrammes.usesPoster(TvWidget.HIGHLIGHTS))
+        assertFalse(DashboardProgrammes.usesPoster(TvWidget.LIVE))
+    }
+    @Test fun otherChannelsFollowGuideOrderAndHaveProgrammeTitles(){
+        fun group(id:String)=ChannelGroup(id,listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
+            one.tv.domain.models.Station(id,id),""))))
+        fun show(g:ChannelGroup,title:String)=DashboardShow(g,GridProgramme(100,200,title,"","","","","","",""))
+        val groups=listOf("1","2","3","4","5","6").map(::group)
+        val data=listOf(show(groups[4],"Five"),show(groups[2],"Three"),show(groups[0],"Main"),
+            show(groups[3],""),show(groups[1],"Two"),show(groups[5],"Six")).associateBy { it.group.key }
+        assertEquals(listOf("2","3","5","6"),DashboardProgrammes.otherChannels(groups,data,"1").map { it.group.key })
+    }
+    @Test fun portraitLookupMatchesOnlyTheSameBroadcast(){
+        val p=GridProgramme(100,200,"Programa","desc","","","","","","")
+        assertTrue(DashboardProgrammes.sameProgramme(p,p.copy(image="poster")))
+        assertFalse(DashboardProgrammes.sameProgramme(p,p.copy(start=200,end=300)))
+        assertFalse(DashboardProgrammes.sameProgramme(p,p.copy(title="Otro programa")))
+    }
 }
