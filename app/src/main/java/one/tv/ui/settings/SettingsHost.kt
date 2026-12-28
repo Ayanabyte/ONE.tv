@@ -635,7 +635,7 @@ internal class SettingsHost(
     private fun icons(){
         val current=LauncherIcon.current(host)
         page("Icono del launcher",LauncherIcon.values().map { icon ->
-            Option(icon.label,if(icon==current)"Seleccionado" else "",icon=icon.drawable){
+            Option(icon.label,if(icon==current)"Seleccionado" else "",icon=icon.banner){
                 runCatching { icon.select(host) }.onSuccess { backPanel() }.onFailure { toast("No se pudo cambiar el icono") }
             }
         },current.ordinal)

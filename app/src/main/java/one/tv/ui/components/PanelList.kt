@@ -16,7 +16,8 @@ import androidx.compose.ui.unit.Dp
 import android.graphics.Bitmap
 import one.tv.data.cache.ImageStore
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.ImageView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import one.tv.ui.theme.*
@@ -58,7 +59,20 @@ import one.tv.ui.theme.*
                     Target(mod,{ o.action?.invoke() }){ ink,focused->
                         Row(Modifier.fillMaxWidth().padding(15.dp,9.dp),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            if(o.icon!=0)Image(painterResource(o.icon),null,Modifier.size(28.dp))
+                            if(o.icon!=0){
+                                // ImageView supports adaptive icons as well as bitmap and vector drawables.
+                                val wide=panel.title=="Icono del launcher"
+                                AndroidView(factory={ context ->
+                                    ImageView(context).apply {
+                                        scaleType=ImageView.ScaleType.FIT_CENTER
+                                        importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                    }
+                                },modifier=if(wide)Modifier.size(96.dp,54.dp) else Modifier.size(28.dp),
+                                    update={ view ->
+                                        try { view.setImageResource(o.icon) }
+                                        catch(_:RuntimeException){view.setImageDrawable(null)}
+                                    })
+                            }
                             Box(Modifier.weight(1f)){Label(o.title,16,ink,true,2)}
                             if(o.detail.isNotBlank())Box(Modifier.widthIn(max=260.dp)){
                                 Label(o.detail,14,if(focused)Color.DarkGray else Muted,false,2)

@@ -55,6 +55,15 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
+        <activity-alias android:name="one.tv.LauncherYellow" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@drawable/one_yellow_icon" android:banner="@drawable/one_yellow_banner">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".SourceScreen" android:process="com.tcl.tv" android:exported="false"/>
         <receiver android:name=".CinemaReminder" android:exported="false" android:process="com.tcl.tv"/>
         <activity android:name=".StreamActivity" android:process="com.tcl.tv" android:screenOrientation="landscape" android:exported="false"/>

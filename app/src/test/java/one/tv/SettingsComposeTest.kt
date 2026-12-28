@@ -28,4 +28,19 @@ class SettingsComposeTest {
         ui.runOnIdle { Assert.assertTrue(host.backPanel()) }
         ui.onNode(hasText("Contenido de TV") and hasClickAction()).assertIsFocused()
     }
+    @Test fun launcherIconSelectorShowsAllChoices(){
+        val a=ui.activity
+        ui.runOnUiThread {
+            val host=SettingsHost(a,OnePreferences.home(a),{}, {},SourceCatalog(a),{},TdtSelection(a),{}, {_,_->})
+            a.setContentView(host.view())
+        }
+        ui.onNode(hasText("Menú superior") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        ui.onNode(hasText("Contenido de TV") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        ui.onNode(hasText("Apariencia") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        ui.onNode(hasText("Icono del launcher") and hasClickAction()).assertIsFocused().performClick()
+        ui.onNode(hasText("O! clásico") and hasClickAction()).assertExists()
+        ui.onNode(hasText("One TV a color") and hasClickAction()).assertExists()
+        ui.onNode(hasText("One TV minimalista") and hasClickAction()).assertExists()
+        ui.onNode(hasText("One Entertainment amarillo") and hasClickAction()).assertExists()
+    }
 }

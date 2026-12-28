@@ -8,18 +8,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 enum LauncherIcon {
-    CLASSIC("O! clásico", "one.tv.LauncherClassic", R.drawable.one_icon),
-    COLOR("One TV a color", "one.tv.LauncherColor", R.drawable.one_color_icon),
-    MINIMAL("One TV minimalista", "one.tv.LauncherMinimal", R.drawable.one_minimal_icon);
+    CLASSIC("O! clásico", "one.tv.LauncherClassic", R.drawable.one_icon, R.drawable.one_banner),
+    COLOR("One TV a color", "one.tv.LauncherColor", R.drawable.one_color_icon, R.drawable.one_color_banner),
+    MINIMAL("One TV minimalista", "one.tv.LauncherMinimal", R.drawable.one_minimal_icon, R.drawable.one_minimal_banner),
+    YELLOW("One Entertainment amarillo", "one.tv.LauncherYellow", R.drawable.one_yellow_icon, R.drawable.one_yellow_banner);
 
     final String label;
     final int drawable;
+    final int banner;
     private final String alias;
 
-    LauncherIcon(String label, String alias, int drawable) {
+    LauncherIcon(String label, String alias, int drawable, int banner) {
         this.label = label;
         this.alias = alias;
         this.drawable = drawable;
+        this.banner = banner;
     }
 
     private ComponentName component(Context context) {
