@@ -439,7 +439,7 @@ internal class FullGuide(
             }
         }
         val allowDescription=Tmdb.allowsGuideField(context,selectedGroup,1)
-        val selected=baseSelected?.let { Trakt.enrich(context,Tmdb.enrich(context,it,tmdbInfo,allowDescription),traktInfo,allowDescription) }?.let { it.copy(providerScores=scores,age=it.age.ifBlank { match.age }) }
+        val selected=baseSelected?.let { MetadataPriority.enrich(context,it,tmdbInfo,traktInfo,allowDescription) }?.let { it.copy(providerScores=scores,age=it.age.ifBlank { match.age }) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
         val image by key(baseSelected,selectedGroup,landscape,cacheRevision,metadata,match.poster,match.fanart){
             produceState<Artwork?>(null){

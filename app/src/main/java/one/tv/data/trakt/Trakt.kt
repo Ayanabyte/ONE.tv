@@ -251,14 +251,16 @@ internal object Trakt {
         val d=json(request(client,path,mapOf("extended" to "full")))
         val episodePath=if(type=="show" && q.season!=null && q.episode!=null)
             "$path/seasons/${q.season}/episodes/${q.episode}" else null
-        val e=episodePath?.let { json(request(client,it,mapOf("extended" to "full"))) }
+        val e=episodePath?.let { optional { json(request(client,it,mapOf("extended" to "full"))) } }
         val season=if(episodePath!=null && settings.on("season"))
             optional { json(request(client,"$path/seasons/${q.season}/info",mapOf("extended" to "full"))) } else null
         val target=e ?: d
-        val targetPath=episodePath ?: path
+        val targetPath=if(e!=null)episodePath ?: path else path
         val language=settings.language
-        val translated=if(settings.on("synopsis") && language!="en")
-            optional { array(request(client,"$targetPath/translations/$language")).firstOrNull()?.str("overview").orEmpty() }.orEmpty() else ""
+        val translation=if(language!="en")optional { array(request(client,"$targetPath/translations/$language")).firstOrNull() } else null
+        val translated=translation?.str("overview").orEmpty()
+        val synopsis=translated.ifBlank { if(language=="en" || target.str("language")==language)target.str("overview") else "" }
+        val seriesTranslation=if(type=="show" && e!=null && language!="en" && settings.on("synopsis"))optional { array(request(client,"$path/translations/$language")).firstOrNull() } else null
         val people=if(settings.on("credits") || settings.on("headshots"))optional {
             json(request(client,"$targetPath/people",mapOf("extended" to "full")))
         } else null
@@ -280,9 +282,13 @@ internal object Trakt {
         }.orEmpty() else ""
         val genres=d.optJSONArray("genres")?.let { a -> List(a.length()){a.optString(it)}.joinToString(", ") }.orEmpty()
         val rating=target.optDouble("rating",0.0)
-        val metadata=TmdbInfo(movieTitles=if(type=="movie")listOf(d.str("title"),media.str("title")).filter(String::isNotBlank).distinct() else emptyList(),imdbId=if(q.episode!=null && e==null)null else target.optJSONObject("ids")?.str("imdb"),description=translated.ifBlank { if(language=="en" || target.str("language")==language)target.str("overview") else "" },
+        val metadata=TmdbInfo(movieTitles=if(type=="movie")listOf(d.str("title"),media.str("title")).filter(String::isNotBlank).distinct() else emptyList(),imdbId=if(q.episode!=null && e==null)null else target.optJSONObject("ids")?.str("imdb"),description=if(type=="show" && e==null)"" else synopsis,
             genre=genres,year=d.optInt("year").takeIf { it>0 }?.toString().orEmpty(),country=d.str("country").uppercase(Locale.ROOT),
-            credits=credits,age=age,score=if(rating>0)String.format(Locale.ROOT,"%.1f/10",rating) else "")
+            credits=credits,age=age,score=if(rating>0)String.format(Locale.ROOT,"%.1f/10",rating) else "",
+            displayTitle=if(e==null)translation?.str("title").orEmpty().ifBlank { d.str("title") } else seriesTranslation?.str("title").orEmpty().ifBlank { d.str("title") },
+            episodeTitle=if(e!=null)translation?.str("title").orEmpty().ifBlank { e.str("title") } else "",
+            episodeNumber=if(e!=null)"T${q.season} E${q.episode}" else "",episodeMatched=e!=null,
+            seriesDescription=if(type=="show")if(e==null)synopsis else seriesTranslation?.str("overview").orEmpty().ifBlank { if(language=="en" || d.str("language")==language)d.str("overview") else "" } else "")
         return TraktInfo(metadata,images(d,"poster"),images(d,"fanart")+images(d,"thumb"),
             e?.let { images(it,"screenshot")+images(it,"thumb")+images(it,"fanart") }.orEmpty(),images(d,"logo"),
             season?.let { images(it,"poster") }.orEmpty(),if(settings.on("other_art"))images(d,"banner")+images(d,"clearart") else emptyList(),

@@ -6,14 +6,14 @@ public class NavigationTest {
   n.show(Navigation.Screen.CHANNELS); n.selected();
   assert n.back(100)==Navigation.Back.SHOW_CHANNELS;
   n.selected(); assert n.back(110)==Navigation.Back.SHOW_CHANNELS;
-  assert n.back(120)==Navigation.Back.EXIT;
+  assert n.back(120)==Navigation.Back.WARN_EXIT;
+  assert n.back(121)==Navigation.Back.EXIT;
   n.show(Navigation.Screen.CHANNELS);
-  assert n.back(125)==Navigation.Back.SHOW_HOME;
-  assert n.back(130)==Navigation.Back.WARN_EXIT;
+  assert n.back(125)==Navigation.Back.WARN_EXIT;
   assert n.back(200)==Navigation.Back.EXIT;
   n.show(Navigation.Screen.HOME);assert n.back(1000)==Navigation.Back.WARN_EXIT;
   assert n.back(4000)==Navigation.Back.WARN_EXIT;
-  n.show(Navigation.Screen.SETTINGS);assert n.back(4100)==Navigation.Back.SHOW_HOME;
+  n.show(Navigation.Screen.SETTINGS);assert n.back(4100)==Navigation.Back.SHOW_CHANNELS;
   assert n.back(4200)==Navigation.Back.WARN_EXIT;
   System.out.println("Navigation: OK");
  }

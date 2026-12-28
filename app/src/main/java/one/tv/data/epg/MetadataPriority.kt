@@ -1,0 +1,57 @@
+package one.tv
+
+import android.content.Context
+
+/** Field-specific priority, independent of artwork and programme scheduling. */
+internal object MetadataPriority {
+    val fields=linkedMapOf("title" to "Título", "synopsis" to "Sinopsis", "episodeTitle" to "Título del capítulo",
+        "episode" to "Temporada y episodio", "genre" to "Género", "year" to "Año", "country" to "País",
+        "director" to "Dirección", "cast" to "Reparto", "age" to "Clasificación por edad", "score" to "Valoración")
+    private val sources=listOf("epg","tmdb","trakt")
+    fun order(c:Context,field:String):List<String> {
+        val saved=c.getSharedPreferences("metadata_priority",0).getString(field,"").orEmpty().split(",")
+        return (saved.filter { it in sources }+sources).distinct()
+    }
+    fun label(source:String)=when(source){"epg"->"EPG · XMLTV / TDT";"tmdb"->"TMDB";else->"Trakt.tv"}
+    fun move(c:Context,field:String,index:Int,delta:Int){
+        val items=order(c,field).toMutableList()
+        if(index !in items.indices || index+delta !in items.indices)return
+        java.util.Collections.swap(items,index,index+delta)
+        c.getSharedPreferences("metadata_priority",0).edit().putString(field,items.joinToString(",")).apply()
+    }
+    internal fun choose(order:List<String>,epg:String,tmdb:String,trakt:String):String =
+        order.map { when(it){"epg"->epg;"tmdb"->tmdb;"trakt"->trakt;else->""} }.firstOrNull(String::isNotBlank).orEmpty()
+
+    fun enrich(c:Context,p:GridProgramme,t:TmdbInfo?,k:TraktInfo?,allowDescription:Boolean):GridProgramme {
+        val tr=k?.metadata
+        val ts=TmdbSettings(c);val ks=TraktSettings(c)
+        fun select(field:String,base:String,a:String?,b:String?,toggle:String=field)=choose(order(c,field),base,
+            a.orEmpty().takeIf { ts.on(toggle) }.orEmpty(),b.orEmpty().takeIf { ks.on(toggle) }.orEmpty())
+        val q=Tmdb.query(p)
+        val isSeries=q?.type=="tv" || t?.mediaType=="tv" || k?.mediaType=="show"
+        val seriesDescriptions=listOf(t?.seriesDescription.orEmpty(),tr?.seriesDescription.orEmpty()).filter(String::isNotBlank)
+        val knownGeneral=seriesDescriptions.any { Tmdb.normalize(it)==Tmdb.normalize(p.description) }
+        val hasEpisode=q?.episode!=null || t?.episodeMatched==true || tr?.episodeMatched==true
+        val epgSynopsis=if(isSeries && knownGeneral)"" else p.description
+        val exact=if(allowDescription)select("synopsis",epgSynopsis,
+            t?.description?.takeIf { !isSeries || t?.episodeMatched==true },tr?.description?.takeIf { !isSeries || tr?.episodeMatched==true }) else p.description
+        val fallback=if(isSeries && allowDescription && exact.isBlank())select("synopsis",
+            p.description.takeIf { knownGeneral }.orEmpty(),t?.seriesDescription,tr?.seriesDescription) else ""
+        val synopsis=if(exact.isNotBlank())exact else if(fallback.isNotBlank())"Sinopsis de la serie: "+fallback else ""
+        val rawTitle=if(hasEpisode)q?.title ?: p.title else p.title
+        val title=select("title",rawTitle,t?.displayTitle,tr?.displayTitle,"metadata").ifBlank { p.title }
+        val episode=select("episode",p.episode.ifBlank { if(q?.season!=null && q.episode!=null)"T${q.season} E${q.episode}" else "" },
+            t?.episodeNumber,tr?.episodeNumber,"metadata")
+        val subtitle=select("episodeTitle",p.subtitle.ifBlank {
+            if(hasEpisode) p.title.substringAfter(Regex("(?i)\\b(?:T|S)\\s*\\d{1,2}\\s*E\\s*\\d{1,3}\\b").find(p.title)?.value ?: p.title,"").trim(' ','-',':') else ""
+        },t?.episodeTitle,tr?.episodeTitle,"metadata")
+        fun credit(s:String,label:String)=s.split(" · ").firstOrNull { it.startsWith(label,true) }.orEmpty()
+        val director=select("director",credit(p.credits,"Dirección:"),credit(t?.credits.orEmpty(),"Dirección:"),credit(tr?.credits.orEmpty(),"Dirección:"),"credits")
+        val cast=select("cast",credit(p.credits,"Reparto:"),credit(t?.credits.orEmpty(),"Reparto:"),credit(tr?.credits.orEmpty(),"Reparto:"),"credits")
+        val others=p.credits.split(" · ").filter { it.isNotBlank() && !it.startsWith("Dirección:",true) && !it.startsWith("Reparto:",true) }
+        return p.copy(title=title,description=synopsis,subtitle=subtitle,episode=episode,
+            genre=select("genre",p.genre,t?.genre,tr?.genre,"metadata"),year=select("year",p.year,t?.year,tr?.year,"metadata"),
+            country=select("country",p.country,t?.country,tr?.country,"metadata"),credits=(listOf(director,cast)+others).filter(String::isNotBlank).joinToString(" · "),
+            age=select("age",p.age,t?.age,tr?.age),score=select("score",p.score,t?.score,tr?.score))
+    }
+}

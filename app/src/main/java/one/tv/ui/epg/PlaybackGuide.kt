@@ -5,6 +5,10 @@ import android.view.KeyEvent
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import one.tv.data.cache.ImageStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ScrollState
@@ -64,6 +68,9 @@ internal class PlaybackGuide(
     }
 
     private var synopsisScroll:ScrollState?=null
+    private var programmeMode by mutableStateOf(false)
+    private var cursor by mutableStateOf<Long?>(null)
+    private var visibleWindow:Window?=null
 
     fun startTdtFullGuide(video:android.view.View){
         fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss,{},::reloadEditedChannels,
@@ -104,14 +111,19 @@ internal class PlaybackGuide(
         }
         when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> {
-                val scroll=synopsisScroll
-                if(scroll!=null && scroll.canScrollBackward){
-                    scroll.dispatchRawDelta(-48f)
-                } else if(event.repeatCount==0) editingOpacity=true
+                if(programmeMode){programmeMode=false;cursor=null}
+                else if(event.repeatCount==0) editingOpacity=true
             }
-            KeyEvent.KEYCODE_DPAD_LEFT -> index = (index - 1).coerceAtLeast(0)
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (index < groups.lastIndex) index++
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if(event.repeatCount==0) {
+            KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if(programmeMode){
+                    val candidate=if(code==KeyEvent.KEYCODE_DPAD_LEFT) visibleWindow?.previous else visibleWindow?.next
+                    if(candidate!=null){cursor=candidate.start;visibleWindow=null}
+                }else {
+                    val next=(index+(if(code==KeyEvent.KEYCODE_DPAD_LEFT)-1 else 1)).coerceIn(0,groups.lastIndex.coerceAtLeast(0))
+                    if(next!=index){index=next;cursor=null;visibleWindow=null}
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if(event.repeatCount==0 && !programmeMode) {
                 val group = groups.getOrNull(index)
                 if(group!=null){
                     dismiss()
@@ -119,12 +131,12 @@ internal class PlaybackGuide(
                 }
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                val scroll=synopsisScroll
-                if(scroll!=null && scroll.maxValue>0 && scroll.maxValue!=Int.MAX_VALUE)
-                    scroll.dispatchRawDelta(48f)
-                else if(event.repeatCount==0) dismiss()
+                if(!programmeMode)programmeMode=true
+                else synopsisScroll?.dispatchRawDelta(48f)
             }
-            KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0) dismiss()
+            KeyEvent.KEYCODE_BACK -> if(event.repeatCount==0){
+                if(programmeMode){programmeMode=false;cursor=null}else dismiss()
+            }
         }
         return true
     }
@@ -135,9 +147,10 @@ internal class PlaybackGuide(
 
     private suspend fun schedule(group:ChannelGroup,now:Long):Window? {
         val start=now/1800000L*1800000L
-        val programmes=repository.guideRow(group,start-2*3600000L,start+2*3600000L)
+        val programmes=repository.guideRow(group,start-6*3600000L,start+8*3600000L).sortedBy { it.start }
         fun GridProgramme.show()=Show(title,description,start,end,this)
-        val current=programmes.firstOrNull { now in it.start until it.end } ?: return null
+        val current=programmes.firstOrNull { now in it.start until it.end } ?: return Window(
+            programmes.lastOrNull { it.end<=now }?.show(),null,programmes.firstOrNull { it.start>=now }?.show())
         return Window(programmes.lastOrNull { it.end<=current.start }?.show(),current.show(),
             programmes.firstOrNull { it.start>=current.end }?.show())
     }
@@ -166,7 +179,14 @@ internal class PlaybackGuide(
         val channel = group?.broadcasts?.firstOrNull(playing) ?: group?.preferred
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         val schedules=remember { mutableStateMapOf<String,Pair<Long,Window?>>() }
-        val schedule=group?.let { schedules[it.key]?.second }
+        val liveSchedule=group?.let { schedules[it.key]?.second }
+        val selectedCursor=cursor
+        val browsed by key(group?.key,selectedCursor){produceState<Window?>(null){
+            try { if(group!=null && selectedCursor!=null)value=schedule(group,selectedCursor) }
+            catch(_:android.database.SQLException){} catch(_:SecurityException){} catch(_:IllegalArgumentException){}
+        }}
+        val schedule=if(selectedCursor==null)liveSchedule else browsed
+        SideEffect { visibleWindow=schedule }
         val revision by GuideRowsCache.revision.collectAsState()
         LaunchedEffect(groups,index,revision){
             if (groups.isEmpty()) return@LaunchedEffect
@@ -196,20 +216,30 @@ internal class PlaybackGuide(
         val enriched by key(group,current?.programme){
             produceState<Show?>(current){
                 if(current!=null){
-                    val canDescribe=current.description.isBlank() && Tmdb.allowsGuideField(context,group,1)
-                    val ratings=Ratings.installed(context)
-                    if(ratings || canDescribe){
-                        delay(450)
-                        val info=Tmdb.lookup(context,current.programme)
-                        val show=Tmdb.enrich(context,current.programme,info,canDescribe)
-                        val levels=if(ratings)Ratings.lookup(context,current.programme,info,null) else emptyList()
-                        value=current.copy(description=show.description,levels=levels)
-                        if(TraktSettings(context).enabled && ((canDescribe && show.description.isBlank()) || (ratings && levels.isEmpty()))){
-                            val extra=Trakt.lookup(context,current.programme,info)
-                            value=current.copy(description=Trakt.enrich(context,show,extra,canDescribe).description,
-                                levels=if(ratings)Ratings.lookup(context,current.programme,info,extra) else emptyList())
+                    delay(350)
+                    val canDescribe=Tmdb.allowsGuideField(context,group,1)
+                    val info=if(TmdbSettings(context).enabled)Tmdb.lookup(context,current.programme) else null
+                    val extra=if(TraktSettings(context).enabled)Trakt.lookup(context,current.programme,info) else null
+                    val show=MetadataPriority.enrich(context,current.programme,info,extra,canDescribe)
+                    val match=Ratings.resolve(context,current.programme,info,extra)
+                    val images=buildList<String> {
+                        for(source in ArtworkPriority.chosen(context,"episode")){
+                            when(source){
+                                "epg"->addAll(listOf(show.image)+show.imageAlternatives)
+                                "tmdb"->if(Tmdb.allowsGuideField(context,group,2) && TmdbSettings(context).on("still"))add(info?.still.orEmpty())
+                                "trakt"->if(Tmdb.allowsGuideField(context,group,2) && TraktSettings(context).on("still"))addAll(extra?.still.orEmpty())
+                            }
                         }
-                    }
+                    }.filter(String::isNotBlank).distinct()
+                    val p=show.copy(image=images.firstOrNull().orEmpty(),imageAlternatives=images.drop(1),age=show.age.ifBlank { match.age })
+                    value=current.copy(title=listOf(p.title,p.subtitle).filter(String::isNotBlank).distinct().joinToString(" · "),description=p.description,programme=p,levels=match.levels)
+                }
+            }
+        }
+        val picture by key(enriched?.programme?.image,enriched?.programme?.imageAlternatives){
+            produceState<android.graphics.Bitmap?>(null){
+                enriched?.programme?.let { p ->
+                    value=ImageStore.load(context,listOf(p.image)+p.imageAlternatives,true)
                 }
             }
         }
@@ -219,14 +249,14 @@ internal class PlaybackGuide(
             onDispose { if(synopsisScroll===synopsis)synopsisScroll=null }
         }
         BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter){
-            val panelHeight=maxHeight*0.25f
+            val panelHeight=maxHeight*0.31f
             val stripHeight=44.dp
             Column(Modifier.fillMaxWidth()){
                 Row(Modifier.fillMaxWidth().background(Color.Black).height(stripHeight).padding(horizontal=34.dp,vertical=4.dp),
                     horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     for(i in maxOf(0,index-2)..minOf(groups.lastIndex,index+2)){
                         val item=groups[i].preferred
-                        val focusBorder = if(i==index) Modifier.border(1.dp,Accent) else Modifier
+                        val focusBorder = if(i==index) Modifier.border(1.dp,if(programmeMode)Muted else Accent) else Modifier
                         key(groups[i].key){ Box(Modifier.weight(1f).fillMaxHeight().then(focusBorder),
                             contentAlignment=Alignment.Center){
                             when(item){
@@ -252,23 +282,31 @@ internal class PlaybackGuide(
                 Row(Modifier.fillMaxWidth().height((panelHeight-stripHeight).coerceAtLeast(0.dp)).background(Color.Black.copy(alpha=panelOpacity/100f))
                     .padding(horizontal=34.dp,vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
                     Programme("Anterior",schedule?.previous,Modifier.weight(1f))
-                    Column(Modifier.weight(2f)){
-                        Programme("Ahora",schedule?.current,Modifier.fillMaxWidth())
+                    Column(Modifier.weight(2f).then(if(programmeMode)Modifier.border(1.dp,Accent).padding(5.dp) else Modifier)){
+                        val selected=enriched ?: schedule?.current
+                        val status=when { selected==null->"Programación";now<selected.start->"Próximo";now>=selected.end->"Emitido";else->"Ahora" }
+                        Programme(status,selected,Modifier.fillMaxWidth())
                         enriched?.let { show ->
                             val progress=((now-show.start).toFloat()/(show.end-show.start).coerceAtLeast(1L)).coerceIn(0f,1f)
-                            Box(Modifier.padding(top=6.dp).fillMaxWidth().height(3.dp).background(Color.DarkGray)){
+                            if(now in show.start until show.end)Box(Modifier.padding(top=6.dp).fillMaxWidth().height(3.dp).background(Color.DarkGray)){
                                 Box(Modifier.fillMaxWidth(progress).height(3.dp).background(Accent))
                             }
                             val badges=Ratings.combine(show.programme.descriptors,show.levels,false)
                             if(badges.isNotEmpty())Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
                                 badges.take(5).forEach { RatingCard(it,false) }
                             }
-                            if(show.description.isNotBlank()) Box(Modifier.padding(top=5.dp).weight(1f,false).verticalScroll(synopsis)){
-                                Label(show.description,14,Paper,false,Int.MAX_VALUE)
+                            Row(Modifier.weight(1f,false).padding(top=5.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                picture?.let { Image(it.asImageBitmap(),null,Modifier.width(80.dp).fillMaxHeight(),contentScale=ContentScale.Fit) }
+                                if(show.description.isNotBlank())Box(Modifier.weight(1f).verticalScroll(synopsis)){
+                                    Label(show.description,14,Paper,false,Int.MAX_VALUE)
+                                }
                             }
                         }
                     }
                     Programme("Siguiente",schedule?.next,Modifier.weight(1f))
+                }
+                Box(Modifier.fillMaxWidth().background(Color.Black).padding(horizontal=34.dp,vertical=3.dp)){
+                    Label(if(programmeMode)"← → Programas · ↑ Canales · ↓ Leer sinopsis · Atrás Volver" else "← → Canales · ↓ Programas · OK Ver canal · ↑ Opacidad",12,Muted)
                 }
             }
         }

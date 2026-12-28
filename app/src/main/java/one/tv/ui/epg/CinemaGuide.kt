@@ -106,7 +106,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
             val match=if(resolved.id.isBlank() && t?.imdbId.isNullOrBlank() && k?.metadata?.imdbId.isNullOrBlank())local else resolved
             Ratings.report(c,lookup,match,t,k)
             val desc=Tmdb.allowsGuideField(c,group,1)
-            val enriched=Trakt.enrich(c,Tmdb.enrich(c,poster,t,desc),k,desc)
+            val enriched=MetadataPriority.enrich(c,poster,t,k,desc)
             val allowed=Tmdb.allowsGuideField(c,group,2)
             val images=buildList<String>{
                 for(source in ArtworkPriority.chosen(c,"poster")){
@@ -146,7 +146,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
     }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceBetween){
         if(kind.isNotEmpty())CinemaText(kind,15,D.label)
-        CinemaText(p.title,D.title,Color.White,bold=true)
+        CinemaText(listOf(p.title,p.subtitle).filter(String::isNotBlank).distinct().joinToString(" · "),D.title,Color.White,bold=true)
         CinemaText(listOfNotNull(p.year,p.genre.replace(" / "," · "),q?.season?.let{"T$it"},q?.episode?.let{"E$it"},
             p.episode.takeIf { q?.episode==null },D.duration((p.end-p.start)/60000))
             .filter { it.isNotBlank() && it!="null" }.joinToString(" · "),D.meta,D.amber,bold=true)

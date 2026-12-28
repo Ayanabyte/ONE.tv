@@ -51,8 +51,8 @@ internal class TvDashboard(
     private val badges by lazy { ChannelLogos(host) }
     private fun flag(key:String,default:Boolean=true)=prefs.getBoolean(key,default)
     private fun value(key:String,default:String)=prefs.getString(key,default) ?: default
-    private val tabs=listOf("Inicio")+value("tabs","TV,Música,Películas,Series").split(",")
-        .filter { it.isNotBlank() && flag("tab."+it) }.distinct()
+    private val tabs=(value("tabs","TV,Música,Películas,Series").split(",")+listOf("TV"))
+        .filter { it != "Inicio" && it.isNotBlank() && (it=="TV" || flag("tab."+it)) }.distinct()
     private var searching by mutableStateOf(false)
     private val last=index.takeIf { it in channels.indices }
     private val accent=if(value("accent","Celeste")=="Blanco") Paper else Accent
@@ -66,7 +66,6 @@ internal class TvDashboard(
                     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal=Margin)) {
                         Header(initial)
                         when(current){
-                            "Inicio" -> Home(body)
                             "TV" -> Television(body)
                             else -> Library(body)
                         }
@@ -262,7 +261,7 @@ internal class TvDashboard(
                 val terrestrial=broadcast as? Broadcast.Terrestrial
                 val internet=broadcast as? Broadcast.Internet
                 val mod=if(i==start)Modifier.focusRequester(focus) else Modifier
-                Target(mod.fillMaxWidth().height(55.dp),{
+                Target(mod.fillMaxWidth().height(when(value("cards","Mediano")){"Pequeño"->46;"Grande"->68;else->55}.dp),{
                     when(broadcast){
                         is Broadcast.Terrestrial -> host.dashboardTune(broadcast.index)
                         is Broadcast.Internet -> StreamActivity.openChannel(host,broadcast.entry)
@@ -278,7 +277,7 @@ internal class TvDashboard(
                             ChannelBadge(badges,LogoKey(Medium.IPTV,entry.source,entry.channel.id),entry.channel)
                         }
                         Box(Modifier.weight(1f)){Label(group.name,18,ink,true)}
-                        if(i==start && last!=null && group.broadcasts.any { it is Broadcast.Terrestrial && it.index==last })
+                        if(flag("continue") && i==start && last!=null && group.broadcasts.any { it is Broadcast.Terrestrial && it.index==last })
                             Label("Último canal",14,if(on)ink else Muted)
                     }
                 }

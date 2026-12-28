@@ -30,7 +30,7 @@ internal class SettingsHost(
     val sources:SourceCatalog,val pick:Consumer<Kind>,val selection:TdtSelection,val applyTdt:Runnable,
     val assign:BiConsumer<Kind,Consumer<EpgMatcher.Result>>
 ) {
-    private val categories=listOf("Menú superior","Contenido de Inicio","Apariencia","Al encender","Fuentes","Sistema")
+    private val categories=listOf("Menú superior","Contenido de TV","Apariencia","Al encender","Fuentes","Sistema")
     private val model=PanelState()
     private val assetCatalog by lazy { AssetCatalog(host) }
     private var category by mutableIntStateOf(0)
@@ -148,9 +148,8 @@ internal class SettingsHost(
         page(categories[category],when(category){
             0 -> listOf(link("Apartados visibles"){tabs(false)},link("Orden de apartados"){tabs(true)},
                 choice("Alineación","alignment","Centrado","Izquierda"),toggle("Mostrar logo","logo"),toggle("Mostrar reloj","clock",false))
-            1 -> listOf(toggle("Contenido destacado","featured"),toggle("Continuar viendo","continue"),toggle("Canales","channels"),
-                choice("Orden de filas","rowOrder","Destacado primero","Canales primero"),
-                choice("Tamaño del destacado","banner","Compacto","Grande","Sin banner"))
+            1 -> listOf(toggle("Mostrar último canal","continue"),
+                choice("Tamaño de tarjetas","cards","Mediano","Pequeño","Grande"))
             2 -> listOf(link("Icono del launcher",LauncherIcon.current(host).label){icons()},
                 Option("Opacidad del panel","Ajustar sobre el vídeo",submenu=true){
                     (host as? MainActivity)?.previewGuideOpacity()
@@ -160,12 +159,12 @@ internal class SettingsHost(
                 choice("Tamaño de tarjetas","cards","Mediano","Pequeño","Grande"),
                 choice("Tamaño del menú","menuSize","Compacto","Normal"),
                 choice("Indicador del menú","indicator","Línea","Fondo","Texto"),
-                link("Restablecer Inicio"){
-                    page("¿Restablecer Inicio?",listOf(Option("Cancelar"){backPanel()},Option("Restablecer"){
+                link("Restablecer menú"){
+                    page("¿Restablecer menú?",listOf(Option("Cancelar"){backPanel()},Option("Restablecer"){
                         prefs.edit().clear().apply();backPanel()
                     }))
                 })
-            3 -> listOf(choice("Abrir aplicación en","startup","Inicio","TV","Música","Películas","Series"))
+            3 -> listOf(Option("Abrir aplicación en","TV"))
             4 -> listOf(link("Canales","TDT e IPTV"){
                     page("Canales",listOf(link("TDT","DVB-T2"){terrestrial(Service.TV)},link("IPTV","M3U y Xtream Codes"){source(Kind.CHANNELS)}))
                 },link("Radio"){source(Kind.RADIO)},link("EPG","TV y radio"){
@@ -193,6 +192,7 @@ internal class SettingsHost(
                     ),message="Los niveles van de 0 a 3. Sin datos indica intensidad desconocida. La base local se consulta por programa, sin aplicar niveles de serie a capítulos.")
                 },
                 link("Prioridad de imágenes","EPG, TMDB y Trakt.tv"){artworkPriorityPage()},
+                link("Prioridad de metadatos","EPG, TMDB y Trakt.tv"){metadataPriorityPage()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(interactiveTv(),link("Créditos","Fuentes y atribuciones"){tmdbCredits()},Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
@@ -434,6 +434,23 @@ internal class SettingsHost(
             finally{if(traktLinkJob===coroutineContext[Job]){traktCode=null;traktActivationQr=null;traktLinkJob=null}}
         }
     }
+    private fun metadataPriorityPage(){
+        page("Prioridad de metadatos",MetadataPriority.fields.map { (field,title) ->
+            link(title){metadataOrder(title,field)}
+        },message="Orden independiente por metadato. Si falta un dato, se utiliza la siguiente fuente. Se priorizan las sinopsis del capítulo frente a la sinopsis general.")
+    }
+    private fun metadataOrder(title:String,field:String){
+        val items=MetadataPriority.order(host,field)
+        page(title,items.mapIndexed { index,source ->
+            link("${index+1} · "+MetadataPriority.label(source),"Mover"){
+                page(MetadataPriority.label(source),buildList {
+                    if(index>0)add(Option("Subir"){MetadataPriority.move(host,field,index,-1);backPanel()})
+                    if(index<items.lastIndex)add(Option("Bajar"){MetadataPriority.move(host,field,index,1);backPanel()})
+                    add(Option("Volver"){backPanel()})
+                })
+            }
+        })
+    }
     private fun artworkPriorityPage(){
         page("Prioridad de imágenes",listOf(
             link("Póster"){artworkOrder("Póster","poster")},
@@ -606,7 +623,7 @@ internal class SettingsHost(
     private fun tabs(reorder:Boolean){
         val order=prefs.getString("tabs","TV,Música,Películas,Series").orEmpty().split(",").toMutableList()
         page(if(reorder)"Orden de apartados" else "Apartados visibles",order.mapIndexed { i,tab->
-            if(!reorder)toggle(tab,"tab.$tab") else Option(tab,if(i==0)"Primero" else "Mover a la izquierda"){
+            if(!reorder)if(tab=="TV")Option("TV","Siempre visible") else toggle(tab,"tab.$tab") else Option(tab,if(i==0)"Primero" else "Mover a la izquierda"){
                 if(i>0){
                     java.util.Collections.swap(order,i,i-1)
                     prefs.edit().putString("tabs",order.joinToString(",")).apply()

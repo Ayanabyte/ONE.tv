@@ -71,7 +71,7 @@ internal class TmdbSettings(context:Context,private val provider:String="tmdb"){
 internal data class TmdbQuery(val title:String,val year:String,val season:Int?,val episode:Int?,val type:String?)
 internal data class TmdbInfo(val description:String="",val poster:String="",val fanart:String="",val still:String="",
     val logo:String="",val genre:String="",val year:String="",val country:String="",val credits:String="",
-    val age:String="",val score:String="",val tmdbId:Int?=null,val mediaType:String?=null,val imdbId:String?=null,val movieTitles:List<String> = emptyList())
+    val age:String="",val score:String="",val tmdbId:Int?=null,val mediaType:String?=null,val imdbId:String?=null,val movieTitles:List<String> = emptyList(), val displayTitle:String="", val episodeTitle:String="", val episodeNumber:String="", val seriesDescription:String="", val episodeMatched:Boolean=false)
 
 internal object Tmdb {
     private val http=OkHttpClient.Builder().connectTimeout(6,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
@@ -213,7 +213,8 @@ internal object Tmdb {
             "append_to_response" to if(type=="movie")"credits,release_dates,images,external_ids,translations" else "credits,content_ratings,images,external_ids",
             "include_image_language" to lang.substringBefore('-')+",null,en"))
         val episode=if(type=="tv" && q.season!=null && q.episode!=null)
-            request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits,external_ids")) else null
+            try { request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits,external_ids")) }
+            catch(e:CancellationException){throw e} catch(_:Exception){null} else null
         val credit=(episode ?: d).optJSONObject("credits") ?: JSONObject()
         val cast=credit.items("cast").take(5).map { it.str("name") }.filter(String::isNotBlank)
         val director=credit.items("crew").filter { it.str("job")=="Director" }.map { it.str("name") }.distinct()
@@ -226,13 +227,15 @@ internal object Tmdb {
         val logos=d.optJSONObject("images")?.items("logos").orEmpty()
         val logo=logos.firstOrNull { it.str("iso_639_1")==lang.substringBefore('-') } ?: logos.firstOrNull()
         val vote=(episode ?: d).optDouble("vote_average",0.0)
-        return TmdbInfo((episode ?: d).str("overview"),image(d.str("poster_path"),"w500"),
+        return TmdbInfo(if(type=="tv")episode?.str("overview").orEmpty() else d.str("overview"),image(d.str("poster_path"),"w500"),
             image(d.str("backdrop_path"),"w780"),image(episode?.str("still_path").orEmpty(),"w780"),
             image(logo?.str("file_path").orEmpty(),"w500"),d.items("genres").joinToString(", "){it.str("name")},
             d.str(if(type=="movie")"release_date" else "first_air_date").take(4),
             d.items("production_countries").joinToString(", "){it.str("iso_3166_1")},credits,age,
             if(vote>0)String.format(Locale.ROOT,"%.1f/10",vote) else "",id,type,if(q.episode!=null && episode==null)null else (episode ?: d).optJSONObject("external_ids")?.str("imdb_id"),
-            movieTitles=if(type=="movie")(listOf(d.str("original_title"),d.str("title"))+translatedTitles(d,"en")).filter(String::isNotBlank).distinct() else emptyList())
+            movieTitles=if(type=="movie")(listOf(d.str("original_title"),d.str("title"))+translatedTitles(d,"en")).filter(String::isNotBlank).distinct() else emptyList(),
+            displayTitle=d.str(if(type=="movie")"title" else "name"),episodeTitle=episode?.str("name").orEmpty(),
+            episodeNumber=if(episode!=null)"T${q.season} E${q.episode}" else "",seriesDescription=if(type=="tv")d.str("overview") else "",episodeMatched=episode!=null)
     }
     fun allowsGuideField(context:Context,group:ChannelGroup?,field:Int):Boolean {
         val (list,station)=group?.preferred?.guideStation() ?: return false
