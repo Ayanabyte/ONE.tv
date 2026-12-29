@@ -4,8 +4,9 @@ import android.content.SharedPreferences
 
 /** TV widgets use independent settings; legacy menu settings remain intact. */
 internal enum class TvWidget(val title:String,val defaultEnabled:Boolean) {
-    LIVE("Último canal y ahora en TV",true),
+    LIVE("Último canal y siguiente",true),
     RECENT("Canales recientes",true),
+    OTHER_CHANNELS("Ahora en otros canales",true),
     CONTINUE("Continuar viendo",true),
     HIGHLIGHTS("Destacados en TV",true),
     FAVOURITES("Canales favoritos",false),
@@ -21,8 +22,15 @@ internal enum class TvWidget(val title:String,val defaultEnabled:Boolean) {
 internal object TvWidgetSettings {
     fun order(prefs:SharedPreferences):List<TvWidget> =
         order(prefs.getString("tv.widgets.order","").orEmpty())
-    internal fun order(saved:String):List<TvWidget> =
-        (saved.split('|').mapNotNull { name -> TvWidget.values().firstOrNull { it.name==name } }+TvWidget.values()).distinct()
+    internal fun order(saved:String):List<TvWidget> {
+        val restored=saved.split('|').mapNotNull { name -> TvWidget.values().firstOrNull { it.name==name } }.distinct().toMutableList()
+        // Upgrades from the embedded list get the new independent widget just after recent channels.
+        if(restored.isNotEmpty() && TvWidget.OTHER_CHANNELS !in restored){
+            val anchor=restored.indexOf(TvWidget.RECENT).takeIf { it>=0 } ?: restored.indexOf(TvWidget.LIVE)
+            if(anchor>=0)restored.add(anchor+1,TvWidget.OTHER_CHANNELS)
+        }
+        return (restored+TvWidget.values()).distinct()
+    }
     fun enabled(prefs:SharedPreferences,widget:TvWidget)=prefs.getBoolean("tv.widget.${widget.name}",
         if(widget==TvWidget.LIVE)prefs.getBoolean("continue",true) else widget.defaultEnabled)
     fun size(prefs:SharedPreferences,widget:TvWidget)=prefs.getString("tv.widget.size.${widget.name}","Mediano").orEmpty()

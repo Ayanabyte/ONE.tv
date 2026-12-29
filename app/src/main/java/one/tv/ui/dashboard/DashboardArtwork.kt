@@ -14,7 +14,7 @@ internal object DashboardArtwork {
     private val slot=Semaphore(1)
 
     suspend fun load(context:Context,repo:CatalogRepository,group:ChannelGroup,show:GridProgramme,
-        landscape:Boolean,allowAlternate:Boolean):Bitmap?=slot.withPermit {
+        landscape:Boolean):Bitmap?=slot.withPermit {
         withTimeoutOrNull(8000){
             val sources=OnePreferences.sources(context)
             val cache=sources.getBoolean("cache",true)
@@ -27,7 +27,7 @@ internal object DashboardArtwork {
                 return ImageStore.load(context,urls,cache,landscape=wide)
             }
             try {
-                shape(landscape) ?: if(allowAlternate && ArtworkPriority.fallback(context))shape(!landscape) else null
+                shape(landscape)
             }catch(e:CancellationException){throw e}
             catch(_:RuntimeException){null}
         }

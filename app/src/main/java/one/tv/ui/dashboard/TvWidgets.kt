@@ -15,16 +15,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import one.tv.data.cache.ImageStore
 import one.tv.data.logos.*
 import one.tv.domain.models.SourceKind
 import one.tv.domain.models.Station
@@ -37,8 +37,7 @@ import java.util.Date
 import java.util.Locale
 
 internal val TvGold=Color(0xFFFFCF00)
-private val tile=Color(0xFF171A21)
-private val outline=Color(0xFF373B46)
+private val tile=Color.Black
 private const val HOUR=3600000L
 /** No dashboard work while the full guide covers it. */
 internal object DashboardWorkGate {
@@ -49,6 +48,7 @@ internal object DashboardWorkGate {
 private val dashboardLogoSlot=Semaphore(1)
 
 internal data class DashboardShow(val group:ChannelGroup,val show:GridProgramme)
+private data class ArtworkResult(val complete:Boolean=false,val bitmap:Bitmap?=null)
 
 internal object DashboardProgrammes {
     fun current(row:List<GridProgramme>,now:Long)=row.firstOrNull { now in it.start until it.end }
@@ -59,7 +59,7 @@ internal object DashboardProgrammes {
     fun usesPoster(widget:TvWidget)=widget==TvWidget.MOVIES || widget==TvWidget.SERIES
     fun otherChannels(groups:List<ChannelGroup>,current:Map<String,DashboardShow>,main:String):List<DashboardShow> =
         groups.asSequence().filter { it.key!=main }.mapNotNull { current[it.key] }
-            .filter { it.show.title.isNotBlank() }.take(4).toList()
+            .filter { it.show.title.isNotBlank() }.take(15).toList()
     fun sameProgramme(a:GridProgramme,b:GridProgramme)=a.start==b.start &&
         a.title.trim().equals(b.title.trim(),ignoreCase=true)
     fun genre(p:GridProgramme,vararg terms:String):Boolean {
@@ -160,7 +160,7 @@ internal class TvWidgets(
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(Unit){while(isActive){now=System.currentTimeMillis();delay(30000)}}
         val timeBucket=now/(30*60000L)
-        val broad=widgets.any { it in listOf(TvWidget.HIGHLIGHTS,TvWidget.MOVIES,TvWidget.SERIES,TvWidget.TONIGHT,TvWidget.SPORTS,TvWidget.NEXT,TvWidget.NOW) }
+        val broad=widgets.any { it in listOf(TvWidget.HIGHLIGHTS,TvWidget.MOVIES,TvWidget.SERIES,TvWidget.TONIGHT,TvWidget.SPORTS,TvWidget.NEXT,TvWidget.NOW,TvWidget.OTHER_CHANNELS) }
         val day=widgets.any { it==TvWidget.MOVIES || it==TvWidget.SERIES || it==TvWidget.TONIGHT }
         val candidates=remember(prioritized,visible,broad){DashboardProgrammes.scanGroups(prioritized,visible,broad)}
         val needsGuide=broad || TvWidget.LIVE in widgets
@@ -200,26 +200,19 @@ internal class TvWidgets(
         val reminders=remember(historyRevision,timeBucket){TvHistory.reminders(host,now)}
         if(allChannels)AllChannels(visible){allChannels=false}
         val ordered=if(widgets.isEmpty())listOf(TvWidget.RECENT) else widgets
-        // Pair the two bottom widgets by default, keeping arbitrary user reordering intact.
-        val paired=ordered.zipWithNext().any { it.first==TvWidget.CONTINUE && it.second==TvWidget.HIGHLIGHTS }
         val initialRecent=ordered.firstOrNull()==TvWidget.LIVE && ordered.getOrNull(1)==TvWidget.RECENT
         val firstWidget=if(initialRecent)TvWidget.RECENT else ordered.first()
         LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=2.dp,bottom=18.dp)){
             for(widget in ordered){
-                if(paired && widget==TvWidget.HIGHLIGHTS)continue
                 item(key=widget.name){
                     val f=if(widget==firstWidget)focus else null
                     when(widget){
-                        TvWidget.LIVE -> Live(main,current,next,otherNow,now,f)
+                        TvWidget.LIVE -> Live(main,current,next,now,f)
+                        TvWidget.OTHER_CHANNELS -> ProgrammeRow(widget,otherNow,now,f)
                         TvWidget.RECENT -> ChannelRow(if(recent.isEmpty())"Canales" else widget.title,
                             widget,if(recent.isEmpty())visible.take(7) else recent.take(7),f,{allChannels=true})
                         TvWidget.FAVOURITES -> ChannelRow(widget.title,widget,favourites,f,{allChannels=true})
-                        TvWidget.CONTINUE -> if(paired){
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                                Box(Modifier.weight(1.25f)){ResumeRow(resumes,f)}
-                                Box(Modifier.weight(1f)){ProgrammeRow(TvWidget.HIGHLIGHTS,highlights,now,null,compact=true)}
-                            }
-                        }else ResumeRow(resumes,f)
+                        TvWidget.CONTINUE -> ResumeRow(resumes,f)
                         TvWidget.HIGHLIGHTS -> ProgrammeRow(widget,highlights,now,f)
                         TvWidget.NOW -> ProgrammeRow(widget,nowItems,now,f)
                         TvWidget.NEXT -> ProgrammeRow(widget,nextItems,now,f)
@@ -241,7 +234,7 @@ internal class TvWidgets(
         var focused by remember { mutableStateOf(false) }
         val shape=RoundedCornerShape(10.dp)
         Box(mod.onFocusChanged { focused=it.isFocused }.clip(shape).background(tile)
-            .border(if(focused)2.dp else 1.dp,if(focused)accent else outline,shape)
+            .border(2.dp,if(focused)accent else Color.Transparent,shape)
             .clickable(role=Role.Button,onClick=action),content=content)
     }
 
@@ -250,33 +243,38 @@ internal class TvWidgets(
     }
 
     @Composable private fun Progress(value:Float,modifier:Modifier=Modifier){
-        Box(modifier.height(5.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF5C626C))){
+        Box(modifier.height(5.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black).border(1.dp,Paper.copy(alpha=.35f),RoundedCornerShape(8.dp))){
             Box(Modifier.fillMaxWidth(value.coerceIn(0f,1f)).fillMaxHeight().background(accent,RoundedCornerShape(8.dp)))
         }
     }
 
     @Composable private fun Artwork(
         group:ChannelGroup,show:GridProgramme?,modifier:Modifier,
-        landscape:Boolean=true,allowAlternate:Boolean=landscape
+        landscape:Boolean=true,logoFallback:Boolean=false
     ){
-        val bitmap by key(group.key,show,landscape,allowAlternate){
-            produceState<Bitmap?>(null){
-                if(show==null || !prefs.getBoolean("tv.widget.images",true) || !sources.getBoolean("images",true) || !sources.getBoolean("epg",true))return@produceState
-                value=DashboardArtwork.load(host,repo,group,show,landscape,allowAlternate)
+        val images=prefs.getBoolean("tv.widget.images",true) && sources.getBoolean("images",true) &&
+            sources.getBoolean("epg",true)
+        val result by key(group.key,show,landscape,images){
+            produceState(ArtworkResult()){
+                val image=if(show!=null && images)DashboardArtwork.load(host,repo,group,show,landscape) else null
+                value=ArtworkResult(true,image)
             }
         }
-        Box(modifier.background(tile),contentAlignment=Alignment.Center){
-            val image=bitmap
+        Box(modifier.background(Color.Black),contentAlignment=Alignment.Center){
+            val image=result.bitmap
             if(image!=null){
-                // An alternative portrait remains fully visible instead of stretching it across a horizontal card.
-                val matches=ImageStore.matchesArtworkFormat(image.width,image.height,landscape)
-                Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=if(matches)ContentScale.Crop else ContentScale.Fit)
+                // Only artwork of the requested orientation is accepted; crop without distortion.
+                Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            }else if(result.complete && logoFallback){
+                CompactLogo(group,Modifier.size(74.dp,42.dp))
+            }else if(result.complete && show!=null && images){
+                Label("Sin imagen",12,Muted)
             }
         }
     }
 
-    /** Fixed size logo with a stable channel identity. Only used for channel labels, never programme artwork. */
-    @Composable private fun CompactLogo(group:ChannelGroup){
+    /** Fixed-size channel logo, also available as the empty fanart fallback in other channels. */
+    @Composable private fun CompactLogo(group:ChannelGroup,modifier:Modifier=Modifier.size(44.dp,27.dp)){
         val (key,station)=when(val b=group.preferred){
             is Broadcast.Terrestrial->LogoKey(Medium.TDT,b.channel.input,b.channel.id.toString()) to Station("",b.channel.name)
             is Broadcast.Internet->LogoKey(Medium.IPTV,b.entry.source,b.entry.channel.id) to b.entry.channel
@@ -290,67 +288,64 @@ internal class TvWidgets(
                 }
             }
         }
-        Box(Modifier.size(44.dp,27.dp),contentAlignment=Alignment.Center){
+        Box(modifier,contentAlignment=Alignment.Center){
             bitmap?.let { Image(it.asImageBitmap(),group.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
                 ?: Label(group.name.take(4),11,Muted,true)
         }
     }
 
-    @Composable private fun Live(group:ChannelGroup,show:GridProgramme?,next:GridProgramme?,others:List<DashboardShow>,now:Long,focus:FocusRequester?){
-        val h=TvWidgetSettings.height(prefs,TvWidget.LIVE,158,192,232)
-        Row(Modifier.fillMaxWidth().height(h.dp).clip(RoundedCornerShape(13.dp)).background(tile).border(1.dp,outline,RoundedCornerShape(13.dp)),
-            horizontalArrangement=Arrangement.spacedBy(9.dp)){
-            WidgetTarget(Modifier.weight(1.8f).fillMaxHeight().then(if(focus!=null)Modifier.focusRequester(focus) else Modifier),{tune(group)}){
-                Artwork(group,show,Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.45f),Color.Transparent,Color.Black.copy(alpha=.94f)))))
-                Column(Modifier.fillMaxSize().padding(11.dp),verticalArrangement=Arrangement.SpaceBetween){
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Logo(group)
-                        Box(Modifier.weight(1f)){Label(group.name,15,Paper,true)}
-                        Box(Modifier.background(Color(0xFFE30613),RoundedCornerShape(5.dp)).padding(7.dp,3.dp)){Label("● DIRECTO",11,Paper,true)}
-                    }
-                    Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
-                        Label(show?.title ?: "Ver canal",23,Paper,true,2)
-                        if(show!=null){
-                            Label(times(show),14,Muted,true)
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                                Progress(DashboardProgrammes.progress(show,now),Modifier.weight(1f))
-                                Label("${((show.end-now+59999)/60000).coerceAtLeast(0)} min",13,Paper)
+    @Composable private fun Live(group:ChannelGroup,show:GridProgramme?,next:GridProgramme?,now:Long,focus:FocusRequester?){
+        val h=TvWidgetSettings.height(prefs,TvWidget.LIVE,158,192,232).dp
+        // Both picture frames are physically 16:9. The next programme's caption is independent.
+        BoxWithConstraints(Modifier.fillMaxWidth()){
+            val heroWidth=minOf(h*16f/9f,maxWidth*.55f)
+            val remaining=(maxWidth-heroWidth-14.dp).coerceAtLeast(0.dp)
+            val nextWidth=minOf(heroWidth*.82f,remaining*.57f)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                WidgetTarget(Modifier.width(heroWidth).aspectRatio(16f/9f)
+                    .then(if(focus!=null)Modifier.focusRequester(focus) else Modifier)
+                    .semantics { contentDescription=show?.title ?: group.name },{tune(group)}){
+                    Artwork(group,show,Modifier.fillMaxSize())
+                    // Black translucent strips keep the live details legible without colouring the artwork.
+                    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceBetween){
+                        Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=.75f)).padding(8.dp),
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            Logo(group)
+                            Box(Modifier.weight(1f)){Label(group.name,14,Paper,true)}
+                            Box(Modifier.background(Color(0xFFE30613),RoundedCornerShape(5.dp)).padding(6.dp,3.dp)){
+                                Label("● DIRECTO",11,Paper,true)
                             }
-                        }else Label("Sin programación disponible",13,Muted)
-                    }
-                }
-            }
-            Column(Modifier.weight(.73f).fillMaxHeight().padding(top=9.dp,bottom=9.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                Label("Siguiente",16,Paper,true)
-                if(next!=null)WidgetTarget(Modifier.fillMaxWidth().weight(1f),{showDetails(group,next,now)}){
-                    Column(Modifier.fillMaxSize()){
-                        Artwork(group,next,Modifier.fillMaxWidth().weight(1f))
-                        Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                            Label(next.title,15,Paper,true,2)
-                            Label(times(next),12,Muted)
+                        }
+                        Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=.83f)).padding(8.dp),
+                            verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Label(show?.title ?: "Ver canal",21,Paper,true,2)
+                            if(show!=null){
+                                Label(times(show),13,Paper)
+                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                                    Progress(DashboardProgrammes.progress(show,now),Modifier.weight(1f))
+                                    Label("${((show.end-now+59999)/60000).coerceAtLeast(0)} min",12,Paper)
+                                }
+                            }else Label("Sin programación disponible",13,Muted)
                         }
                     }
-                }else Label("Sin programación disponible",12,Muted,false,3)
-            }
-            Column(Modifier.weight(1.05f).fillMaxHeight().padding(top=9.dp,end=8.dp,bottom=6.dp),
-                verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Label("Ahora en otros canales",16,Paper,true)
-                if(others.isEmpty())Label("Sin programación disponible",12,Muted,false,3)
-                // One aligned row per channel in the unified guide's order; no logo-only cards.
-                val rowCount=if(h<=158)3 else 4
-                val lineHeight=((h-50)/rowCount).coerceAtLeast(27)
-                others.take(rowCount).forEach { entry->
-                    key(entry.group.key){
-                        WidgetTarget(Modifier.fillMaxWidth().height(lineHeight.dp),{tune(entry.group)}){
-                            Row(Modifier.fillMaxSize().padding(horizontal=5.dp),
-                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                CompactLogo(entry.group)
-                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.Center){
-                                    Label(entry.show.title,13,Paper,true,1)
-                                    Label(entry.group.name+" · "+clock(entry.show.start),10,Muted,lines=1)
-                                }
-                            }
+                }
+                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    if(next!=null){
+                        WidgetTarget(Modifier.width(nextWidth).aspectRatio(16f/9f)
+                            .semantics { contentDescription="Siguiente: "+next.title },{showDetails(group,next,now)}){
+                            Artwork(group,next,Modifier.fillMaxSize())
+                        }
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            Label("Siguiente",15,Muted,true)
+                            Label(next.title,18,Paper,true,3)
+                            Label(times(next),13,Muted,true)
+                        }
+                    }else{
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            Label("Siguiente",16,Paper,true)
+                            Label("Sin programación disponible",13,Muted,false,2)
                         }
                     }
                 }
@@ -387,33 +382,34 @@ internal class TvWidgets(
         host.lifecycleScope.launch { cinemaAction(host,repo,group,show,show){} }
     }
 
-    @Composable private fun ProgrammeRow(widget:TvWidget,items:List<DashboardShow>,now:Long,focus:FocusRequester?,compact:Boolean=false){
+    @Composable private fun ProgrammeRow(widget:TvWidget,items:List<DashboardShow>,now:Long,focus:FocusRequester?){
         val portrait=DashboardProgrammes.usesPoster(widget)
         val width=if(portrait)TvWidgetSettings.height(prefs,widget,86,106,132)
-            else if(compact)TvWidgetSettings.height(prefs,widget,109,128,154)
             else TvWidgetSettings.height(prefs,widget,130,162,200)
-        // Posters are 2:3; programme fanart is 16:9. The caption has its own area below the artwork.
-        val imageHeight=if(portrait)(width*1.5f).toInt() else (width*9f/16f).toInt()
-        val captionHeight=if(portrait)57 else 42
-        val height=imageHeight+captionHeight
-        Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
-            Label(widget.title,16,Paper,true)
-            LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=2.dp)){
+        val ratio=if(portrait)2f/3f else 16f/9f
+        val imageHeight=(width/ratio).toInt()
+        val captionHeight=52
+        val logoFallback=widget==TvWidget.OTHER_CHANNELS
+        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Label(widget.title,17,Paper,true)
+            LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=3.dp)){
                 itemsIndexed(items.distinctBy { it.group.key to it.show.start }.take(30),key={_,it->it.group.key+"/"+it.show.start}){ i,entry->
-                    WidgetTarget(Modifier.width(width.dp).height(height.dp)
-                        .then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),{showDetails(entry.group,entry.show,now)}){
-                        Column(Modifier.fillMaxSize()){
-                            Artwork(entry.group,entry.show,Modifier.fillMaxWidth().height(imageHeight.dp),
-                                landscape=!portrait,allowAlternate=!portrait)
-                            Column(Modifier.fillMaxWidth().height(captionHeight.dp).background(tile).padding(horizontal=7.dp,vertical=3.dp),
-                                verticalArrangement=Arrangement.Center){
-                                Label(entry.show.title,13,Paper,true,if(portrait)2 else 1)
-                                Label(entry.group.name+" · "+clock(entry.show.start),10,Muted,lines=1)
-                            }
+                    Column(Modifier.width(width.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        // Only the image is selectable and outlined; the caption is on the black page.
+                        WidgetTarget(Modifier.fillMaxWidth().aspectRatio(ratio)
+                            .then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier)
+                            .semantics { contentDescription=entry.show.title+", "+entry.group.name+", "+clock(entry.show.start) },
+                            {showDetails(entry.group,entry.show,now)}){
+                            Artwork(entry.group,entry.show,Modifier.fillMaxSize(),landscape=!portrait,logoFallback=logoFallback)
+                        }
+                        Column(Modifier.fillMaxWidth().height(captionHeight.dp).padding(horizontal=2.dp),
+                            verticalArrangement=Arrangement.spacedBy(2.dp)){
+                            Label(entry.show.title,13,Paper,true,2)
+                            Label(entry.group.name+" · "+clock(entry.show.start),11,Muted,lines=1)
                         }
                     }
                 }
-                if(items.isEmpty())item { EmptyWidget("Sin programación disponible",height,focus) }
+                if(items.isEmpty())item { EmptyWidget("Sin programación disponible",imageHeight+captionHeight,focus) }
             }
         }
     }
@@ -433,7 +429,6 @@ internal class TvWidgets(
                 itemsIndexed(items.take(24),key={_,it->it.uri}){ i,item->
                     WidgetTarget(Modifier.width(155.dp).height(height.dp).then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),
                         {StreamActivity.resumeLocal(host,item)}){
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.95f)))))
                         Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.SpaceBetween){
                             Label("▶",19,accent,true)
                             Column(verticalArrangement=Arrangement.spacedBy(4.dp)){

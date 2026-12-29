@@ -6,10 +6,13 @@ import org.junit.Test
 class TvWidgetsTest {
     @Test fun widgetDefaultsAndSavedOrder(){
         val defaults=TvWidgetSettings.order("")
-        assertEquals(listOf(TvWidget.LIVE,TvWidget.RECENT,TvWidget.CONTINUE,TvWidget.HIGHLIGHTS),defaults.filter { it.defaultEnabled })
+        assertEquals(listOf(TvWidget.LIVE,TvWidget.RECENT,TvWidget.OTHER_CHANNELS,TvWidget.CONTINUE,TvWidget.HIGHLIGHTS),defaults.filter { it.defaultEnabled })
         val restored=TvWidgetSettings.order("FAVOURITES|LIVE|FAVOURITES|UNKNOWN")
         assertEquals(TvWidget.FAVOURITES,restored.first())
         assertEquals(TvWidget.values().size,restored.size)
+        val migrated=TvWidgetSettings.order("LIVE|RECENT|CONTINUE|HIGHLIGHTS")
+        assertEquals(TvWidget.OTHER_CHANNELS,migrated[migrated.indexOf(TvWidget.RECENT)+1])
+        assertEquals(1,migrated.count { it==TvWidget.OTHER_CHANNELS })
     }
     @Test fun currentNextAndProgressUseActualProgrammeTimes(){
         fun programme(a:Long,b:Long,title:String)=GridProgramme(a,b,title,"","","","","","","")
@@ -26,6 +29,7 @@ class TvWidgetsTest {
         assertTrue(DashboardProgrammes.usesPoster(TvWidget.SERIES))
         assertFalse(DashboardProgrammes.usesPoster(TvWidget.HIGHLIGHTS))
         assertFalse(DashboardProgrammes.usesPoster(TvWidget.LIVE))
+        assertFalse(DashboardProgrammes.usesPoster(TvWidget.OTHER_CHANNELS))
     }
     @Test fun otherChannelsFollowGuideOrderAndHaveProgrammeTitles(){
         fun group(id:String)=ChannelGroup(id,listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
@@ -35,6 +39,15 @@ class TvWidgetsTest {
         val data=listOf(show(groups[4],"Five"),show(groups[2],"Three"),show(groups[0],"Main"),
             show(groups[3],""),show(groups[1],"Two"),show(groups[5],"Six")).associateBy { it.group.key }
         assertEquals(listOf("2","3","5","6"),DashboardProgrammes.otherChannels(groups,data,"1").map { it.group.key })
+    }
+    @Test fun otherChannelsIsAScrollableBoundedRow(){
+        fun group(id:String)=ChannelGroup(id,listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
+            one.tv.domain.models.Station(id,id),""))))
+        val groups=(1..30).map { group(it.toString()) }
+        val entries=groups.associate { it.key to DashboardShow(it,GridProgramme(100,200,"Programa "+it.name,"","","","","","","")) }
+        val other=DashboardProgrammes.otherChannels(groups,entries,groups.first().key)
+        assertEquals(15,other.size)
+        assertEquals(groups.drop(1).take(15),other.map { it.group })
     }
     @Test fun dashboardScanIsBoundedAndKeepsMainAndGuideOrder(){
         fun group(id:String)=ChannelGroup(id,listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
