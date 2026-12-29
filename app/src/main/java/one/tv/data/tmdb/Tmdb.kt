@@ -78,7 +78,8 @@ internal object Tmdb {
         .callTimeout(12,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private data class CacheEntry(val at:Long,val info:TmdbInfo?)
     private val cache=LruCache<String,CacheEntry>(192)
-    fun clear(){cache.evictAll()}
+    private val artCache=LruCache<String,CacheEntry>(96)
+    fun clear(){cache.evictAll();artCache.evictAll()}
     fun validCredential(value:String)=value.trim().matches(Regex("[A-Za-z0-9._~-]{32,512}"))
     fun normalize(s:String)=Normalizer.normalize(s,Normalizer.Form.NFD).replace(Regex("\\p{M}+"),"")
         .lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
@@ -100,13 +101,18 @@ internal object Tmdb {
         val year=show.year.takeIf { it.matches(Regex("\\d{4}")) }.orEmpty()
         return TmdbQuery(base,year,match?.groupValues?.get(1)?.toIntOrNull(),match?.groupValues?.get(2)?.toIntOrNull(),type)
     }
-    private fun request(key:String,path:String,params:Map<String,String>):JSONObject {
+    private fun request(key:String,path:String,params:Map<String,String>,deadlineNanos:Long?=null):JSONObject {
         val url="https://api.themoviedb.org/3/$path".toHttpUrl().newBuilder()
         params.forEach { (k,v)->url.addQueryParameter(k,v) }
         val builder=Request.Builder().header("Accept","application/json")
         if(key.matches(Regex("[a-fA-F0-9]{32}")))url.addQueryParameter("api_key",key)
         else builder.header("Authorization","Bearer $key")
-        return http.newCall(builder.url(url.build()).build()).execute().use { r ->
+        val call=http.newCall(builder.url(url.build()).build())
+        if(deadlineNanos!=null){
+            if(System.nanoTime()>=deadlineNanos)throw IOException("Tiempo de artwork agotado")
+            call.timeout().deadlineNanoTime(deadlineNanos)
+        }
+        return call.execute().use { r ->
             if(!r.isSuccessful)throw IOException("TMDB HTTP "+r.code)
             val body=r.body ?: throw IOException("TMDB sin datos")
             val source=body.source()
@@ -152,7 +158,9 @@ internal object Tmdb {
         return close.takeIf { distances.filterKeys { it!=close }.values.all { it>=25 } }
     }
 
-    suspend fun lookup(context:Context,show:GridProgramme):TmdbInfo?=withContext(Dispatchers.IO){
+    suspend fun lookup(context:Context,show:GridProgramme):TmdbInfo?=lookupInternal(context,show,false)
+    suspend fun lookupArtwork(context:Context,show:GridProgramme):TmdbInfo?=lookupInternal(context,show,true)
+    private suspend fun lookupInternal(context:Context,show:GridProgramme,artOnly:Boolean):TmdbInfo?=withContext(Dispatchers.IO){
         val settings=TmdbSettings(context)
         if(!settings.enabled)return@withContext null
         val query=query(show) ?: return@withContext null
@@ -162,10 +170,11 @@ internal object Tmdb {
         val minutes=((show.end-show.start)/60000L).coerceIn(0L,Int.MAX_VALUE.toLong()).toInt()
         val cacheKey="$lang/$query/$minutes/"+images.mapNotNull(Ratings::artworkIdentity).sorted().joinToString("|")
         cache.get(cacheKey)?.takeIf { System.currentTimeMillis()-it.at<15*60_000L }?.let { return@withContext it.info }
+        if(artOnly)artCache.get(cacheKey)?.takeIf { System.currentTimeMillis()-it.at<15*60_000L }?.let { return@withContext it.info }
         try {
-            val result=fetch(key,lang,query,images,minutes)
+            val result=fetch(key,lang,query,images,minutes,artOnly)
             ensureActive()
-            cache.put(cacheKey,CacheEntry(System.currentTimeMillis(),result))
+            (if(artOnly)artCache else cache).put(cacheKey,CacheEntry(System.currentTimeMillis(),result))
             result
         }catch(e:CancellationException){throw e}
         catch(_:Exception){null}
@@ -175,14 +184,16 @@ internal object Tmdb {
             .filter { it.str("iso_639_1")==language }
             .mapNotNull { it.optJSONObject("data")?.str("title") }.filter(String::isNotBlank).distinct()
 
-    private fun fetch(key:String,lang:String,q:TmdbQuery,images:List<String>,minutes:Int):TmdbInfo?{
-        val search=request(key,"search/multi",mapOf("query" to q.title,"language" to lang,"include_adult" to "false"))
+    private fun fetch(key:String,lang:String,q:TmdbQuery,images:List<String>,minutes:Int,artOnly:Boolean=false):TmdbInfo?{
+        val deadline=if(artOnly)System.nanoTime()+TimeUnit.SECONDS.toNanos(7) else null
+        fun get(path:String,params:Map<String,String>)=request(key,path,params,deadline)
+        val search=get("search/multi",mapOf("query" to q.title,"language" to lang,"include_adult" to "false"))
         // Do not guess if the result list is truncated.
         if(search.optInt("total_pages",1)>1)return null
         var matches=candidates(q,search.items("results"))
         if(matches.isEmpty() && q.type=="movie"){
             // Verify the Spanish title against official translations before accepting an English hit.
-            val english=request(key,"search/movie",mapOf("query" to q.title,"language" to "en-US","include_adult" to "false"))
+            val english=get("search/movie",mapOf("query" to q.title,"language" to "en-US","include_adult" to "false"))
             if(english.optInt("total_pages",1)>1)return null
             val possible=english.items("results").filter { item ->
                 item.optInt("id")>0 && !item.optBoolean("adult") &&
@@ -190,7 +201,7 @@ internal object Tmdb {
             }.distinctBy { it.optInt("id") }
             if(possible.size !in 1..4)return null
             matches=possible.filter { item ->
-                val translations=request(key,"movie/"+item.optInt("id")+"/translations",emptyMap())
+                val translations=get("movie/"+item.optInt("id")+"/translations",emptyMap())
                 val names=translations.items("translations").filter { it.str("iso_639_1") in setOf("es","en") }
                     .mapNotNull { it.optJSONObject("data")?.str("title") }
                 (names+listOf(item.str("title"),item.str("original_title"))).any { normalize(it)==normalize(q.title) }
@@ -201,7 +212,7 @@ internal object Tmdb {
                 matches.any { it.optInt("id")<=0 })return null
             val runtimes=matches.associate { item ->
                 val candidateId=item.optInt("id")
-                candidateId to request(key,"movie/$candidateId",mapOf("language" to lang)).optInt("runtime")
+                candidateId to get("movie/$candidateId",mapOf("language" to lang)).optInt("runtime")
             }
             val chosen=chooseByRuntime(minutes,runtimes) ?: return null
             matches.singleOrNull { it.optInt("id")==chosen }
@@ -209,11 +220,22 @@ internal object Tmdb {
         val type=match.str("media_type")
         val id=match.optInt("id")
         if(id<=0)return null
-        val d=request(key,"$type/$id",mapOf("language" to lang,
+        if(artOnly){
+            // Search already includes poster and backdrop; only a requested episode needs another call.
+            val episode=if(type=="tv" && q.season!=null && q.episode!=null)
+                try { get("tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang)) }
+                catch(e:CancellationException){throw e} catch(_:Exception){null} else null
+            return TmdbInfo(poster=image(match.str("poster_path"),"w500"),fanart=image(match.str("backdrop_path"),"w780"),
+                still=image(episode?.str("still_path").orEmpty(),"w780"),tmdbId=id,mediaType=type,
+                year=match.str(if(type=="movie")"release_date" else "first_air_date").take(4),
+                movieTitles=if(type=="movie")listOf(match.str("title"),match.str("original_title")).filter(String::isNotBlank).distinct() else emptyList(),
+                displayTitle=match.str(if(type=="movie")"title" else "name"),episodeMatched=episode!=null)
+        }
+        val d=get("$type/$id",mapOf("language" to lang,
             "append_to_response" to if(type=="movie")"credits,release_dates,images,external_ids,translations" else "credits,content_ratings,images,external_ids",
             "include_image_language" to lang.substringBefore('-')+",null,en"))
         val episode=if(type=="tv" && q.season!=null && q.episode!=null)
-            try { request(key,"tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits,external_ids")) }
+            try { get("tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang,"append_to_response" to "credits,external_ids")) }
             catch(e:CancellationException){throw e} catch(_:Exception){null} else null
         val credit=(episode ?: d).optJSONObject("credits") ?: JSONObject()
         val cast=credit.items("cast").take(5).map { it.str("name") }.filter(String::isNotBlank)

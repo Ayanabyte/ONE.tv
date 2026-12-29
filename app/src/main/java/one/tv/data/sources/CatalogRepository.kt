@@ -159,6 +159,30 @@ internal class CatalogRepository(context:Context):MediaRepository {
         }
     }
 
+    /** Query image roles independently of the first broadcast that provided the schedule. */
+    suspend fun programmeArtwork(group:ChannelGroup,show:GridProgramme,landscape:Boolean):GuideArtworkLookup=withContext(guideReader){
+        val resolver=store.guideResolver()
+        val field=if(landscape)4 else 2
+        val (list,station)=group.preferred.guideStation()
+        val first=resolver.artworkFor(list,station,show,landscape)
+        // Respect explicit source/channel choices. Only try another equivalent broadcast when
+        // filling is permitted, and never tune an alternate channel for artwork.
+        if(first.candidates.isNotEmpty() || !store.flag("fill$list") ||
+            store.prefs.getString("map/block/$list/${station[0]}","")=="1" ||
+            store.prefs.getString("map/field/$field/$list/${station[0]}","").orEmpty().isNotBlank() ||
+            store.prefs.getString((if(landscape)"fanart" else "thumb")+list,"").orEmpty().isNotBlank())
+            return@withContext first
+        val diagnostics=first.diagnostics.toMutableList()
+        for(broadcast in group.broadcasts.drop(1).take(2)){
+            ensureActive()
+            val (other,identity)=broadcast.guideStation()
+            val lookup=resolver.artworkFor(other,identity,show,landscape)
+            diagnostics.addAll(lookup.diagnostics)
+            if(lookup.candidates.isNotEmpty())return@withContext GuideArtworkLookup(lookup.candidates,diagnostics)
+        }
+        GuideArtworkLookup(diagnostics=diagnostics)
+    }
+
     suspend fun guideRows(channels:List<ChannelGroup>,start:Long,end:Long)=
         channels.map { guideRow(it,start,end) }
 

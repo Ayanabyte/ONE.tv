@@ -1,5 +1,35 @@
 package one.tv
 
+internal data class GuideArtworkCandidate(val url:String,val source:String)
+internal data class GuideArtworkLookup(val candidates:List<GuideArtworkCandidate> = emptyList(),val diagnostics:List<String> = emptyList())
+internal data class ArtworkEvent(val start:Long,val end:Long,val title:String,val episode:String="")
+
+/** Join artwork from a separate XMLTV feed without changing the programme schedule.
+ * Require the same normalized title, compatible episode and overlapping airtime.
+ * If several transmissions fit, accept only an unambiguous exact interval/start.
+ */
+internal object ProgrammeArtworkMatch {
+    private val color=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
+    private fun title(value:String)=java.text.Normalizer.normalize(color.replace(value,""),java.text.Normalizer.Form.NFD)
+        .lowercase(java.util.Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]"""),"")
+    fun select(anchor:GridProgramme,events:List<ArtworkEvent>):Int? {
+        val name=title(anchor.title)
+        if(name.isBlank() || anchor.end<=anchor.start)return null
+        val valid=events.indices.filter { index ->
+            val event=events[index]
+            val overlap=minOf(anchor.end,event.end)-maxOf(anchor.start,event.start)
+            val short=minOf(anchor.end-anchor.start,event.end-event.start)
+            name==title(event.title) && event.end>event.start && overlap>0 &&
+                (anchor.episode.isBlank() || event.episode.isBlank() || title(anchor.episode)==title(event.episode)) &&
+                overlap*2>=short && (kotlin.math.abs(anchor.start-event.start)<=30*60000L ||
+                    overlap*2>=maxOf(anchor.end-anchor.start,event.end-event.start))
+        }
+        return valid.filter { events[it].start==anchor.start && events[it].end==anchor.end }.singleOrNull()
+            ?: valid.filter { events[it].start==anchor.start }.singleOrNull()
+            ?: valid.singleOrNull()
+    }
+}
+
 internal class GuideResolver(private val store:Catalog) {
     fun order(kind:Int,field:Int):MutableList<String> {
         val positions=store.prefs.getString("${kind}rank$field","").orEmpty().split(",")
@@ -52,10 +82,10 @@ internal class GuideResolver(private val store:Catalog) {
         return matchNames(listOf(ch[1],ch[2],ch[0]),source)
     }
 
-    private data class NameIndex(val exact:Map<String,String>,val aliases:Map<String,String>,val canonical:Map<String,String>)
+    private data class NameIndex(val exact:Map<String,String>,val aliases:Map<String,String>,val canonical:Map<String,String>,val ids:Map<String,String>)
     private data class SourceVersion(val source:String,val stamp:String)
     private val sourceNames=object:android.util.LruCache<SourceVersion,NameIndex>(60000){
-        override fun sizeOf(key:SourceVersion,value:NameIndex)=value.exact.size+value.aliases.size+value.canonical.size+1
+        override fun sizeOf(key:SourceVersion,value:NameIndex)=value.exact.size+value.aliases.size+value.canonical.size+value.ids.size+1
     }
 
     @Synchronized private fun namesFor(source:String):NameIndex {
@@ -65,6 +95,7 @@ internal class GuideResolver(private val store:Catalog) {
         val exact=HashMap<String,String>()
         val aliases=HashMap<String,String>()
         val canonical=HashMap<String,String>()
+        val ids=HashMap<String,String>()
         fun remember(index:MutableMap<String,String>,name:String,id:String){
             if(name.isEmpty())return
             val previous=index.putIfAbsent(name,id)
@@ -73,6 +104,7 @@ internal class GuideResolver(private val store:Catalog) {
         store.db.rawQuery("SELECT id,name,alias FROM channels WHERE s=?",arrayOf(source)).use { cursor ->
             while(cursor.moveToNext()){
                 val id=cursor.getString(0)
+                remember(ids,id.lowercase(java.util.Locale.ROOT),id)
                 val display=cursor.getString(1).orEmpty()
                 val alias=cursor.getString(2).orEmpty()
                 for(name in listOf(display,alias)){
@@ -82,7 +114,7 @@ internal class GuideResolver(private val store:Catalog) {
                 remember(canonical,identities.resolve(listOf(id,display,alias)),id)
             }
         }
-        return NameIndex(exact,aliases,canonical).also { sourceNames.put(version,it) }
+        return NameIndex(exact,aliases,canonical,ids).also { sourceNames.put(version,it) }
     }
 
     private fun matchTerrestrial(name:String,source:String):String {
@@ -95,8 +127,11 @@ internal class GuideResolver(private val store:Catalog) {
         val exact=names.mapNotNull { index.exact[Catalog.norm(it)] }.distinct()
         if(exact.isNotEmpty())return exact.singleOrNull().orEmpty()
         val canonical=identities.resolve(names)
-        if(canonical.isNotEmpty() && index.canonical.containsKey(canonical))
-            return index.canonical[canonical].orEmpty()
+        if(canonical.isNotEmpty()){
+            // A qualified canonical XMLTV ID is stronger than an ambiguous regional alias.
+            index.ids[canonical.lowercase(java.util.Locale.ROOT)]?.takeIf(String::isNotBlank)?.let { return it }
+            if(index.canonical.containsKey(canonical))return index.canonical[canonical].orEmpty()
+        }
         val hits=names.mapNotNull { index.aliases[epgName(it)] }.distinct()
         return hits.singleOrNull().orEmpty()
     }
@@ -216,6 +251,41 @@ internal class GuideResolver(private val store:Catalog) {
                 candidates.firstOrNull().orEmpty(),row[6],row[7],row[8],row[9],row[10],
                 plain(row[11]),row[12],row[13],row[14],row[15],row[16],row[17],candidates.drop(1))
         }
+    }
+
+    /** Widget-specific lookup: not gated by the full guide's thumbnail toggle or its schedule source. */
+    fun artworkFor(list:String,ch:Array<String>,show:GridProgramme,landscape:Boolean):GuideArtworkLookup{
+        val field=if(landscape)4 else 2
+        if(!store.flag("images"))return GuideArtworkLookup(diagnostics=listOf("Imágenes desactivadas"))
+        val sources=rankedChannel(list,field,ch).take(8)
+        if(sources.isEmpty())return GuideArtworkLookup(diagnostics=listOf("Sin fuentes EPG activas para este formato"))
+        val names=store.rows("SELECT id,name FROM sources WHERE k=2").associate { it[0] to it[1] }
+        val candidates=mutableListOf<GuideArtworkCandidate>()
+        val diagnostics=mutableListOf<String>()
+        fun urls(raw:String):List<String> = try{
+            val entries=org.json.JSONArray(raw)
+            List(entries.length().coerceAtMost(8)){entries.getString(it)}
+        }catch(_:org.json.JSONException){emptyList()}
+        for(source in sources){
+            val label=names[source].orEmpty().ifBlank { "EPG #"+source }
+            val id=matchField(list,ch,source,field)
+            if(id.isBlank()){diagnostics.add("$label: canal sin correspondencia");continue}
+            val rows=store.rows("""SELECT p.a,p.b,p.title,e.episode,art.poster,art.fanart,opts.posters,opts.fanarts,p.image,opts.unknowns
+                FROM shows p LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
+                LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a
+                LEFT JOIN show_image_options opts ON opts.s=p.s AND opts.id=p.id AND opts.a=p.a
+                WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a LIMIT 48""",
+                source,id,show.end.toString(),show.start.toString())
+            val events=rows.map { ArtworkEvent(it[0].toLong(),it[1].toLong(),it[2],it[3]) }
+            val match=ProgrammeArtworkMatch.select(show,events)
+            if(match==null){diagnostics.add("$label: no coincide título/horario/episodio");continue}
+            val row=rows[match]
+            val found=(listOf(row[if(landscape)5 else 4])+urls(row[if(landscape)7 else 6])+listOf(row[8])+urls(row[9]))
+                .filter(String::isNotBlank).distinct()
+            diagnostics.add("$label: ${found.size} URL")
+            found.forEach { candidates.add(GuideArtworkCandidate(it,label)) }
+        }
+        return GuideArtworkLookup(candidates.distinctBy { it.url }.take(16),diagnostics)
     }
 
     fun current(list:String,ch:Array<String>,now:Long):Array<String>{

@@ -21,11 +21,12 @@ internal object TraktArtwork {
     private val lock=Mutex()
     private val http=OkHttpClient.Builder().connectTimeout(6,TimeUnit.SECONDS).readTimeout(10,TimeUnit.SECONDS)
         .callTimeout(15,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
-    suspend fun load(context:Context,urls:List<String>,landscape:Boolean?=null):Bitmap?=withContext(Dispatchers.IO){
+    suspend fun load(context:Context,urls:List<String>,landscape:Boolean?=null,deadlineNanos:Long?=null,maxPixels:Int=1280):Bitmap?=withContext(Dispatchers.IO){
         lock.withLock {
             val dir=File(context.cacheDir,"trakt-artwork").apply { mkdirs() }
             for(raw in urls.distinct().take(12)){
                 ensureActive()
+                if(deadlineNanos!=null && System.nanoTime()>=deadlineNanos)return@withLock null
                 val url=Trakt.imageUrl(raw)
                 if(url.isBlank())continue
                 val name=MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -34,7 +35,9 @@ internal object TraktArtwork {
                     if(!file.isFile){
                         val tmp=File.createTempFile("download-",".tmp",dir)
                         try {
-                            http.newCall(Request.Builder().url(url).header("User-Agent","ONE.tv").build()).execute().use { r ->
+                            val call=http.newCall(Request.Builder().url(url).header("User-Agent","ONE.tv").build())
+                            if(deadlineNanos!=null)call.timeout().deadlineNanoTime(deadlineNanos)
+                            call.execute().use { r ->
                                 if(!r.isSuccessful)throw IOException("Trakt artwork HTTP "+r.code)
                                 val body=r.body ?: throw IOException("Sin imagen")
                                 if(body.contentLength()>LIMIT)throw IOException("Imagen demasiado grande")
@@ -54,7 +57,7 @@ internal object TraktArtwork {
                     }
                     if(landscape!=null && !ImageStore.matchesArtworkFormat(bounds.outWidth,bounds.outHeight,landscape))continue
                     var sample=1
-                    while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1280)sample*=2
+                    while(maxOf(bounds.outWidth,bounds.outHeight)/sample>maxPixels.coerceIn(320,1280))sample*=2
                     val bitmap=BitmapFactory.decodeFile(file.path,BitmapFactory.Options().apply { inSampleSize=sample })
                     if(bitmap==null){file.delete();continue}
                     file.setLastModified(System.currentTimeMillis())

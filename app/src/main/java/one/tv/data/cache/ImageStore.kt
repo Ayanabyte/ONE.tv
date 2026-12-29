@@ -54,11 +54,11 @@ internal object ImageStore {
     internal fun matchesArtworkFormat(width:Int,height:Int,landscape:Boolean):Boolean =
         width>0 && height>0 && (if(landscape)width>height else height>width)
 
-    suspend fun load(app:Context,urls:List<String>,cache:Boolean,includeDeletedAssets:Boolean=false,landscape:Boolean?=null):Bitmap?=withContext(Dispatchers.IO){
+    suspend fun load(app:Context,urls:List<String>,cache:Boolean,includeDeletedAssets:Boolean=false,landscape:Boolean?=null,diagnostic:((String)->Unit)?=null):Bitmap?=withContext(Dispatchers.IO){
         val policy=if(cache)CachePolicy.ENABLED else CachePolicy.DISABLED
         for(url in urls.distinct()){
-            if(!includeDeletedAssets && AssetCatalog.isDeletedUrl(app,url))continue
-            if(!url.startsWith("https://") && !url.startsWith("http://") && !url.startsWith("content://"))continue
+            if(!includeDeletedAssets && AssetCatalog.isDeletedUrl(app,url)){diagnostic?.invoke("Imagen eliminada");continue}
+            if(!url.startsWith("https://") && !url.startsWith("http://") && !url.startsWith("content://")){diagnostic?.invoke("URL no soportada");continue}
             val request=ImageRequest.Builder(app).data(url).size(640,360).allowHardware(false)
                 .apply { if(landscape!=null)scale(coil.size.Scale.FIT) }
                 .memoryCachePolicy(policy).diskCachePolicy(policy).build()
@@ -66,15 +66,20 @@ internal object ImageStore {
                 val result=loader(app).execute(request)
                 if(result is SuccessResult && (includeDeletedAssets || !AssetCatalog.isDeletedUrl(app,url))){
                     val bitmap=result.drawable.toBitmap()
-                    if(landscape==null || matchesArtworkFormat(bitmap.width,bitmap.height,landscape))
+                    if(landscape==null || matchesArtworkFormat(bitmap.width,bitmap.height,landscape)){
+                        diagnostic?.invoke("Imagen válida ${bitmap.width}x${bitmap.height}")
                         return@withContext bitmap
-                }
+                    }
+                    diagnostic?.invoke("Orientación incorrecta ${bitmap.width}x${bitmap.height}")
+                }else if(result is ErrorResult)diagnostic?.invoke("Descarga/decodificación: "+result.throwable.javaClass.simpleName)
+                else diagnostic?.invoke("Imagen no disponible")
             }catch(e:CancellationException){throw e}
-            catch(_:Exception){continue}
+            catch(e:Exception){diagnostic?.invoke("Error: "+e.javaClass.simpleName);continue}
         }
         null
     }
     suspend fun clear(context:Context)=withContext(Dispatchers.IO){
+        one.tv.DashboardArtwork.clear()
         val engine=loader(context.applicationContext)
         engine.memoryCache?.clear()
         engine.diskCache?.clear()

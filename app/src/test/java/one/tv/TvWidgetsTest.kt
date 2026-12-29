@@ -61,6 +61,20 @@ class TvWidgetsTest {
         assertEquals(broad.size,broad.distinctBy { it.key }.size)
         assertEquals(8,DashboardProgrammes.scanGroups(priority,groups,false).size)
     }
+    @Test fun independentArtworkMatchesTheSameProgrammeWithSmallScheduleDifferences(){
+        val minute=60000L
+        val live=GridProgramme(10*minute,125*minute,"Directo al grano","","","","","","","")
+        val entries=listOf(ArtworkEvent(0,10*minute,"El tiempo"),
+            ArtworkEvent(8*minute,123*minute,"DIRECTO AL GRANO"),
+            ArtworkEvent(130*minute,245*minute,"Directo al grano"))
+        assertEquals(1,ProgrammeArtworkMatch.select(live,entries))
+        assertNull(ProgrammeArtworkMatch.select(live,listOf(ArtworkEvent(8*minute,123*minute,"Otro programa"))))
+        assertNull(ProgrammeArtworkMatch.select(live.copy(episode="T1 E3"),listOf(ArtworkEvent(10*minute,125*minute,"Directo al grano","T1 E4"))))
+        assertNull(ProgrammeArtworkMatch.select(live,listOf(ArtworkEvent(8*minute,123*minute,"Directo al grano"),
+            ArtworkEvent(11*minute,126*minute,"Directo al grano"))))
+        assertEquals(1,ProgrammeArtworkMatch.select(live,listOf(ArtworkEvent(8*minute,123*minute,"Directo al grano"),
+            ArtworkEvent(10*minute,125*minute,"Directo al grano"))))
+    }
     @Test fun portraitLookupMatchesOnlyTheSameBroadcast(){
         val p=GridProgramme(100,200,"Programa","desc","","","","","","")
         assertTrue(DashboardProgrammes.sameProgramme(p,p.copy(image="poster")))

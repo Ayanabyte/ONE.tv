@@ -252,12 +252,20 @@ internal class TvWidgets(
         group:ChannelGroup,show:GridProgramme?,modifier:Modifier,
         landscape:Boolean=true,logoFallback:Boolean=false
     ){
-        val images=prefs.getBoolean("tv.widget.images",true) && sources.getBoolean("images",true) &&
-            sources.getBoolean("epg",true)
+        val images=prefs.getBoolean("tv.widget.images",true) && sources.getBoolean("images",true)
         val result by key(group.key,show,landscape,images){
             produceState(ArtworkResult()){
-                val image=if(show!=null && images)DashboardArtwork.load(host,repo,group,show,landscape) else null
-                value=ArtworkResult(true,image)
+                if(show==null || !images){
+                    value=ArtworkResult(true)
+                    return@produceState
+                }
+                // Retry a transient image failure only while the widget remains on screen.
+                while(isActive){
+                    val image=DashboardArtwork.load(host,repo,group,show,landscape)
+                    value=ArtworkResult(true,image)
+                    if(image!=null)break
+                    delay(120000)
+                }
             }
         }
         Box(modifier.background(Color.Black),contentAlignment=Alignment.Center){

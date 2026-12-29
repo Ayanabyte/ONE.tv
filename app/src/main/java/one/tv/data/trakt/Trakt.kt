@@ -90,8 +90,9 @@ internal object Trakt {
         .callTimeout(12,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private val mutex=Mutex()
     private val cache=LruCache<String,Pair<Long,TraktInfo?>>(160)
+    private val artCache=LruCache<String,Pair<Long,TraktInfo?>>(96)
     @Volatile private var waitUntil=0L
-    fun clear(){cache.evictAll()}
+    fun clear(){cache.evictAll();artCache.evictAll()}
     fun validId(value:String)=value.trim().matches(Regex("[A-Za-z0-9._~-]{32,512}"))
     private fun JSONObject.str(key:String)=if(isNull(key))"" else optString(key,"")
     private fun JSONObject.items(key:String):List<JSONObject> = optJSONArray(key)?.let(::objects).orEmpty()
@@ -99,7 +100,7 @@ internal object Trakt {
     private fun json(body:String)=JSONObject(body)
     private fun array(body:String)=objects(JSONArray(body))
     private fun request(client:String,path:String,params:Map<String,String> = emptyMap(),payload:JSONObject?=null,
-                        oauth:Boolean=false,token:String?=null):String {
+                        oauth:Boolean=false,token:String?=null,deadlineNanos:Long?=null):String {
         if(!oauth && System.currentTimeMillis()<waitUntil)throw TraktHttpError(429)
         val host=if(oauth)"https://auth.trakt.tv/" else "https://api.trakt.tv/"
         val url=(host+path).toHttpUrl().newBuilder()
@@ -108,7 +109,12 @@ internal object Trakt {
             .header("Content-Type","application/json").header("trakt-api-key",client).header("trakt-api-version","2")
         if(token!=null)req.header("Authorization","Bearer $token")
         if(payload!=null)req.post(payload.toString().toRequestBody("application/json".toMediaType()))
-        return http.newCall(req.build()).execute().use { r ->
+        val call=http.newCall(req.build())
+        if(deadlineNanos!=null){
+            if(System.nanoTime()>=deadlineNanos)throw IOException("Tiempo de artwork agotado")
+            call.timeout().deadlineNanoTime(deadlineNanos)
+        }
+        return call.execute().use { r ->
             if(r.code==429 && !oauth)waitUntil=System.currentTimeMillis()+(r.header("Retry-After")?.toLongOrNull() ?: 60L).coerceIn(1,3600)*1000
             val body=r.body?.source()
             if(body?.request(2L*1024*1024+1)==true)throw IOException("Respuesta Trakt demasiado grande")
@@ -219,50 +225,63 @@ internal object Trakt {
             type to media
         }.distinctBy { it.first+it.second.optJSONObject("ids")?.optInt("trakt") }.singleOrNull()
 
-    suspend fun lookup(context:Context,show:GridProgramme,tmdb:TmdbInfo?):TraktInfo?=withContext(Dispatchers.IO){
+    suspend fun lookup(context:Context,show:GridProgramme,tmdb:TmdbInfo?):TraktInfo?=lookupInternal(context,show,tmdb,false)
+    suspend fun lookupArtwork(context:Context,show:GridProgramme,tmdb:TmdbInfo?):TraktInfo?=lookupInternal(context,show,tmdb,true)
+    private suspend fun lookupInternal(context:Context,show:GridProgramme,tmdb:TmdbInfo?,artOnly:Boolean):TraktInfo?=withContext(Dispatchers.IO){
         val settings=TraktSettings(context)
         if(!settings.enabled || !validId(settings.clientId))return@withContext null
         val q=Tmdb.query(show) ?: return@withContext null
         val knownId=tmdb?.tmdbId
         val key="${settings.clientId}/${settings.language}/$q/$knownId"
         cache.get(key)?.takeIf { System.currentTimeMillis()-it.first<30*60_000L }?.let { return@withContext it.second }
+        if(artOnly)artCache.get(key)?.takeIf { System.currentTimeMillis()-it.first<30*60_000L }?.let { return@withContext it.second }
         try{
-            val result=fetch(settings,q,knownId,tmdb?.mediaType)
+            val result=fetch(settings,q,knownId,tmdb?.mediaType,artOnly)
             ensureActive()
-            cache.put(key,System.currentTimeMillis() to result);result
+            (if(artOnly)artCache else cache).put(key,System.currentTimeMillis() to result);result
         }catch(e:CancellationException){throw e}
         catch(_:Exception){null}
     }
-    private fun fetch(settings:TraktSettings,q:TmdbQuery,knownId:Int?,knownType:String?):TraktInfo?{
+    private fun fetch(settings:TraktSettings,q:TmdbQuery,knownId:Int?,knownType:String?,artOnly:Boolean=false):TraktInfo?{
         val client=settings.clientId
+        val deadline=if(artOnly)System.nanoTime()+TimeUnit.SECONDS.toNanos(7) else null
+        fun get(path:String,params:Map<String,String> = emptyMap())=request(client,path,params,deadlineNanos=deadline)
         val query=if(knownType=="tv" || knownType=="movie")q.copy(type=knownType) else q
         val results=if(knownId!=null){
-            array(request(client,"search/tmdb/$knownId",mapOf("type" to if(query.type=="tv")"show" else "movie")))
+            array(get("search/tmdb/$knownId",mapOf("type" to if(query.type=="tv")"show" else "movie")))
         }else{
             val types=when(query.type){"movie"->listOf("movie");"tv"->listOf("show");else->listOf("movie","show")}
             types.flatMap { type ->
-                val found=array(request(client,"search/$type/exact",mapOf("query" to query.title,"limit" to "50")))
+                val found=array(get("search/$type/exact",mapOf("query" to query.title,"limit" to "50")))
                 if(found.size>=50)return null else found
             }
         }
         val (type,media)=choose(query,results,knownId) ?: return null
         val id=media.optJSONObject("ids")!!.optInt("trakt")
         val path=(if(type=="show")"shows" else "movies")+"/$id"
-        val d=json(request(client,path,mapOf("extended" to "full")))
+        val d=json(get(path,mapOf("extended" to "full")))
         val episodePath=if(type=="show" && q.season!=null && q.episode!=null)
             "$path/seasons/${q.season}/episodes/${q.episode}" else null
-        val e=episodePath?.let { optional { json(request(client,it,mapOf("extended" to "full"))) } }
+        val e=episodePath?.let { optional { json(get(it,mapOf("extended" to "full"))) } }
         val season=if(episodePath!=null && settings.on("season"))
-            optional { json(request(client,"$path/seasons/${q.season}/info",mapOf("extended" to "full"))) } else null
+            optional { json(get("$path/seasons/${q.season}/info",mapOf("extended" to "full"))) } else null
+        if(artOnly){
+            val metadata=TmdbInfo(imdbId=if(q.episode!=null && e==null)null else (e ?: d).optJSONObject("ids")?.str("imdb"),
+                year=d.optInt("year").takeIf { it>0 }?.toString().orEmpty(),displayTitle=d.str("title"),episodeMatched=e!=null,
+                movieTitles=if(type=="movie")listOf(d.str("title"),media.str("title")).filter(String::isNotBlank).distinct() else emptyList())
+            return TraktInfo(metadata,images(d,"poster"),images(d,"fanart")+images(d,"thumb"),
+                e?.let { images(it,"screenshot")+images(it,"thumb")+images(it,"fanart") }.orEmpty(),images(d,"logo"),
+                season?.let { images(it,"poster") }.orEmpty(),emptyList(),id,type,e?.optJSONObject("ids")?.optInt("trakt"))
+        }
         val target=e ?: d
         val targetPath=if(e!=null)episodePath ?: path else path
         val language=settings.language
-        val translation=if(language!="en")optional { array(request(client,"$targetPath/translations/$language")).firstOrNull() } else null
+        val translation=if(language!="en")optional { array(get("$targetPath/translations/$language")).firstOrNull() } else null
         val translated=translation?.str("overview").orEmpty()
         val synopsis=translated.ifBlank { if(language=="en" || target.str("language")==language)target.str("overview") else "" }
-        val seriesTranslation=if(type=="show" && e!=null && language!="en" && settings.on("synopsis"))optional { array(request(client,"$path/translations/$language")).firstOrNull() } else null
+        val seriesTranslation=if(type=="show" && e!=null && language!="en" && settings.on("synopsis"))optional { array(get("$path/translations/$language")).firstOrNull() } else null
         val people=if(settings.on("credits") || settings.on("headshots"))optional {
-            json(request(client,"$targetPath/people",mapOf("extended" to "full")))
+            json(get("$targetPath/people",mapOf("extended" to "full")))
         } else null
         val headshots=if(settings.on("headshots"))people?.items("cast")?.take(12)?.mapNotNull { item ->
             val person=item.optJSONObject("person") ?: return@mapNotNull null
@@ -277,7 +296,7 @@ internal object Trakt {
                 if(cast.isEmpty())"" else "Reparto: "+cast.joinToString(", ")).filter(String::isNotBlank).joinToString(" · ")
         }.orEmpty() else ""
         val age=if(settings.on("age"))optional {
-            val entries=array(request(client,"$path/certifications"))
+            val entries=array(get("$path/certifications"))
             entries.filter { it.str("country").equals("es",true) }.map { it.str("certification") }.filter(String::isNotBlank).distinct().singleOrNull().orEmpty()
         }.orEmpty() else ""
         val genres=d.optJSONArray("genres")?.let { a -> List(a.length()){a.optString(it)}.joinToString(", ") }.orEmpty()
