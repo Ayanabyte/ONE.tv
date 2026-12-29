@@ -1,0 +1,50 @@
+package one.tv
+
+import java.text.Normalizer
+import java.util.Locale
+
+/** Separate XMLTV display suffixes from the series identity. A season alone is not an episode. */
+internal data class ProgrammeIdentity(val title:String,val season:Int?,val episode:Int?,val subtitle:String="",val conflict:Boolean=false) {
+    val hasEpisode get()=season!=null && episode!=null
+    val isSeries get()=season!=null || episode!=null
+    val searchTitle get()=if(isSeries && normalize(title)=="big bang")"The Big Bang Theory" else title
+
+    companion object {
+        private val color=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
+        private val seasonMarker=Regex("""(?i)(?<![\p{L}\p{N}])(?:T(?:emporada)?|S(?:eason)?)\s*(\d{1,3})(?=\s|[.,:/–\-]|E|$)""")
+        private val episodeMarker=Regex("""(?i)(?<![\p{L}])(?:E(?:pisodio)?|Cap[ií]tulo)\s*(\d{1,5})(?=\W|$)""")
+        private val pair=Regex("""(?i)(?<![\p{L}\p{N}])(?:T(?:emporada)?|S(?:eason)?)\s*(\d{1,3})\s*[.,:/–\-]?\s*(?:E(?:pisodio)?|Cap[ií]tulo)\s*(\d{1,5})(?=\W|$)""")
+        fun normalize(value:String)=Normalizer.normalize(color.replace(value,""),Normalizer.Form.NFD)
+            .replace(Regex("""\p{M}+"""),"").lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]+""")," ").trim()
+        private fun trim(s:String)=s.trim(' ','-',':','–','·',',','.')
+        fun parse(title:String,episode:String="",subtitle:String=""):ProgrammeIdentity {
+            val clean=trim(color.replace(title,""))
+            val titlePair=pair.find(clean)?.takeIf { it.range.first>0 }
+            val titleSeason=titlePair ?: seasonMarker.find(clean)?.takeIf { it.range.first>0 }
+            val titleEpisode=titlePair ?: episodeMarker.find(clean)?.takeIf { it.range.first>0 }
+            val marker=listOfNotNull(titleSeason,titleEpisode).minByOrNull { it.range.first }
+                ?.takeIf { it.range.first>0 }
+            val base=marker?.let { trim(clean.substring(0,it.range.first)) }?.ifBlank { clean } ?: clean
+            val metaPair=pair.find(episode)
+            val s1=titleSeason?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val s2=(metaPair ?: seasonMarker.find(episode))?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val e1=if(titlePair!=null)titlePair.groupValues[2].toIntOrNull() else titleEpisode?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val e2=if(metaPair!=null)metaPair.groupValues[2].toIntOrNull() else episodeMarker.find(episode)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val conflict=(s1!=null && s2!=null && s1!=s2) || (e1!=null && e2!=null && e1!=e2)
+            val season=if(conflict)null else s2 ?: s1
+            val number=if(conflict)null else e2 ?: e1
+            val suffixEnd=listOfNotNull(titleSeason,titleEpisode).maxOfOrNull { it.range.last+1 }
+            val suffix=suffixEnd?.let { trim(clean.substring(it)) }.orEmpty()
+            return ProgrammeIdentity(base,season,number,subtitle.ifBlank { suffix }.trim(),conflict)
+        }
+        fun of(show:GridProgramme)=parse(show.title,show.episode,show.subtitle)
+        fun matchingTitle(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean {
+            if(normalize(a.title)==normalize(b.title))return true
+            val titles=setOf(normalize(a.title),normalize(b.title))
+            return (a.isSeries || b.isSeries) && titles==setOf("big bang","the big bang theory")
+        }
+        fun compatible(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean =
+            !a.conflict && !b.conflict && matchingTitle(a,b) && (a.season==null || b.season==null || a.season==b.season) &&
+                (a.episode==null || b.episode==null || a.episode==b.episode)
+    }
+}

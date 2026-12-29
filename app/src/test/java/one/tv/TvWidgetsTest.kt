@@ -75,6 +75,26 @@ class TvWidgetsTest {
         assertEquals(1,ProgrammeArtworkMatch.select(live,listOf(ArtworkEvent(8*minute,123*minute,"Directo al grano"),
             ArtworkEvent(10*minute,125*minute,"Directo al grano"))))
     }
+    @Test fun seasonOnlyTitlesResolveWithoutGuessingAnEpisode(){
+        val big=GridProgramme(0,60000,"Big Bang T1","","","","","","","")
+        val parsed=ProgrammeIdentity.of(big)
+        assertEquals("Big Bang",parsed.title)
+        assertEquals(1,parsed.season)
+        assertNull(parsed.episode)
+        assertEquals("The Big Bang Theory",Tmdb.query(big)?.title)
+        assertEquals("tv",Tmdb.query(big)?.type)
+        assertNull(Tmdb.query(big)?.episode)
+        val promesa=big.copy(title="La Promesa T1")
+        assertEquals("La Promesa",Tmdb.query(promesa)?.title)
+        assertEquals(0,ProgrammeArtworkMatch.select(promesa,listOf(ArtworkEvent(0,60000,"La promesa"))))
+        assertEquals(0,ProgrammeArtworkMatch.select(big,listOf(ArtworkEvent(0,60000,"The Big Bang Theory","T1 E3"))))
+        assertNull(ProgrammeArtworkMatch.select(big.copy(episode="T2 E3"),listOf(ArtworkEvent(0,60000,"Big Bang","T1 E4"))))
+        val exact=ProgrammeIdentity.parse("Big Bang T1 E3 El episodio")
+        assertEquals(3,exact.episode)
+        assertEquals("El episodio",exact.subtitle)
+        assertEquals(3,ProgrammeIdentity.parse("Lucifer S01E03").episode)
+        assertNull(ProgrammeIdentity.parse("La Promesa E132").season)
+    }
     @Test fun portraitLookupMatchesOnlyTheSameBroadcast(){
         val p=GridProgramme(100,200,"Programa","desc","","","","","","")
         assertTrue(DashboardProgrammes.sameProgramme(p,p.copy(image="poster")))

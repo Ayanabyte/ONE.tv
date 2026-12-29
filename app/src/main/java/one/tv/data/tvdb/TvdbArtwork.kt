@@ -1,0 +1,160 @@
+package one.tv
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.LruCache
+import kotlinx.coroutines.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import one.tv.data.cache.ImageStore
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Optional official API v4 integration for TV widgets. No scraping or bundled credentials. */
+internal class TvdbSettings(context:Context){
+    private val key=TmdbSettings(context,"tvdb")
+    private val pin=TmdbSettings(context,"tvdb_pin")
+    val enabled get()=key.enabled
+    val hasKey get()=key.hasKey
+    val hasPin get()=pin.hasKey
+    val preferEpisode get()=key.on("episode_first")
+    fun credentials():Pair<String,String>?=key.credential()?.let { it to pin.credential().orEmpty() }
+    fun enable(value:Boolean){key.set("enabled",value);TvdbArtwork.clear()}
+    fun prefer(value:Boolean){key.set("episode_first",value);TvdbArtwork.clear()}
+    fun saveKey(value:String)=key.save(value.trim()).also { if(it)TvdbArtwork.clear() }
+    fun savePin(value:String)=pin.save(value.trim()).also { if(it)TvdbArtwork.clear() }
+    fun removePin(){pin.remove();TvdbArtwork.clear()}
+    fun remove(){key.remove();pin.remove();TvdbArtwork.clear()}
+}
+
+internal object TvdbArtwork {
+    private val http=OkHttpClient.Builder().connectTimeout(4,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS)
+        .callTimeout(7,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+    private data class Token(val value:String,val at:Long)
+    private data class Art(val still:String="",val fanarts:List<String> = emptyList(),val posters:List<String> = emptyList())
+    @Volatile private var token:Token?=null
+    @Volatile private var throttleUntil=0L
+    private val cache=LruCache<String,Pair<Long,Art?>>(96)
+    @Volatile var revision=0L
+        private set
+    @Synchronized fun clear(){token=null;throttleUntil=0L;cache.evictAll();revision++;DashboardArtwork.clear()}
+    private fun JSONObject.str(name:String)=if(isNull(name))"" else optString(name,"")
+    private fun JSONArray?.objects()=this?.let { a->List(a.length()){a.optJSONObject(it)}.filterNotNull() }.orEmpty()
+    private fun JSONArray?.strings()=this?.let { a->List(a.length()){a.optString(it)} }.orEmpty()
+    private fun JSONObject?.values()=this?.let { o->o.keys().asSequence().map { o.str(it) }.toList() }.orEmpty()
+    private fun image(raw:String):String {
+        val url=runCatching { raw.toHttpUrl() }.getOrNull() ?: return ""
+        return url.toString().takeIf { url.isHttps && url.host in setOf("artworks.thetvdb.com","thetvdb.com","www.thetvdb.com") &&
+            url.username.isEmpty() && url.password.isEmpty() && url.port==443 }.orEmpty()
+    }
+    private fun request(path:String,params:Map<String,String>,bearer:String?,payload:JSONObject?,deadline:Long):JSONObject{
+        if(System.nanoTime()>=deadline || System.currentTimeMillis()<throttleUntil)throw IOException("TVDB no disponible")
+        val url=("https://api4.thetvdb.com/v4/"+path).toHttpUrl().newBuilder()
+        params.forEach { (k,v)->url.addQueryParameter(k,v) }
+        val builder=Request.Builder().url(url.build()).header("Accept","application/json")
+        if(bearer!=null)builder.header("Authorization","Bearer $bearer")
+        if(payload!=null)builder.post(payload.toString().toRequestBody("application/json".toMediaType()))
+        val call=http.newCall(builder.build())
+        call.timeout().deadlineNanoTime(deadline)
+        return call.execute().use { r ->
+            if(r.code==401){token=null;throttleUntil=System.currentTimeMillis()+60000L}
+            if(r.code==429)throttleUntil=System.currentTimeMillis()+60000L
+            if(!r.isSuccessful)throw IOException("TVDB HTTP "+r.code)
+            val source=r.body?.source() ?: throw IOException("TVDB sin datos")
+            if(source.request(2L*1024*1024+1))throw IOException("TVDB respuesta demasiado grande")
+            JSONObject(source.readUtf8())
+        }
+    }
+    private fun login(settings:TvdbSettings,deadline:Long):String? {
+        val creds=settings.credentials() ?: return null
+        token?.takeIf { System.currentTimeMillis()-it.at<24*3600000L }?.let { return it.value }
+        val payload=JSONObject().put("apikey",creds.first)
+        if(creds.second.isNotBlank())payload.put("pin",creds.second)
+        val currentRevision=revision
+        val value=request("login",emptyMap(),null,payload,deadline).optJSONObject("data")?.str("token").orEmpty()
+        if(value.isBlank())return null
+        if(currentRevision!=revision)return null
+        token=Token(value,System.currentTimeMillis())
+        return value
+    }
+    suspend fun check(context:Context):Boolean=withContext(Dispatchers.IO){
+        try { login(TvdbSettings(context),System.nanoTime()+TimeUnit.SECONDS.toNanos(7))!=null }
+        catch(e:CancellationException){throw e} catch(_:Exception){false}
+    }
+
+    private fun findSeries(q:TmdbQuery,results:List<JSONObject>):Int?{
+        val matches=results.filter { item ->
+            val names=listOf(item.str("name"),item.str("title"))+item.optJSONArray("aliases").strings()+item.optJSONObject("translations").values()
+            names.any { Tmdb.normalize(it)==Tmdb.normalize(q.title) } &&
+                item.str("type")=="series"
+        }.distinctBy { it.str("tvdb_id") }
+        val yearMatches=matches.filter { q.year.isNotBlank() && it.str("year")==q.year }
+        val item=yearMatches.singleOrNull() ?: matches.singleOrNull() ?: return null
+        return item.str("tvdb_id").toIntOrNull()?.takeIf { it>0 }
+    }
+
+    private fun fetch(settings:TvdbSettings,q:TmdbQuery,identity:ProgrammeIdentity,deadline:Long):Art? {
+        val bearer=login(settings,deadline) ?: return null
+        fun get(path:String,params:Map<String,String> = emptyMap())=request(path,params,bearer,null,deadline)
+        val matches=get("search",mapOf("query" to q.title,"type" to "series","limit" to "30")).optJSONArray("data").objects()
+        val id=findSeries(q,matches) ?: return null
+        var still=""
+        // Only a known episode number with its season (or an exact unique translated title) is valid.
+        if(identity.season!=null && !identity.conflict){
+            val params=mutableMapOf("page" to "0","season" to identity.season.toString())
+            if(identity.episode!=null)params["episodeNumber"]=identity.episode.toString()
+            if(identity.episode!=null || identity.subtitle.isNotBlank()){
+                val response=try { get("series/$id/episodes/official/spa",params) }
+                    catch(_:IOException){ if(System.nanoTime()<deadline)try { get("series/$id/episodes/official",params) }catch(_:IOException){null} else null }
+                val matching=response?.optJSONObject("data")?.optJSONArray("episodes").objects()
+                    .filter { it.optInt("seasonNumber",-1)==identity.season &&
+                        if(identity.episode!=null)it.optInt("number",-1)==identity.episode
+                        else identity.subtitle.length>=4 && Tmdb.normalize(it.str("name"))==Tmdb.normalize(identity.subtitle) }
+                if(identity.episode!=null || response?.optJSONObject("links")?.str("next").orEmpty().isBlank())
+                    still=image(matching.singleOrNull()?.str("image").orEmpty())
+            }
+        }
+        // Never use an unrelated episode. Use official series art when exact still is unavailable.
+        val detail=try { get("series/$id/extended").optJSONObject("data") }
+            catch(_:IOException){null}
+        val art=detail?.optJSONArray("artworks").objects().sortedByDescending { it.optDouble("score",0.0) }
+        val wide=art.filter { a ->
+            val w=a.optInt("width");val h=a.optInt("height")
+            h>0 && w.toFloat()/h in 1.3f..2.2f
+        }.sortedBy { it.optBoolean("includesText") }.map { image(it.str("image")) }.filter(String::isNotBlank).distinct().take(3)
+        val portrait=art.filter { a ->
+            val w=a.optInt("width");val h=a.optInt("height"); w>0 && h.toFloat()/w in 1.25f..2.0f
+        }.map { image(it.str("image")) }
+        val posters=(listOf(image(detail?.str("image").orEmpty()))+portrait).filter(String::isNotBlank).distinct().take(3)
+        return Art(still,wide,posters)
+    }
+
+    suspend fun load(context:Context,show:GridProgramme,landscape:Boolean,episodeOnly:Boolean=false):Bitmap?=withContext(Dispatchers.IO){
+        val settings=TvdbSettings(context)
+        if(!settings.enabled || !settings.hasKey)return@withContext null
+        val q=Tmdb.query(show)?.takeIf { it.type=="tv" } ?: return@withContext null
+        val identity=ProgrammeIdentity.of(show)
+        if(episodeOnly && (!identity.hasEpisode && (identity.season==null || identity.subtitle.isBlank())))return@withContext null
+        val key="$q/"+identity.subtitle
+        val cached=cache.get(key)?.takeIf { System.currentTimeMillis()-it.first < (if(it.second==null)90000L else 30*60000L) }
+        val data=if(cached!=null)cached.second else try {
+                fetch(settings,q,identity,System.nanoTime()+TimeUnit.SECONDS.toNanos(7)).also { cache.put(key,System.currentTimeMillis() to it) }
+            }catch(e:CancellationException){throw e}catch(_:Exception){null}
+        if(data==null)return@withContext null
+        val urls=if(landscape)listOf(data.still)+(if(episodeOnly)emptyList() else data.fanarts) else data.posters
+        val useCache=one.tv.system.preferences.OnePreferences.sources(context).getBoolean("cache",true)
+        withTimeoutOrNull(5000L){
+            for(url in urls.filter(String::isNotBlank).distinct().take(3)){
+                ensureActive()
+                val bitmap=withTimeoutOrNull(3000L){ImageStore.load(context,listOf(url),useCache,landscape=landscape)}
+                if(bitmap!=null)return@withTimeoutOrNull bitmap
+            }
+            null
+        }
+    }
+}

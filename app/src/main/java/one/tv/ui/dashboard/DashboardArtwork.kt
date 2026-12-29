@@ -40,14 +40,25 @@ internal object DashboardArtwork {
             }
             val tm=TmdbSettings(app)
             val tr=TraktSettings(app)
+            val tvdb=TvdbSettings(app)
             val cache=sources.getBoolean("cache",true)
-            val episode=Tmdb.query(show)?.episode!=null
+            var lookup:GuideArtworkLookup?=null
+            val identity=ProgrammeIdentity.of(show)
+            // Enrich a season-only schedule using a matching, overlapping artwork-feed transmission.
+            if(identity.isSeries && !identity.hasEpisode && !identity.conflict){
+                lookup=withTimeoutOrNull(2500L){repo.programmeArtwork(group,show,landscape)}
+            }
+            val other=lookup?.episode
+            val resolved=if(other!=null && ProgrammeIdentity.compatible(identity,other))
+                show.copy(episode="T${other.season} E${other.episode}",subtitle=show.subtitle.ifBlank { other.subtitle }) else show
+            val resolvedIdentity=ProgrammeIdentity.of(resolved)
+            val episode=resolvedIdentity.hasEpisode
             val kind=if(!landscape)"poster" else if(episode)"episode" else "fanart"
             val order=ArtworkPriority.chosen(app,kind)
             val fallback=ArtworkPriority.fallback(app)
-            val key=Key(group.key,show.start,show.end,show.title,show.episode,landscape,GuideRowsCache.revision.value,order,fallback,
+            val key=Key(group.key,show.start,show.end,show.title,resolved.episode+"|"+resolved.subtitle,landscape,GuideRowsCache.revision.value,order,fallback,
                 listOf(tm.enabled,tm.language,tm.on("poster"),tm.on("fanart"),tm.on("still"),
-                    tr.enabled,tr.language,tr.on("poster"),tr.on("fanart"),tr.on("still"),tr.on("season"),Ratings.installed(app)))
+                    tr.enabled,tr.language,tr.on("poster"),tr.on("fanart"),tr.on("still"),tr.on("season"),Ratings.installed(app),tvdb.enabled,tvdb.preferEpisode,TvdbArtwork.revision))
             if(cache)results.get(key)?.let {
                 val duration=if(it.bitmap==null)90000L else 30*60000L
                 if(System.currentTimeMillis()-it.at<duration){log("Caché · "+it.source);return@withContext it.bitmap}
@@ -77,18 +88,18 @@ internal object DashboardArtwork {
             suspend fun epg():Bitmap?=withTimeoutOrNull(12500){
                 // An XMLTV images-only source can work even if another source supplied the schedule,
                 // or the full guide's separate thumbnail switch is turned off.
-                val lookup=repo.programmeArtwork(group,show,landscape)
-                lookup.diagnostics.forEach { log(it) }
+                val result=lookup ?: repo.programmeArtwork(group,show,landscape).also { lookup=it }
+                result.diagnostics.forEach { log(it) }
                 val attached=if(landscape)(listOf(show.image)+show.imageAlternatives).filter(String::isNotBlank)
                     .map { GuideArtworkCandidate(it,"EPG de la programación") } else emptyList()
-                val candidates=(lookup.candidates+attached).distinctBy { it.url }
+                val candidates=(result.candidates+attached).distinctBy { it.url }
                 if(candidates.isEmpty())log("EPG: sin candidatos")
                 tryUrls(candidates,11500)
             }
             suspend fun fromTmdb():Bitmap? {
                 if(!tm.enabled){log("TMDB desactivado");return null}
                 if(if(landscape)!tm.on("fanart") && !(episode && tm.on("still")) else !tm.on("poster"))return null
-                tmdb=Tmdb.lookupArtwork(app,show)
+                tmdb=Tmdb.lookupArtwork(app,resolved)
                 val data=tmdb ?: run { log("TMDB: sin coincidencia o respuesta");return null }
                 val urls=if(landscape)listOf(data.still.takeIf { episode && tm.on("still") }.orEmpty(),
                     data.fanart.takeIf { tm.on("fanart") }.orEmpty()) else listOf(data.poster)
@@ -97,7 +108,7 @@ internal object DashboardArtwork {
             suspend fun fromTrakt():Bitmap? {
                 if(!tr.enabled){log("Trakt desactivado");return null}
                 if(if(landscape)!tr.on("fanart") && !(episode && tr.on("still")) else !tr.on("poster") && !(episode && tr.on("season")))return null
-                trakt=Trakt.lookupArtwork(app,show,tmdb)
+                trakt=Trakt.lookupArtwork(app,resolved,tmdb)
                 val data=trakt ?: run { log("Trakt: sin coincidencia o respuesta");return null }
                 val urls=if(landscape)data.still.takeIf { episode && tr.on("still") }.orEmpty()+
                     data.fanart.takeIf { tr.on("fanart") }.orEmpty()
@@ -116,7 +127,18 @@ internal object DashboardArtwork {
                 if(url.isBlank()){log("Base local: sin imagen");return null}
                 return loadUrl(GuideArtworkCandidate(url,"Base local IMDb"))
             }
+            suspend fun fromTvdb(episodeOnly:Boolean):Bitmap? {
+                if(!tvdb.enabled || Tmdb.query(resolved)?.type!="tv")return null
+                val image=try { TvdbArtwork.load(app,resolved,landscape,episodeOnly) }
+                    catch(e:CancellationException){throw e} catch(_:Exception){null}
+                if(image!=null){chosenSource="TheTVDB";log("TheTVDB · Imagen válida ${image.width}x${image.height}")}
+                return image
+            }
             val bitmap=withTimeoutOrNull(28000){
+                // Optional exact-episode preference; never use an arbitrary still for an unknown episode.
+                if(fallback && landscape && tvdb.preferEpisode && (episode || resolvedIdentity.subtitle.isNotBlank())){
+                    fromTvdb(true)?.let { return@withTimeoutOrNull it }
+                }
                 for(source in order){
                     ensureActive()
                     val image=try{
@@ -125,6 +147,7 @@ internal object DashboardArtwork {
                     catch(e:Exception){log("$source: "+e.javaClass.simpleName);null}
                     if(image!=null)return@withTimeoutOrNull image
                 }
+                if(fallback){fromTvdb(false)?.let { return@withTimeoutOrNull it }}
                 try{local()}catch(e:CancellationException){throw e}
                 catch(e:Exception){log("Base local: "+e.javaClass.simpleName);null}
             }

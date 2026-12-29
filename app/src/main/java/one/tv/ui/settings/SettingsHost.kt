@@ -181,6 +181,7 @@ internal class SettingsHost(
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},
                 link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
+                link("TheTVDB","Imágenes de capítulos y series en TV"){tvdbPage()},
                 link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()},
                 link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings activo" else "Avisos XMLTV · Importar por QR"){
                     page("Clasificaciones y niveles",listOf(
@@ -271,6 +272,39 @@ internal class SettingsHost(
             },Option("Trakt.tv","trakt.tv"){toast("https://trakt.tv")},Option("Volver"){backPanel()}
         ),message="This product uses the TMDB API but is not endorsed or certified by TMDB.")
     }
+    private fun tvdbPage(){
+        val settings=TvdbSettings(host)
+        page("TheTVDB",buildList {
+            add(Option("Activar TheTVDB",if(settings.hasKey)"Clave guardada" else "Añade la clave API del proyecto",checked=settings.enabled){
+                if(settings.hasKey){settings.enable(!settings.enabled);refresh()}else toast("Añade primero la clave API")
+            })
+            add(Option("Clave API v4",if(settings.hasKey)"••••••••" else "Sin configurar",submenu=true){
+                form=Form("Clave API de TheTVDB",listOf("Clave"),setOf(0)){values->
+                    if(settings.saveKey(values.first())){refresh();null}else "No se pudo guardar la clave"
+                }
+            })
+            add(Option("PIN de suscriptor (si se requiere)",if(settings.hasPin)"••••••••" else "Opcional",submenu=true){
+                form=Form("PIN de TheTVDB",listOf("PIN"),setOf(0)){values->
+                    if(settings.savePin(values.first())){refresh();null}else "PIN incorrecto"
+                }
+            })
+            if(settings.hasPin)add(Option("Eliminar PIN"){settings.removePin();refresh()})
+            if(settings.hasKey)add(Option("Comprobar conexión"){
+                scope.launch { toast(if(TvdbArtwork.check(host))"Conexión TheTVDB correcta" else "No se pudo conectar: revisa la clave, PIN y red") }
+            })
+            add(Option("Preferir imagen exacta del episodio", "Antes de imágenes generales; se respeta la opción de completar imágenes", checked=settings.preferEpisode){
+                settings.prefer(!settings.preferEpisode);refresh()
+            })
+            add(Option("TheTVDB.com","Información de API y atribución"){
+                runCatching { host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.thetvdb.com/api-information"))) }
+                    .onFailure { toast("https://www.thetvdb.com/api-information") }
+            })
+            if(settings.hasKey)add(link("Eliminar credenciales"){
+                page("¿Eliminar credenciales de TheTVDB?",listOf(Option("Cancelar"){backPanel()},Option("Eliminar"){settings.remove();backPanel()}))
+            })
+        },message="Fuente opcional para widgets de TV. Imágenes proporcionadas por TheTVDB.com. Requiere una clave de proyecto y, según la licencia, PIN de suscriptor.")
+    }
+
     private fun tmdbPage(){
         val has=tmdb.hasKey
         fun flag(label:String,key:String)=Option(label,checked=tmdb.on(key)){tmdb.set(key,!tmdb.on(key));refresh()}

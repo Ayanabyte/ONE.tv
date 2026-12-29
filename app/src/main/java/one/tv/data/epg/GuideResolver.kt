@@ -1,7 +1,7 @@
 package one.tv
 
 internal data class GuideArtworkCandidate(val url:String,val source:String)
-internal data class GuideArtworkLookup(val candidates:List<GuideArtworkCandidate> = emptyList(),val diagnostics:List<String> = emptyList())
+internal data class GuideArtworkLookup(val candidates:List<GuideArtworkCandidate> = emptyList(),val diagnostics:List<String> = emptyList(),val episode:ProgrammeIdentity?=null)
 internal data class ArtworkEvent(val start:Long,val end:Long,val title:String,val episode:String="")
 
 /** Join artwork from a separate XMLTV feed without changing the programme schedule.
@@ -9,18 +9,14 @@ internal data class ArtworkEvent(val start:Long,val end:Long,val title:String,va
  * If several transmissions fit, accept only an unambiguous exact interval/start.
  */
 internal object ProgrammeArtworkMatch {
-    private val color=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
-    private fun title(value:String)=java.text.Normalizer.normalize(color.replace(value,""),java.text.Normalizer.Form.NFD)
-        .lowercase(java.util.Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]"""),"")
     fun select(anchor:GridProgramme,events:List<ArtworkEvent>):Int? {
-        val name=title(anchor.title)
-        if(name.isBlank() || anchor.end<=anchor.start)return null
+        val identity=ProgrammeIdentity.of(anchor)
+        if(identity.title.isBlank() || anchor.end<=anchor.start)return null
         val valid=events.indices.filter { index ->
             val event=events[index]
             val overlap=minOf(anchor.end,event.end)-maxOf(anchor.start,event.start)
             val short=minOf(anchor.end-anchor.start,event.end-event.start)
-            name==title(event.title) && event.end>event.start && overlap>0 &&
-                (anchor.episode.isBlank() || event.episode.isBlank() || title(anchor.episode)==title(event.episode)) &&
+            ProgrammeIdentity.compatible(identity,ProgrammeIdentity.parse(event.title,event.episode)) && event.end>event.start && overlap>0 &&
                 overlap*2>=short && (kotlin.math.abs(anchor.start-event.start)<=30*60000L ||
                     overlap*2>=maxOf(anchor.end-anchor.start,event.end-event.start))
         }
@@ -262,6 +258,7 @@ internal class GuideResolver(private val store:Catalog) {
         val names=store.rows("SELECT id,name FROM sources WHERE k=2").associate { it[0] to it[1] }
         val candidates=mutableListOf<GuideArtworkCandidate>()
         val diagnostics=mutableListOf<String>()
+        val episodeMatches=mutableListOf<ProgrammeIdentity>()
         fun urls(raw:String):List<String> = try{
             val entries=org.json.JSONArray(raw)
             List(entries.length().coerceAtMost(8)){entries.getString(it)}
@@ -270,7 +267,7 @@ internal class GuideResolver(private val store:Catalog) {
             val label=names[source].orEmpty().ifBlank { "EPG #"+source }
             val id=matchField(list,ch,source,field)
             if(id.isBlank()){diagnostics.add("$label: canal sin correspondencia");continue}
-            val rows=store.rows("""SELECT p.a,p.b,p.title,e.episode,art.poster,art.fanart,opts.posters,opts.fanarts,p.image,opts.unknowns
+            val rows=store.rows("""SELECT p.a,p.b,p.title,e.episode,art.poster,art.fanart,opts.posters,opts.fanarts,p.image,opts.unknowns,e.subtitle
                 FROM shows p LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
                 LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a
                 LEFT JOIN show_image_options opts ON opts.s=p.s AND opts.id=p.id AND opts.a=p.a
@@ -280,12 +277,15 @@ internal class GuideResolver(private val store:Catalog) {
             val match=ProgrammeArtworkMatch.select(show,events)
             if(match==null){diagnostics.add("$label: no coincide título/horario/episodio");continue}
             val row=rows[match]
+            val identity=ProgrammeIdentity.parse(row[2],row[3],row[10])
+            if(identity.hasEpisode)episodeMatches.add(identity)
             val found=(listOf(row[if(landscape)5 else 4])+urls(row[if(landscape)7 else 6])+listOf(row[8])+urls(row[9]))
                 .filter(String::isNotBlank).distinct()
             diagnostics.add("$label: ${found.size} URL")
             found.forEach { candidates.add(GuideArtworkCandidate(it,label)) }
         }
-        return GuideArtworkLookup(candidates.distinctBy { it.url }.take(16),diagnostics)
+        return GuideArtworkLookup(candidates.distinctBy { it.url }.take(16),diagnostics,
+            episodeMatches.distinctBy { it.season to it.episode }.singleOrNull())
     }
 
     fun current(list:String,ch:Array<String>,now:Long):Array<String>{

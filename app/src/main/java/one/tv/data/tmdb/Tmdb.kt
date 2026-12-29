@@ -53,6 +53,8 @@ internal class TmdbSettings(context:Context,private val provider:String="tmdb"){
     fun save(value:String):Boolean {
         val valid=when(provider){
             "omdb"->value.matches(Regex("[a-zA-Z0-9]{6,32}"))
+            "tvdb"->value.matches(Regex("[A-Za-z0-9._~-]{16,512}"))
+            "tvdb_pin"->value.matches(Regex("[A-Za-z0-9_-]{1,64}"))
             "ratings"->value.matches(Regex("github_pat_[A-Za-z0-9_]{40,245}"))
             else->Tmdb.validCredential(value)
         }
@@ -85,21 +87,19 @@ internal object Tmdb {
         .lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
     private val generic=setOf("cine","pelicula","peliculas","serie","series","programacion","sin programacion disponible",
         "musica","noticias","informativos","publicidad","televenta","deportes","en directo")
-    private val episodePattern=Regex("""(?i)\b(?:T|S)\s*(\d{1,2})\s*E\s*(\d{1,3})\b""")
     fun query(show:GridProgramme):TmdbQuery? {
-        val title=show.title.trim()
-        val match=episodePattern.find(title) ?: episodePattern.find(show.episode)
-        val base=episodePattern.find(title)?.let { title.substring(0,it.range.first).trim(' ','-',':') } ?: title
-        if(normalize(base).length<3 || normalize(base) in generic)return null
+        val identity=ProgrammeIdentity.of(show)
         val genre=normalize(show.genre)
-        if(listOf("musica","deportes","noticias","informativos","radio").any { genre.contains(it) })return null
         val type=when {
-            match!=null || genre.contains("serie") -> "tv"
+            identity.isSeries || identity.conflict || genre.contains("serie") -> "tv"
             genre.contains("cine") || genre.contains("pelicula") -> "movie"
             else -> null
         }
+        val base=if(type=="tv" && normalize(identity.title)=="big bang")"The Big Bang Theory" else identity.title
+        if(normalize(base).length<3 || normalize(base) in generic)return null
+        if(listOf("musica","deportes","noticias","informativos","radio").any { genre.contains(it) })return null
         val year=show.year.takeIf { it.matches(Regex("\\d{4}")) }.orEmpty()
-        return TmdbQuery(base,year,match?.groupValues?.get(1)?.toIntOrNull(),match?.groupValues?.get(2)?.toIntOrNull(),type)
+        return TmdbQuery(base,year,identity.season,identity.episode.takeIf { identity.season!=null },type)
     }
     private fun request(key:String,path:String,params:Map<String,String>,deadlineNanos:Long?=null):JSONObject {
         val url="https://api.themoviedb.org/3/$path".toHttpUrl().newBuilder()
@@ -225,7 +225,11 @@ internal object Tmdb {
             val episode=if(type=="tv" && q.season!=null && q.episode!=null)
                 try { get("tv/$id/season/${q.season}/episode/${q.episode}",mapOf("language" to lang)) }
                 catch(e:CancellationException){throw e} catch(_:Exception){null} else null
-            return TmdbInfo(poster=image(match.str("poster_path"),"w500"),fanart=image(match.str("backdrop_path"),"w780"),
+            val details=if(match.str("backdrop_path").isBlank() || match.str("poster_path").isBlank())
+                try { get("$type/$id",mapOf("language" to lang)) }
+                catch(e:CancellationException){throw e} catch(_:Exception){null} else null
+            return TmdbInfo(poster=image(match.str("poster_path").ifBlank { details?.str("poster_path").orEmpty() },"w500"),
+                fanart=image(match.str("backdrop_path").ifBlank { details?.str("backdrop_path").orEmpty() },"w780"),
                 still=image(episode?.str("still_path").orEmpty(),"w780"),tmdbId=id,mediaType=type,
                 year=match.str(if(type=="movie")"release_date" else "first_air_date").take(4),
                 movieTitles=if(type=="movie")listOf(match.str("title"),match.str("original_title")).filter(String::isNotBlank).distinct() else emptyList(),

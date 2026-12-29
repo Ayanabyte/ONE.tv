@@ -203,6 +203,13 @@ internal class TvWidgets(
         val initialRecent=ordered.firstOrNull()==TvWidget.LIVE && ordered.getOrNull(1)==TvWidget.RECENT
         val firstWidget=if(initialRecent)TvWidget.RECENT else ordered.first()
         LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=2.dp,bottom=18.dp)){
+            if(TvdbSettings(host).enabled)item(key="tvdb-credit"){
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                    Box(Modifier.clickable { runCatching { host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.thetvdb.com"))) } }.padding(horizontal=3.dp)){
+                        Label("Imágenes de series: TheTVDB.com",11,Muted)
+                    }
+                }
+            }
             for(widget in ordered){
                 item(key=widget.name){
                     val f=if(widget==firstWidget)focus else null
@@ -304,38 +311,34 @@ internal class TvWidgets(
 
     @Composable private fun Live(group:ChannelGroup,show:GridProgramme?,next:GridProgramme?,now:Long,focus:FocusRequester?){
         val h=TvWidgetSettings.height(prefs,TvWidget.LIVE,158,192,232).dp
-        // Both picture frames are physically 16:9. The next programme's caption is independent.
+        // Text is independent of the two clean 16:9 images; focus never covers the description.
         BoxWithConstraints(Modifier.fillMaxWidth()){
-            val heroWidth=minOf(h*16f/9f,maxWidth*.55f)
-            val remaining=(maxWidth-heroWidth-14.dp).coerceAtLeast(0.dp)
-            val nextWidth=minOf(heroWidth*.82f,remaining*.57f)
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+            val heroWidth=minOf(h*16f/9f,maxWidth*.30f)
+            val nextWidth=minOf(heroWidth*.78f,maxWidth*.22f)
+            Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(14.dp)){
-                WidgetTarget(Modifier.width(heroWidth).aspectRatio(16f/9f)
-                    .then(if(focus!=null)Modifier.focusRequester(focus) else Modifier)
-                    .semantics { contentDescription=show?.title ?: group.name },{tune(group)}){
-                    Artwork(group,show,Modifier.fillMaxSize())
-                    // Black translucent strips keep the live details legible without colouring the artwork.
-                    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceBetween){
-                        Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=.75f)).padding(8.dp),
-                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                            Logo(group)
-                            Box(Modifier.weight(1f)){Label(group.name,14,Paper,true)}
-                            Box(Modifier.background(Color(0xFFE30613),RoundedCornerShape(5.dp)).padding(6.dp,3.dp)){
-                                Label("● DIRECTO",11,Paper,true)
+                Row(Modifier.weight(1.55f),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    WidgetTarget(Modifier.width(heroWidth).aspectRatio(16f/9f)
+                        .then(if(focus!=null)Modifier.focusRequester(focus) else Modifier)
+                        .semantics { contentDescription=show?.title ?: group.name },{tune(group)}){
+                        Artwork(group,show,Modifier.fillMaxSize())
+                    }
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            CompactLogo(group,Modifier.size(35.dp,23.dp))
+                            Box(Modifier.weight(1f)){Label(group.name,14,Paper,true,1)}
+                            Label("● EN DIRECTO",11,Color(0xFFFF5151),true,1)
+                        }
+                        Label(show?.title ?: "Ver canal",20,Paper,true,2)
+                        if(show!=null){
+                            if(show.description.isNotBlank())Label(show.description.replace(Regex("\\s+")," "),13,Paper,false,3)
+                            Label(times(show),12,Muted,true)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                Progress(DashboardProgrammes.progress(show,now),Modifier.weight(1f))
+                                Label("${((show.end-now+59999)/60000).coerceAtLeast(0)} min",12,Muted)
                             }
-                        }
-                        Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=.83f)).padding(8.dp),
-                            verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Label(show?.title ?: "Ver canal",21,Paper,true,2)
-                            if(show!=null){
-                                Label(times(show),13,Paper)
-                                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                                    Progress(DashboardProgrammes.progress(show,now),Modifier.weight(1f))
-                                    Label("${((show.end-now+59999)/60000).coerceAtLeast(0)} min",12,Paper)
-                                }
-                            }else Label("Sin programación disponible",13,Muted)
-                        }
+                        }else Label("Sin programación disponible",13,Muted,false,2)
                     }
                 }
                 Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,
@@ -345,16 +348,11 @@ internal class TvWidgets(
                             .semantics { contentDescription="Siguiente: "+next.title },{showDetails(group,next,now)}){
                             Artwork(group,next,Modifier.fillMaxSize())
                         }
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            Label("Siguiente",15,Muted,true)
-                            Label(next.title,18,Paper,true,3)
-                            Label(times(next),13,Muted,true)
-                        }
-                    }else{
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            Label("Siguiente",16,Paper,true)
-                            Label("Sin programación disponible",13,Muted,false,2)
-                        }
+                    }
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                        Label("Siguiente",13,Muted,true)
+                        Label(next?.title ?: "Sin programación disponible",17,Paper,true,3)
+                        if(next!=null)Label(times(next),12,Muted,true)
                     }
                 }
             }
