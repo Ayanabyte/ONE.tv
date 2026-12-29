@@ -152,6 +152,8 @@ internal class SettingsHost(
                 Option("Mostrar último canal",checked=TvWidgetSettings.enabled(prefs,TvWidget.LIVE)){
                     prefs.edit().putBoolean("tv.widget.LIVE",!TvWidgetSettings.enabled(prefs,TvWidget.LIVE)).apply();refresh()
                 },
+                choice("Vista de TV","tv.layout","Widgets ligeros","Lista de canales"),
+                toggle("Mostrar imágenes en widgets","tv.widget.images",true),
                 link("Personalizar widgets"){widgetsPage()},
                 link("Restablecer widgets"){page("¿Restablecer widgets?",listOf(
                     Option("Cancelar"){backPanel()},Option("Restablecer"){TvWidgetSettings.reset(prefs);backPanel()}))}

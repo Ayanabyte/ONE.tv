@@ -259,6 +259,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void openDashboardGuide() {
         if (playbackGuide != null || overlay == null) return;
         stopPlayback();
+        DashboardWorkGate.setGuideVisible(true);
         PlaybackGuide guide = PlaybackGuide.forTdt(this, List.copyOf(channels), -1);
         playbackGuide = guide;
         fullPlaybackGuide = true;
@@ -384,6 +385,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if (dashboardGuideView != null) {
             overlay.removeView(dashboardGuideView);
             dashboardGuideView = null;
+            DashboardWorkGate.setGuideVisible(false);
             fullPlaybackGuide = false;
             return;
         }

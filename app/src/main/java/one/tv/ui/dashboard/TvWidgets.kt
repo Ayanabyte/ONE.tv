@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -20,6 +22,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import one.tv.data.cache.ImageStore
 import one.tv.data.logos.*
 import one.tv.domain.models.SourceKind
@@ -36,7 +40,13 @@ internal val TvGold=Color(0xFFFFCF00)
 private val tile=Color(0xFF171A21)
 private val outline=Color(0xFF373B46)
 private const val HOUR=3600000L
-private val localArtDispatcher=Dispatchers.IO.limitedParallelism(2)
+/** No dashboard work while the full guide covers it. */
+internal object DashboardWorkGate {
+    var guideOpen by mutableStateOf(false)
+        private set
+    @JvmStatic fun setGuideVisible(open:Boolean){guideOpen=open}
+}
+private val dashboardLogoSlot=Semaphore(1)
 
 internal data class DashboardShow(val group:ChannelGroup,val show:GridProgramme)
 
@@ -44,6 +54,8 @@ internal object DashboardProgrammes {
     fun current(row:List<GridProgramme>,now:Long)=row.firstOrNull { now in it.start until it.end }
     fun next(row:List<GridProgramme>,now:Long)=row.firstOrNull { it.start>=now }
     fun progress(p:GridProgramme,now:Long)=((now-p.start).toFloat()/(p.end-p.start).coerceAtLeast(1)).coerceIn(0f,1f)
+    fun scanGroups(priority:List<ChannelGroup>,guideOrder:List<ChannelGroup>,broad:Boolean):List<ChannelGroup> =
+        (priority.take(1)+guideOrder.take(8)+priority).distinctBy { it.key }.take(if(broad)16 else 8)
     fun usesPoster(widget:TvWidget)=widget==TvWidget.MOVIES || widget==TvWidget.SERIES
     fun otherChannels(groups:List<ChannelGroup>,current:Map<String,DashboardShow>,main:String):List<DashboardShow> =
         groups.asSequence().filter { it.key!=main }.mapNotNull { current[it.key] }
@@ -82,6 +94,14 @@ internal class TvWidgets(
     }
 
     @Composable fun Screen(focus:FocusRequester){
+        var resumed by remember { mutableStateOf(host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+        DisposableEffect(host){
+            val observer=LifecycleEventObserver { _,_-> resumed=host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+            host.lifecycle.addObserver(observer)
+            onDispose { host.lifecycle.removeObserver(observer) }
+        }
+        // Leaving TV disposes all producer effects, including queued artwork requests.
+        if(!resumed || DashboardWorkGate.guideOpen)return
         val widgets=remember { TvWidgetSettings.order(prefs).filter { TvWidgetSettings.enabled(prefs,it) } }
         var groups by remember { mutableStateOf<List<ChannelGroup>?>(null) }
         var sourceFailed by remember { mutableStateOf(false) }
@@ -119,6 +139,10 @@ internal class TvWidgets(
             }
             return
         }
+        if(prefs.getString("tv.layout","Widgets ligeros")=="Lista de canales"){
+            LightweightChannels(visible,focus)
+            return
+        }
         val recentIds=remember(historyRevision){TvHistory.recent(host)}
         val recent=remember(visible,recentIds){
             val byId=visible.flatMap { g->g.broadcasts.map { it.editorId() to g } }.toMap()
@@ -130,47 +154,48 @@ internal class TvWidgets(
             visible.filter { it.key in keys }
         }
         val prioritized=remember(visible,recent,favourites,main){(listOf(main)+recent+favourites+visible).distinctBy { it.key }}
-        NativeProviderGuide.Watch(host,channels,listOfNotNull((main.preferred as? Broadcast.Terrestrial)?.channel))
-        val data=remember { mutableStateMapOf<String,List<GridProgramme>>() }
+        // Native DVB refresh belongs to the guide/player, not the dashboard.
+        // Consume imported rows without observing per-channel guide invalidations.
+        var data by remember { mutableStateOf<Map<String,List<GridProgramme>>>(emptyMap()) }
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-        val revision by GuideRowsCache.revision.collectAsState()
         LaunchedEffect(Unit){while(isActive){now=System.currentTimeMillis();delay(30000)}}
         val timeBucket=now/(30*60000L)
         val broad=widgets.any { it in listOf(TvWidget.HIGHLIGHTS,TvWidget.MOVIES,TvWidget.SERIES,TvWidget.TONIGHT,TvWidget.SPORTS,TvWidget.NEXT,TvWidget.NOW) }
-        val queryEnd=if(widgets.any { it==TvWidget.MOVIES || it==TvWidget.SERIES || it==TvWidget.TONIGHT })tomorrow(now)+2*HOUR else now+3*HOUR
-        LaunchedEffect(prioritized,timeBucket,revision,broad){
-            // A stable time window makes repeat passes cheap. Load the hero and recent channels first.
-            delay(180)
-            val from=timeBucket*30*60000L
-            val until=if(queryEnd>from+4*HOUR)tomorrow(from)+2*HOUR else from+4*HOUR
-            val candidates=prioritized.take(if(broad)180 else 12)
-            data.keys.toList().filter { id -> candidates.none { it.key==id } }.forEach { data.remove(it) }
-            for(batch in candidates.chunked(6)){
-                ensureActive()
-                val values=coroutineScope {
-                    batch.map { group->async {
-                        val row=try { repo.guideRow(group,from,until,true) }
-                        catch(_:android.database.SQLException){emptyList()}
-                        catch(_:SecurityException){emptyList()}
-                        catch(_:IllegalArgumentException){emptyList()}
-                        group.key to row
-                    } }.awaitAll()
+        val day=widgets.any { it==TvWidget.MOVIES || it==TvWidget.SERIES || it==TvWidget.TONIGHT }
+        val candidates=remember(prioritized,visible,broad){DashboardProgrammes.scanGroups(prioritized,visible,broad)}
+        val needsGuide=broad || TvWidget.LIVE in widgets
+        LaunchedEffect(candidates,day,needsGuide){
+            if(!needsGuide)return@LaunchedEffect
+            delay(300)
+            while(isActive){
+                val from=System.currentTimeMillis()/(30*60000L)*30*60000L
+                val until=if(day)tomorrow(from)+2*HOUR else from+4*HOUR
+                val snapshot=linkedMapOf<String,List<GridProgramme>>()
+                for((index,group) in candidates.withIndex()){
+                    ensureActive()
+                    val row=try { repo.guideRow(group,from,until,true).take(48) }
+                    catch(_:android.database.SQLException){emptyList()}
+                    catch(_:SecurityException){emptyList()}
+                    catch(_:IllegalArgumentException){emptyList()}
+                    snapshot[group.key]=row
+                    // Publish the hero early, then one atomic snapshot for all other widgets.
+                    if(index==0)data=data+snapshot
+                    delay(150)
                 }
-                values.forEach { (id,row)->data[id]=row }
-                // Yield between batches to avoid blocking focus or the full guide.
-                if(batch.size==6)delay(12)
+                data=snapshot.toMap()
+                delay(90000)
             }
         }
         val current=DashboardProgrammes.current(data[main.key].orEmpty(),now)
         val next=DashboardProgrammes.next(data[main.key].orEmpty(),now)
-        val nowItems=prioritized.take(180).mapNotNull { g->DashboardProgrammes.current(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }
-        val otherNow=DashboardProgrammes.otherChannels(visible,nowItems.associateBy { it.group.key },main.key)
-        val nextItems=prioritized.take(180).mapNotNull { g->DashboardProgrammes.next(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }.sortedBy { it.show.start }
-        val future=prioritized.take(180).flatMap { g->data[g.key].orEmpty().filter { it.end>now }.map { DashboardShow(g,it) } }
-        val highlights=(nowItems+nextItems).distinctBy { Tmdb.normalize(it.show.title) }
+        val nowItems=remember(data,now,candidates){candidates.mapNotNull { g->DashboardProgrammes.current(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }}
+        val otherNow=remember(nowItems,visible,main){DashboardProgrammes.otherChannels(visible,nowItems.associateBy { it.group.key },main.key)}
+        val nextItems=remember(data,now,candidates){candidates.mapNotNull { g->DashboardProgrammes.next(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }.sortedBy { it.show.start }}
+        val future=remember(data,now,candidates,day){if(day)candidates.flatMap { g->data[g.key].orEmpty().filter { it.end>now }.map { DashboardShow(g,it) } } else emptyList()}
+        val highlights=remember(nowItems,nextItems){(nowItems+nextItems).distinctBy { Tmdb.normalize(it.show.title) }
             .sortedWith(compareByDescending<DashboardShow>{it.show.image.isNotBlank()}
                 .thenByDescending { DashboardProgrammes.genre(it.show,"cine","pelicula","serie","entretenimiento","deporte") })
-            .take(18)
+            .take(12)}
         val resumes=remember(historyRevision){TvHistory.local(host)}
         val reminders=remember(historyRevision,timeBucket){TvHistory.reminders(host,now)}
         if(allChannels)AllChannels(visible){allChannels=false}
@@ -221,10 +246,7 @@ internal class TvWidgets(
     }
 
     @Composable private fun Logo(group:ChannelGroup){
-        when(val b=group.preferred){
-            is Broadcast.Terrestrial->ChannelBadge(logos,b.channel,guide=true)
-            is Broadcast.Internet->ChannelBadge(logos,LogoKey(Medium.IPTV,b.entry.source,b.entry.channel.id),b.entry.channel,guide=true)
-        }
+        CompactLogo(group)
     }
 
     @Composable private fun Progress(value:Float,modifier:Modifier=Modifier){
@@ -239,7 +261,7 @@ internal class TvWidgets(
     ){
         val bitmap by key(group.key,show,landscape,allowAlternate){
             produceState<Bitmap?>(null){
-                if(show==null || !sources.getBoolean("images",true) || !sources.getBoolean("epg",true))return@produceState
+                if(show==null || !prefs.getBoolean("tv.widget.images",true) || !sources.getBoolean("images",true) || !sources.getBoolean("epg",true))return@produceState
                 value=DashboardArtwork.load(host,repo,group,show,landscape,allowAlternate)
             }
         }
@@ -260,8 +282,12 @@ internal class TvWidgets(
             is Broadcast.Internet->LogoKey(Medium.IPTV,b.entry.source,b.entry.channel.id) to b.entry.channel
         }
         val bitmap by androidx.compose.runtime.key(key,station){
-            produceState<Bitmap?>(logos.cachedLogo(key,station,true)){
-                value=logos.load(key,station,darkBackground=true)
+            produceState<Bitmap?>(null){
+                if(prefs.getBoolean("tv.widget.images",true)){
+                    value=dashboardLogoSlot.withPermit {
+                        withTimeoutOrNull(8000){ logos.load(key,station,darkBackground=true) }
+                    }
+                }
             }
         }
         Box(Modifier.size(44.dp,27.dp),contentAlignment=Alignment.Center){
@@ -407,7 +433,6 @@ internal class TvWidgets(
                 itemsIndexed(items.take(24),key={_,it->it.uri}){ i,item->
                     WidgetTarget(Modifier.width(155.dp).height(height.dp).then(if(i==0 && focus!=null)Modifier.focusRequester(focus) else Modifier),
                         {StreamActivity.resumeLocal(host,item)}){
-                        LocalArt(item,Modifier.fillMaxSize())
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.95f)))))
                         Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.SpaceBetween){
                             Label("▶",19,accent,true)
@@ -432,21 +457,6 @@ internal class TvWidgets(
         }
     }
 
-    @Composable private fun LocalArt(item:LocalResume,modifier:Modifier){
-        val thumbnail by key(item.uri,item.position/60000L){
-            produceState<Bitmap?>(null){
-                value=withContext(localArtDispatcher){
-                    val retriever=android.media.MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(host,android.net.Uri.parse(item.uri))
-                        retriever.getScaledFrameAtTime(item.position*1000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,320,180)
-                    }catch(_:Exception){null}finally{runCatching { retriever.release() }}
-                }
-            }
-        }
-        thumbnail?.let { Image(it.asImageBitmap(),null,modifier,contentScale=ContentScale.Crop) }
-    }
-
     @Composable private fun ReminderRow(items:List<TvReminder>,focus:FocusRequester?){
         val height=TvWidgetSettings.height(prefs,TvWidget.REMINDERS,55,72,95)
         Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
@@ -463,6 +473,21 @@ internal class TvWidgets(
                 if(items.isEmpty())item { EmptyWidget("No tienes recordatorios",height,focus) }
             }
         }
+    }
+
+    @Composable private fun LightweightChannels(groups:List<ChannelGroup>,focus:FocusRequester){
+        LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            itemsIndexed(groups,key={_,g->g.key}){ i,g->
+                WidgetTarget(Modifier.fillMaxWidth().height(47.dp).then(if(i==0)Modifier.focusRequester(focus) else Modifier),{tune(g)}){
+                    Row(Modifier.fillMaxSize().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                        val b=g.preferred
+                        Box(Modifier.width(60.dp)){Label(if(b is Broadcast.Terrestrial)b.channel.number else "IPTV",14,Muted)}
+                        Label(g.name,17,Paper,true)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit){if(!settingsFocus){withFrameNanos {};runCatching { focus.requestFocus() }}}
     }
 
     @Composable private fun AllChannels(groups:List<ChannelGroup>,close:()->Unit){

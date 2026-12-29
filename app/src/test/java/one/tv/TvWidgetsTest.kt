@@ -36,6 +36,18 @@ class TvWidgetsTest {
             show(groups[3],""),show(groups[1],"Two"),show(groups[5],"Six")).associateBy { it.group.key }
         assertEquals(listOf("2","3","5","6"),DashboardProgrammes.otherChannels(groups,data,"1").map { it.group.key })
     }
+    @Test fun dashboardScanIsBoundedAndKeepsMainAndGuideOrder(){
+        fun group(id:String)=ChannelGroup(id,listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
+            one.tv.domain.models.Station(id,id),""))))
+        val groups=(1..200).map { group(it.toString()) }
+        val priority=listOf(groups.last())+groups.reversed()
+        val broad=DashboardProgrammes.scanGroups(priority,groups,true)
+        assertEquals(16,broad.size)
+        assertEquals(groups.last(),broad.first())
+        assertEquals(groups.take(8),broad.drop(1).take(8))
+        assertEquals(broad.size,broad.distinctBy { it.key }.size)
+        assertEquals(8,DashboardProgrammes.scanGroups(priority,groups,false).size)
+    }
     @Test fun portraitLookupMatchesOnlyTheSameBroadcast(){
         val p=GridProgramme(100,200,"Programa","desc","","","","","","")
         assertTrue(DashboardProgrammes.sameProgramme(p,p.copy(image="poster")))
