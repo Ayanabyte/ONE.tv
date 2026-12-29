@@ -24,6 +24,15 @@ class TmdbTest {
         assertEquals(1,query.season)
         assertEquals(9,query.episode)
     }
+    @Test fun seasonOnlySeriesSearchUsesTheBaseOrOriginalTitle(){
+        val big=Tmdb.query(programme("Big Bang T1"))!!
+        assertEquals("The Big Bang Theory",big.title)
+        assertEquals("tv",big.type)
+        assertNull(big.episode)
+        val promesa=Tmdb.query(programme("La Promesa T1"))!!
+        assertEquals("La Promesa",promesa.title)
+        assertNull(promesa.episode)
+    }
     @Test fun matchesExactAndRejectsAmbiguous(){
         val q=Tmdb.query(programme("Titanic",genre="Cine",year="1997"))!!
         val a=JSONObject("""{"id":1,"media_type":"movie","title":"Titanic","release_date":"1997-01-01"}""")

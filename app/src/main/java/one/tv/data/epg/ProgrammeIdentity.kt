@@ -29,7 +29,8 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
             val s1=titleSeason?.groupValues?.getOrNull(1)?.toIntOrNull()
             val s2=(metaPair ?: seasonMarker.find(episode))?.groupValues?.getOrNull(1)?.toIntOrNull()
             val e1=if(titlePair!=null)titlePair.groupValues[2].toIntOrNull() else titleEpisode?.groupValues?.getOrNull(1)?.toIntOrNull()
-            val e2=if(metaPair!=null)metaPair.groupValues[2].toIntOrNull() else episodeMarker.find(episode)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val subtitleNumber=episodeMarker.find(subtitle.trim())?.takeIf { it.range.first==0 }?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val e2=if(metaPair!=null)metaPair.groupValues[2].toIntOrNull() else episodeMarker.find(episode)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: subtitleNumber
             val conflict=(s1!=null && s2!=null && s1!=s2) || (e1!=null && e2!=null && e1!=e2)
             val season=if(conflict)null else s2 ?: s1
             val number=if(conflict)null else e2 ?: e1

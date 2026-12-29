@@ -48,7 +48,8 @@ internal object TvdbArtwork {
     private fun JSONArray?.strings()=this?.let { a->List(a.length()){a.optString(it)} }.orEmpty()
     private fun JSONObject?.values()=this?.let { o->o.keys().asSequence().map { o.str(it) }.toList() }.orEmpty()
     private fun image(raw:String):String {
-        val url=runCatching { raw.toHttpUrl() }.getOrNull() ?: return ""
+        val normalized=if(raw.startsWith("/banners/"))"https://artworks.thetvdb.com"+raw else if(raw.startsWith("banners/"))"https://artworks.thetvdb.com/"+raw else raw
+        val url=runCatching { normalized.toHttpUrl() }.getOrNull() ?: return ""
         return url.toString().takeIf { url.isHttps && url.host in setOf("artworks.thetvdb.com","thetvdb.com","www.thetvdb.com") &&
             url.username.isEmpty() && url.password.isEmpty() && url.port==443 }.orEmpty()
     }
