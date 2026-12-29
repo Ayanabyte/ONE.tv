@@ -178,9 +178,9 @@ internal class CatalogRepository(context:Context):MediaRepository {
             val (other,identity)=broadcast.guideStation()
             val lookup=resolver.artworkFor(other,identity,show,landscape)
             diagnostics.addAll(lookup.diagnostics)
-            if(lookup.candidates.isNotEmpty())return@withContext GuideArtworkLookup(lookup.candidates,diagnostics,lookup.episode ?: first.episode)
+            if(lookup.candidates.isNotEmpty())return@withContext GuideArtworkLookup(lookup.candidates,diagnostics,lookup.episode ?: first.episode,(first.identityUrls+lookup.identityUrls).distinct().take(24))
         }
-        GuideArtworkLookup(diagnostics=diagnostics,episode=first.episode)
+        GuideArtworkLookup(diagnostics=diagnostics,episode=first.episode,identityUrls=first.identityUrls)
     }
 
     suspend fun guideRows(channels:List<ChannelGroup>,start:Long,end:Long)=

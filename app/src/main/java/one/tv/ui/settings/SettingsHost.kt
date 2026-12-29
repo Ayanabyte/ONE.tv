@@ -181,7 +181,7 @@ internal class SettingsHost(
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},
                 link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
-                link("TheTVDB","Imágenes de capítulos y series en TV"){tvdbPage()},
+                link("TheTVDB","Imágenes de películas, series y capítulos en TV"){tvdbPage()},
                 link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()},
                 link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings activo" else "Avisos XMLTV · Importar por QR"){
                     page("Clasificaciones y niveles",listOf(
@@ -201,6 +201,7 @@ internal class SettingsHost(
                     ),message="Los niveles van de 0 a 3. Sin datos indica intensidad desconocida. La base local se consulta por programa, sin aplicar niveles de serie a capítulos.")
                 },
                 link("Prioridad de imágenes","EPG, TMDB y Trakt.tv"){artworkPriorityPage()},
+                link("Diagnóstico de imágenes TV","Últimos programas y consultas"){artworkDiagnosticsPage()},
                 link("Prioridad de metadatos","EPG, TMDB y Trakt.tv"){metadataPriorityPage()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(interactiveTv(),link("Créditos","Fuentes y atribuciones"){tmdbCredits()},Option("Actualizaciones","Versión y novedades",submenu=true){
@@ -302,7 +303,7 @@ internal class SettingsHost(
             if(settings.hasKey)add(link("Eliminar credenciales"){
                 page("¿Eliminar credenciales de TheTVDB?",listOf(Option("Cancelar"){backPanel()},Option("Eliminar"){settings.remove();backPanel()}))
             })
-        },message="Fuente opcional para widgets de TV. Imágenes proporcionadas por TheTVDB.com. Requiere una clave de proyecto y, según la licencia, PIN de suscriptor.")
+        },message="Fuente opcional para widgets de TV. Imágenes de películas, series y episodios proporcionadas por TheTVDB.com. Requiere una clave de proyecto y, según la licencia, PIN de suscriptor.")
     }
 
     private fun tmdbPage(){
@@ -492,6 +493,18 @@ internal class SettingsHost(
                 })
             }
         })
+    }
+    private fun artworkDiagnosticsPage(){
+        val recent=DashboardArtwork.recentDiagnostics()
+        page("Diagnóstico de imágenes TV",buildList {
+            add(Option("Actualizar"){artworkDiagnosticsPage()})
+            if(recent.isEmpty())add(Option("Sin consultas todavía","Abre TV y vuelve a este apartado"){})
+            for((name,messages) in recent){
+                add(link(name,messages.lastOrNull().orEmpty()){
+                    page(name,messages.map { message->Option(message){} }+Option("Volver"){backPanel()})
+                })
+            }
+        },message="Últimos intentos de los widgets. Indica la fuente, correspondencia, orientación y resultado. No contiene las claves API.")
     }
     private fun artworkPriorityPage(){
         page("Prioridad de imágenes",listOf(

@@ -1,7 +1,7 @@
 package one.tv
 
 internal data class GuideArtworkCandidate(val url:String,val source:String)
-internal data class GuideArtworkLookup(val candidates:List<GuideArtworkCandidate> = emptyList(),val diagnostics:List<String> = emptyList(),val episode:ProgrammeIdentity?=null)
+internal data class GuideArtworkLookup(val candidates:List<GuideArtworkCandidate> = emptyList(),val diagnostics:List<String> = emptyList(),val episode:ProgrammeIdentity?=null,val identityUrls:List<String> = emptyList())
 internal data class ArtworkEvent(val start:Long,val end:Long,val title:String,val episode:String="")
 
 /** Join artwork from a separate XMLTV feed without changing the programme schedule.
@@ -16,7 +16,10 @@ internal object ProgrammeArtworkMatch {
             val event=events[index]
             val overlap=minOf(anchor.end,event.end)-maxOf(anchor.start,event.start)
             val short=minOf(anchor.end-anchor.start,event.end-event.start)
-            ProgrammeIdentity.compatible(identity,ProgrammeIdentity.parse(event.title,event.episode)) && event.end>event.start && overlap>0 &&
+            val found=ProgrammeIdentity.parse(event.title,event.episode)
+            val compatible=ProgrammeIdentity.compatible(identity,found) ||
+                (identity.conflict && !found.conflict && !found.isSeries && ProgrammeIdentity.matchingTitle(identity,found))
+            compatible && event.end>event.start && overlap>0 &&
                 overlap*2>=short && (kotlin.math.abs(anchor.start-event.start)<=30*60000L ||
                     overlap*2>=maxOf(anchor.end-anchor.start,event.end-event.start))
         }
@@ -259,33 +262,63 @@ internal class GuideResolver(private val store:Catalog) {
         val candidates=mutableListOf<GuideArtworkCandidate>()
         val diagnostics=mutableListOf<String>()
         val episodeMatches=mutableListOf<ProgrammeIdentity>()
+        val identityUrls=mutableListOf<String>()
         fun urls(raw:String):List<String> = try{
             val entries=org.json.JSONArray(raw)
             List(entries.length().coerceAtMost(8)){entries.getString(it)}
         }catch(_:org.json.JSONException){emptyList()}
+        val anchor=ProgrammeIdentity.of(show)
+        val columns="""SELECT p.a,p.b,p.title,e.episode,art.poster,art.fanart,opts.posters,opts.fanarts,p.image,opts.unknowns,e.subtitle
+                FROM shows p LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
+                LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a
+                LEFT JOIN show_image_options opts ON opts.s=p.s AND opts.id=p.id AND opts.a=p.a"""
+        fun event(row:Array<String>)=ArtworkEvent(row[0].toLong(),row[1].toLong(),row[2],row[3])
+        fun art(row:Array<String>,wide:Boolean):List<String>{
+            val preferred=(listOf(row[if(wide)5 else 4])+urls(row[if(wide)7 else 6])).filter(String::isNotBlank).distinct()
+            val opposite=(listOf(row[if(wide)4 else 5])+urls(row[if(wide)6 else 7])).filter(String::isNotBlank).toSet()
+            // Unknown-format images may be inspected; a declared poster is not a fanart candidate.
+            val unknown=(listOf(row[8])+urls(row[9])).filter { it.isNotBlank() && it !in opposite }
+            return (preferred+unknown).distinct()
+        }
         for(source in sources){
             val label=names[source].orEmpty().ifBlank { "EPG #"+source }
             val id=matchField(list,ch,source,field)
-            if(id.isBlank()){diagnostics.add("$label: canal sin correspondencia");continue}
-            val rows=store.rows("""SELECT p.a,p.b,p.title,e.episode,art.poster,art.fanart,opts.posters,opts.fanarts,p.image,opts.unknowns,e.subtitle
-                FROM shows p LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
-                LEFT JOIN show_artwork art ON art.s=p.s AND art.id=p.id AND art.a=p.a
-                LEFT JOIN show_image_options opts ON opts.s=p.s AND opts.id=p.id AND opts.a=p.a
-                WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a LIMIT 48""",
+            val rows=if(id.isBlank())emptyList() else store.rows("$columns WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a LIMIT 48",
                 source,id,show.end.toString(),show.start.toString())
-            val events=rows.map { ArtworkEvent(it[0].toLong(),it[1].toLong(),it[2],it[3]) }
-            val match=ProgrammeArtworkMatch.select(show,events)
-            if(match==null){diagnostics.add("$label: no coincide título/horario/episodio");continue}
-            val row=rows[match]
+            val match=ProgrammeArtworkMatch.select(show,rows.map(::event))
+            var row=match?.let { rows[it] }
+            var generic=false
+            if(row==null && store.flag("fill$list") && store.flag("auto$list") &&
+                store.prefs.getString("map/$list/$source/${ch[0]}","").orEmpty().isBlank() &&
+                store.prefs.getString("map/field/$field/$list/${ch[0]}","").orEmpty().isBlank()){
+                // A missing channel alias or conflicting episode numbering must not discard generic
+                // art from an exact, simultaneous programme in the same enabled feed.
+                val hits=store.rows("$columns WHERE p.s=? AND p.title=? COLLATE NOCASE AND p.a>=? AND p.a<=? AND p.b>? LIMIT 13",
+                    source,anchor.title,(show.start-10*60000L).toString(),(show.start+10*60000L).toString(),show.start.toString())
+                val valid=hits.filter {
+                    val candidate=ProgrammeIdentity.parse(it[2],it[3],it[10])
+                    val e=event(it)
+                    !candidate.isSeries && !candidate.conflict && ProgrammeIdentity.matchingTitle(anchor,candidate) &&
+                        (minOf(show.end,e.end)-maxOf(show.start,e.start))*2>=minOf(show.end-show.start,e.end-e.start)
+                }
+                // Do not guess if simultaneous broadcasts have different artwork or if results are truncated.
+                if(hits.size<13 && valid.isNotEmpty() && valid.map { art(it,landscape) }.distinct().size==1){
+                    row=valid.first();generic=true
+                }
+            }
+            if(row==null){
+                diagnostics.add(if(id.isBlank())"$label: canal sin correspondencia" else "$label: no coincide título/horario/episodio")
+                continue
+            }
             val identity=ProgrammeIdentity.parse(row[2],row[3],row[10])
-            if(identity.hasEpisode)episodeMatches.add(identity)
-            val found=(listOf(row[if(landscape)5 else 4])+urls(row[if(landscape)7 else 6])+listOf(row[8])+urls(row[9]))
-                .filter(String::isNotBlank).distinct()
-            diagnostics.add("$label: ${found.size} URL")
+            if(!generic && identity.hasEpisode)episodeMatches.add(identity)
+            identityUrls.addAll(art(row,true)+art(row,false))
+            val found=art(row,landscape)
+            diagnostics.add("$label: ${found.size} URL ${if(generic)"(título y horario)" else "(canal: $id)"}")
             found.forEach { candidates.add(GuideArtworkCandidate(it,label)) }
         }
         return GuideArtworkLookup(candidates.distinctBy { it.url }.take(16),diagnostics,
-            episodeMatches.distinctBy { it.season to it.episode }.singleOrNull())
+            episodeMatches.distinctBy { it.season to it.episode }.singleOrNull(),identityUrls.distinct().take(24))
     }
 
     fun current(list:String,ch:Array<String>,now:Long):Array<String>{

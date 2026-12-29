@@ -33,6 +33,22 @@ class TmdbTest {
         assertEquals("La Promesa",promesa.title)
         assertNull(promesa.episode)
     }
+    @Test fun matchesEpisodeProductionYearAndFilmTranslations(){
+        val lucifer=Tmdb.query(programme("Lucifer T2 E11 Azafata Interruptus",year="2017"))!!
+        val series=JSONObject("""{"id":1,"media_type":"tv","name":"Lucifer","first_air_date":"2016-01-25"}""")
+        assertSame(series,Tmdb.choose(lucifer,listOf(series)))
+        val other=JSONObject("""{"id":2,"media_type":"tv","name":"Lucifer","first_air_date":"2015-01-01"}""")
+        assertNull(Tmdb.choose(lucifer,listOf(series,other)))
+        val surf=Tmdb.query(programme("Bojos pel surf"))!!
+        assertEquals("Surf's Up",surf.title)
+        assertEquals("movie",surf.type)
+        assertEquals("2007",surf.year)
+        val film=JSONObject("""{"id":3,"media_type":"movie","title":"Locos por el surf","original_title":"Surf's Up","release_date":"2007-06-08"}""")
+        assertSame(film,Tmdb.choose(surf,listOf(film)))
+        val tvdb=JSONObject("""{"tvdb_id":"123","type":"movie","name":"Surf's Up","year":"2007","aliases":["Bojos pel surf"]}""")
+        assertEquals(123,TvdbArtwork.findTitle(surf,listOf(tvdb),"movie"))
+        assertNull(TvdbArtwork.findTitle(surf,listOf(tvdb),"series"))
+    }
     @Test fun matchesExactAndRejectsAmbiguous(){
         val q=Tmdb.query(programme("Titanic",genre="Cine",year="1997"))!!
         val a=JSONObject("""{"id":1,"media_type":"movie","title":"Titanic","release_date":"1997-01-01"}""")

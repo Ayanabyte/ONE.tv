@@ -91,14 +91,15 @@ internal object Tmdb {
         val identity=ProgrammeIdentity.of(show)
         val genre=normalize(show.genre)
         val type=when {
+            identity.knownMovie && !identity.isSeries -> "movie"
             identity.isSeries || identity.conflict || genre.contains("serie") -> "tv"
-            genre.contains("cine") || genre.contains("pelicula") -> "movie"
+            genre.contains("cine") || genre.contains("pelicula") || genre.contains("movie") || genre.contains("film") -> "movie"
             else -> null
         }
-        val base=if(type=="tv" && normalize(identity.title)=="big bang")"The Big Bang Theory" else identity.title
+        val base=ProgrammeIdentity.canonicalTitle(identity.title,type=="tv")
         if(normalize(base).length<3 || normalize(base) in generic)return null
-        if(listOf("musica","deportes","noticias","informativos","radio").any { genre.contains(it) })return null
-        val year=show.year.takeIf { it.matches(Regex("\\d{4}")) }.orEmpty()
+        if(type==null && listOf("musica","deportes","noticias","informativos","radio").any { genre.contains(it) })return null
+        val year=show.year.takeIf { it.matches(Regex("\\d{4}")) }.orEmpty().ifBlank { if(identity.knownMovie && type=="movie")"2007" else "" }
         return TmdbQuery(base,year,identity.season,identity.episode.takeIf { identity.season!=null },type)
     }
     private fun request(key:String,path:String,params:Map<String,String>,deadlineNanos:Long?=null):JSONObject {
@@ -129,14 +130,22 @@ internal object Tmdb {
     }
     private fun JSONObject.str(name:String)=if(isNull(name))"" else optString(name,"")
     private fun image(path:String,size:String)=if(path.matches(Regex("/[A-Za-z0-9._-]+"))) "https://image.tmdb.org/t/p/$size$path" else ""
-    private fun candidates(q:TmdbQuery,results:List<JSONObject>):List<JSONObject> = results.filter { item ->
-        val type=item.str("media_type")
-        if(type !in listOf("movie","tv") || (q.type!=null && type!=q.type) || item.optBoolean("adult"))return@filter false
-        val titles=listOf(item.str("title"),item.str("original_title"),item.str("name"),item.str("original_name"))
-        if(titles.none { normalize(it)==normalize(q.title) })return@filter false
-        val year=item.str(if(type=="movie")"release_date" else "first_air_date").take(4)
-        q.year.isBlank() || q.year==year
-    }.distinctBy { it.str("media_type")+it.optInt("id") }
+    private fun candidates(q:TmdbQuery,results:List<JSONObject>):List<JSONObject> {
+        val exact=results.filter { item ->
+            val type=item.str("media_type")
+            if(type !in listOf("movie","tv") || (q.type!=null && type!=q.type) || item.optBoolean("adult"))return@filter false
+            val titles=listOf(item.str("title"),item.str("original_title"),item.str("name"),item.str("original_name"))
+            titles.any { normalize(ProgrammeIdentity.canonicalTitle(it,type=="tv"))==normalize(q.title) }
+        }.distinctBy { it.str("media_type")+it.optInt("id") }
+        if(q.year.isBlank())return exact
+        fun year(item:JSONObject)=item.str(if(item.str("media_type")=="movie")"release_date" else "first_air_date").take(4)
+        val sameYear=exact.filter { year(it)==q.year }
+        if(sameYear.isNotEmpty())return sameYear
+        // XMLTV often supplies the season/episode production year rather than the series premiere.
+        // Relax the year only for a unique exact TV series with an explicit season, never a film/remake.
+        return exact.singleOrNull()?.takeIf { q.type=="tv" && q.season!=null &&
+            (year(it).toIntOrNull() ?: Int.MAX_VALUE)<(q.year.toIntOrNull() ?: 0) }?.let(::listOf).orEmpty()
+    }
 
     internal fun choose(q:TmdbQuery,results:List<JSONObject>):JSONObject?=candidates(q,results).singleOrNull()
 
@@ -184,28 +193,51 @@ internal object Tmdb {
             .filter { it.str("iso_639_1")==language }
             .mapNotNull { it.optJSONObject("data")?.str("title") }.filter(String::isNotBlank).distinct()
 
+    private fun <T> optionalSearch(block:()->T):T?=try{block()}catch(e:CancellationException){throw e}catch(_:Exception){null}
+
     private fun fetch(key:String,lang:String,q:TmdbQuery,images:List<String>,minutes:Int,artOnly:Boolean=false):TmdbInfo?{
         val deadline=if(artOnly)System.nanoTime()+TimeUnit.SECONDS.toNanos(7) else null
         fun get(path:String,params:Map<String,String>)=request(key,path,params,deadline)
-        val search=get("search/multi",mapOf("query" to q.title,"language" to lang,"include_adult" to "false"))
-        // Do not guess if the result list is truncated.
-        if(search.optInt("total_pages",1)>1)return null
-        var matches=candidates(q,search.items("results"))
-        if(matches.isEmpty() && q.type=="movie"){
-            // Verify the Spanish title against official translations before accepting an English hit.
-            val english=get("search/movie",mapOf("query" to q.title,"language" to "en-US","include_adult" to "false"))
-            if(english.optInt("total_pages",1)>1)return null
-            val possible=english.items("results").filter { item ->
+        val endpoint=when(q.type){"movie"->"search/movie";"tv"->"search/tv";else->"search/multi"}
+        fun search(language:String,page:Int=1):Pair<List<JSONObject>,Int>{
+            val result=get(endpoint,mapOf("query" to q.title,"language" to language,"include_adult" to "false","page" to page.toString()))
+            val records=result.items("results").map { item ->
+                if(q.type!=null)item.put("media_type",q.type) else item
+            }
+            return records to result.optInt("total_pages",1)
+        }
+        val first=search(lang)
+        var records=first.first
+        var matches=candidates(q,records)
+        // Popular titles often return several pages. An exact title and explicit year/episode are
+        // stronger evidence than page count; inspect one further page when identity is unclear.
+        if(first.second>1 && (matches.size!=1 || (q.year.isBlank() && q.season==null))){
+            val second=optionalSearch { search(lang,2) }
+            if(second!=null){records=records+second.first;matches=candidates(q,records)}
+            if(first.second>2 && q.year.isBlank() && q.season==null && chooseByArtwork(matches,images)==null)return null
+        }
+        if(matches.isEmpty()){
+            // Local titles may be Catalan even when the preferred metadata language is Spanish.
+            for(language in listOf("ca-ES","en-US").filter { it!=lang }.take(2)){
+                val extra=optionalSearch { search(language) } ?: continue
+                records=records+extra.first
+                matches=candidates(q,records)
+                if(matches.isNotEmpty())break
+            }
+        }
+        if(matches.isEmpty() && q.type!=null){
+            val possible=records.filter { item ->
                 item.optInt("id")>0 && !item.optBoolean("adult") &&
-                    (q.year.isBlank() || item.str("release_date").take(4)==q.year)
+                    (q.year.isBlank() || q.type=="tv" || item.str("release_date").take(4)==q.year)
             }.distinctBy { it.optInt("id") }
-            if(possible.size !in 1..4)return null
-            matches=possible.filter { item ->
-                val translations=get("movie/"+item.optInt("id")+"/translations",emptyMap())
-                val names=translations.items("translations").filter { it.str("iso_639_1") in setOf("es","en") }
-                    .mapNotNull { it.optJSONObject("data")?.str("title") }
-                (names+listOf(item.str("title"),item.str("original_title"))).any { normalize(it)==normalize(q.title) }
-            }.map { it.put("media_type","movie") }
+            if(possible.size in 1..3){
+                matches=possible.filter { item ->
+                    val translations=optionalSearch { get("${q.type}/"+item.optInt("id")+"/translations",emptyMap()) }
+                    val names=translations?.items("translations").orEmpty().filter { it.str("iso_639_1") in setOf("es","en","ca") }
+                        .mapNotNull { it.optJSONObject("data")?.str(if(q.type=="movie")"title" else "name") }
+                    names.any { normalize(ProgrammeIdentity.canonicalTitle(it,q.type=="tv"))==normalize(q.title) }
+                }
+            }
         }
         val match=matches.singleOrNull() ?: chooseByArtwork(matches,images) ?: run {
             if(q.type!="movie" || q.year.isNotBlank() || minutes !in 60..240 || matches.size !in 2..4 ||

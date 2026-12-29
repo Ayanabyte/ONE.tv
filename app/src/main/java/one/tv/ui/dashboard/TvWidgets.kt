@@ -206,7 +206,7 @@ internal class TvWidgets(
             if(TvdbSettings(host).enabled)item(key="tvdb-credit"){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
                     Box(Modifier.clickable { runCatching { host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.thetvdb.com"))) } }.padding(horizontal=3.dp)){
-                        Label("Imágenes de series: TheTVDB.com",11,Muted)
+                        Label("Imágenes: TheTVDB.com",11,Muted)
                     }
                 }
             }

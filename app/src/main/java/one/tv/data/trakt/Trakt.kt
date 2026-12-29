@@ -209,8 +209,8 @@ internal object Trakt {
         val images=obj.optJSONObject("images")?.optJSONArray(key) ?: return emptyList()
         return (0 until minOf(images.length(),8)).map { imageUrl(images.optString(it)) }.filter(String::isNotBlank).distinct()
     }
-    internal fun choose(q:TmdbQuery,results:List<JSONObject>,knownId:Int?=null):Pair<String,JSONObject>? =
-        results.mapNotNull { item ->
+    internal fun choose(q:TmdbQuery,results:List<JSONObject>,knownId:Int?=null):Pair<String,JSONObject>? {
+        val matches=results.mapNotNull { item ->
             val type=item.str("type")
             if(type !in listOf("movie","show") || (q.type!=null && type!=(if(q.type=="tv")"show" else "movie")))return@mapNotNull null
             val media=item.optJSONObject(type) ?: return@mapNotNull null
@@ -218,12 +218,15 @@ internal object Trakt {
             if(ids.optInt("trakt")<=0)return@mapNotNull null
             if(knownId!=null){
                 if(ids.optInt("tmdb")!=knownId)return@mapNotNull null
-            }else {
-                if(Tmdb.normalize(media.str("title"))!=Tmdb.normalize(q.title))return@mapNotNull null
-                if(q.year.isNotBlank() && media.optInt("year").toString()!=q.year)return@mapNotNull null
-            }
+            }else if(Tmdb.normalize(ProgrammeIdentity.canonicalTitle(media.str("title"),type=="show"))!=Tmdb.normalize(q.title))return@mapNotNull null
             type to media
-        }.distinctBy { it.first+it.second.optJSONObject("ids")?.optInt("trakt") }.singleOrNull()
+        }.distinctBy { it.first+it.second.optJSONObject("ids")?.optInt("trakt") }
+        if(knownId!=null || q.year.isBlank())return matches.singleOrNull()
+        val years=matches.filter { it.second.optInt("year").toString()==q.year }
+        if(years.isNotEmpty())return years.singleOrNull()
+        return matches.singleOrNull()?.takeIf { q.type=="tv" && q.season!=null &&
+            it.second.optInt("year",Int.MAX_VALUE)<(q.year.toIntOrNull() ?: 0) }
+    }
 
     suspend fun lookup(context:Context,show:GridProgramme,tmdb:TmdbInfo?):TraktInfo?=lookupInternal(context,show,tmdb,false)
     suspend fun lookupArtwork(context:Context,show:GridProgramme,tmdb:TmdbInfo?):TraktInfo?=lookupInternal(context,show,tmdb,true)
@@ -266,7 +269,7 @@ internal object Trakt {
         val season=if(episodePath!=null && settings.on("season"))
             optional { json(get("$path/seasons/${q.season}/info",mapOf("extended" to "full"))) } else null
         if(artOnly){
-            val metadata=TmdbInfo(imdbId=if(q.episode!=null && e==null)null else (e ?: d).optJSONObject("ids")?.str("imdb"),
+            val metadata=TmdbInfo(tmdbId=d.optJSONObject("ids")?.optInt("tmdb")?.takeIf { it>0 },mediaType=if(type=="show")"tv" else "movie",imdbId=if(q.episode!=null && e==null)null else (e ?: d).optJSONObject("ids")?.str("imdb"),
                 year=d.optInt("year").takeIf { it>0 }?.toString().orEmpty(),displayTitle=d.str("title"),episodeMatched=e!=null,
                 movieTitles=if(type=="movie")listOf(d.str("title"),media.str("title")).filter(String::isNotBlank).distinct() else emptyList())
             return TraktInfo(metadata,images(d,"poster"),images(d,"fanart")+images(d,"thumb"),

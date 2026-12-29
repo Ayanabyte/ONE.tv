@@ -23,7 +23,19 @@ internal object DashboardArtwork {
         override fun sizeOf(key:Key,value:Cached)=512+(value.bitmap?.allocationByteCount ?: 0)
     }
 
-    fun clear(){results.evictAll()}
+    private data class EvidenceKey(val group:String,val start:Long,val end:Long,val title:String,val revision:Long)
+    private val evidence=LruCache<EvidenceKey,List<String>>(96)
+    private val traces=linkedMapOf<String,MutableList<String>>()
+    @Synchronized private fun trace(key:String,message:String){
+        val entries=traces.remove(key) ?: mutableListOf()
+        entries.add(message.take(180))
+        if(entries.size>18)entries.removeAt(0)
+        traces[key]=entries
+        if(traces.size>24)traces.remove(traces.keys.first())
+    }
+    @Synchronized fun recentDiagnostics():List<Pair<String,List<String>>> =
+        traces.entries.reversed().map { it.key to it.value.toList() }
+    fun clear(){results.evictAll();evidence.evictAll()}
 
     suspend fun load(context:Context,repo:CatalogRepository,group:ChannelGroup,show:GridProgramme,
         landscape:Boolean):Bitmap?=slot.withPermit {
@@ -33,7 +45,7 @@ internal object DashboardArtwork {
             val field=if(landscape)4 else 2
             val tag="${group.name.take(65)} / ${show.title.take(100)} / ${if(landscape)"fanart" else "poster"}"
                 .replace(Regex("[\\r\\n]")," ")
-            fun log(message:String){Log.d(TAG,"$tag: ${message.replace(Regex("[\\r\\n]")," ").take(550)}")}
+            fun log(message:String){val safe=message.replace(Regex("[\\r\\n]")," ").take(550);Log.d(TAG,"$tag: $safe");trace(tag,safe)}
             if(!sources.getBoolean("images",true) || !Tmdb.allowsGuideField(app,group,field)){
                 log("Imágenes desactivadas para este canal/formato")
                 return@withContext null
@@ -42,41 +54,53 @@ internal object DashboardArtwork {
             val tr=TraktSettings(app)
             val tvdb=TvdbSettings(app)
             val cache=sources.getBoolean("cache",true)
-            var lookup:GuideArtworkLookup?=null
-            val identity=ProgrammeIdentity.of(show)
-            // Enrich a season-only schedule using a matching, overlapping artwork-feed transmission.
-            if(identity.isSeries && !identity.hasEpisode && !identity.conflict){
-                lookup=withTimeoutOrNull(2500L){repo.programmeArtwork(group,show,landscape)}
-            }
-            val other=lookup?.episode
-            val resolved=if(other!=null && ProgrammeIdentity.compatible(identity,other))
-                show.copy(episode="T${other.season} E${other.episode}",subtitle=show.subtitle.ifBlank { other.subtitle }) else show
-            val resolvedIdentity=ProgrammeIdentity.of(resolved)
-            val episode=resolvedIdentity.hasEpisode
-            val kind=if(!landscape)"poster" else if(episode)"episode" else "fanart"
-            val order=ArtworkPriority.chosen(app,kind)
             val fallback=ArtworkPriority.fallback(app)
-            val key=Key(group.key,show.start,show.end,show.title,resolved.episode+"|"+resolved.subtitle,landscape,GuideRowsCache.revision.value,order,fallback,
+            val identity=ProgrammeIdentity.of(show)
+            val revision=GuideRowsCache.revision.value
+            val configuredOrder=if(landscape)ArtworkPriority.chosen(app,"fanart")+listOf("|")+ArtworkPriority.chosen(app,"episode") else ArtworkPriority.chosen(app,"poster")
+            val key=Key(group.key,show.start,show.end,show.title,show.episode+"|"+show.subtitle,landscape,revision,configuredOrder,fallback,
                 listOf(tm.enabled,tm.language,tm.on("poster"),tm.on("fanart"),tm.on("still"),
                     tr.enabled,tr.language,tr.on("poster"),tr.on("fanart"),tr.on("still"),tr.on("season"),Ratings.installed(app),tvdb.enabled,tvdb.preferEpisode,TvdbArtwork.revision))
             if(cache)results.get(key)?.let {
                 val duration=if(it.bitmap==null)90000L else 30*60000L
                 if(System.currentTimeMillis()-it.at<duration){log("Caché · "+it.source);return@withContext it.bitmap}
             }
+            val evidenceKey=EvidenceKey(group.key,show.start,show.end,show.title,revision)
+            val previous=if(cache)evidence.get(evidenceKey).orEmpty() else emptyList()
+            var lookup=try { withTimeoutOrNull(2200L){repo.programmeArtwork(group,show,landscape)} }catch(e:CancellationException){throw e}catch(e:Exception){log("EPG: "+e.javaClass.simpleName);null}
+            // Keep the poster as identity evidence even when the requested picture is landscape.
+            // Never stretch the poster or disable the user's per-format selection.
+            val posterEvidence=if(landscape && fallback && previous.isEmpty() && lookup?.identityUrls.orEmpty().isEmpty() &&
+                Tmdb.allowsGuideField(app,group,2))try { withTimeoutOrNull(1500L){repo.programmeArtwork(group,show,false)} }catch(e:CancellationException){throw e}catch(_:Exception){null} else null
+            val known=(previous+lookup?.identityUrls.orEmpty()+posterEvidence?.identityUrls.orEmpty()+
+                listOf(show.image)+show.imageAlternatives).filter(String::isNotBlank).distinct().take(32)
+            if(cache && known.isNotEmpty())evidence.put(evidenceKey,known)
+            val other=lookup?.episode ?: posterEvidence?.episode
+            val resolved=(if(other!=null && ProgrammeIdentity.compatible(identity,other))
+                show.copy(episode="T${other.season} E${other.episode}",subtitle=show.subtitle.ifBlank { other.subtitle }) else show)
+                .copy(imageAlternatives=known)
+            log("Identidad: "+(Tmdb.query(resolved)?.title ?: ProgrammeIdentity.of(resolved).title)+" · evidencias: "+known.size)
+            val resolvedIdentity=ProgrammeIdentity.of(resolved)
+            val episode=resolvedIdentity.hasEpisode
+            val kind=if(!landscape)"poster" else if(episode)"episode" else "fanart"
+            val order=ArtworkPriority.chosen(app,kind)
             var chosenSource="Sin imagen"
             var tmdb:TmdbInfo?=null
             var trakt:TraktInfo?=null
+            var localMatch:CatalogMatch?=null
             suspend fun loadUrl(candidate:GuideArtworkCandidate):Bitmap?{
-                var attempted=false
-                val bitmap=withTimeoutOrNull(4200){
-                    ImageStore.load(app,listOf(candidate.url),cache,landscape=landscape,diagnostic={
-                        attempted=true
-                        log(candidate.source+" · "+it)
-                    })
+                for((index,url) in ProgrammeArtworkUrls.variants(candidate.url).withIndex()){
+                    var attempted=false
+                    val bitmap=withTimeoutOrNull(3000L){
+                        ImageStore.load(app,listOf(url),cache,landscape=landscape,diagnostic={
+                            attempted=true
+                            log(candidate.source+(if(index>0)" (original)" else "")+" · "+it)
+                        })
+                    }
+                    if(bitmap==null && !attempted)log(candidate.source+" · Sin respuesta a tiempo")
+                    if(bitmap!=null){chosenSource=candidate.source;return bitmap}
                 }
-                if(bitmap==null && !attempted)log(candidate.source+" · Sin respuesta a tiempo")
-                if(bitmap!=null)chosenSource=candidate.source
-                return bitmap
+                return null
             }
             suspend fun tryUrls(urls:List<GuideArtworkCandidate>,budget:Long):Bitmap?=withTimeoutOrNull(budget){
                 for(candidate in urls.distinctBy { it.url }.take(16)){
@@ -85,7 +109,7 @@ internal object DashboardArtwork {
                 }
                 null
             }
-            suspend fun epg():Bitmap?=withTimeoutOrNull(12500){
+            suspend fun epg():Bitmap?=withTimeoutOrNull(8500L){
                 // An XMLTV images-only source can work even if another source supplied the schedule,
                 // or the full guide's separate thumbnail switch is turned off.
                 val result=lookup ?: repo.programmeArtwork(group,show,landscape).also { lookup=it }
@@ -94,7 +118,7 @@ internal object DashboardArtwork {
                     .map { GuideArtworkCandidate(it,"EPG de la programación") } else emptyList()
                 val candidates=(result.candidates+attached).distinctBy { it.url }
                 if(candidates.isEmpty())log("EPG: sin candidatos")
-                tryUrls(candidates,11500)
+                tryUrls(candidates,7500L)
             }
             suspend fun fromTmdb():Bitmap? {
                 if(!tm.enabled){log("TMDB desactivado");return null}
@@ -122,35 +146,54 @@ internal object DashboardArtwork {
             }
             suspend fun local():Bitmap? {
                 if(!fallback || !Ratings.installed(app))return null
-                val match=Ratings.resolve(app,show,tmdb,trakt)
+                val match=localMatch ?: Ratings.resolve(app,resolved,tmdb,trakt).also { localMatch=it }
                 val url=if(landscape)match.fanart else match.poster
                 if(url.isBlank()){log("Base local: sin imagen");return null}
                 return loadUrl(GuideArtworkCandidate(url,"Base local IMDb"))
             }
             suspend fun fromTvdb(episodeOnly:Boolean):Bitmap? {
-                if(!tvdb.enabled || Tmdb.query(resolved)?.type!="tv")return null
-                val image=try { TvdbArtwork.load(app,resolved,landscape,episodeOnly) }
+                if(!tvdb.enabled){log("TheTVDB desactivado o sin configurar");return null}
+                val kind=Tmdb.query(resolved)?.type
+                if(kind !in listOf("movie","tv"))return null
+                val imdb=if(kind=="movie"){
+                    val direct=listOfNotNull(tmdb?.imdbId,trakt?.metadata?.imdbId).filter(String::isNotBlank).distinct().singleOrNull()
+                    direct ?: if(Ratings.installed(app))withTimeoutOrNull(1400L){
+                        (localMatch ?: Ratings.resolve(app,resolved,tmdb,trakt).also { localMatch=it }).id
+                    }.orEmpty() else ""
+                }else ""
+                val image=try { TvdbArtwork.load(app,resolved,landscape,episodeOnly,imdb) }
                     catch(e:CancellationException){throw e} catch(_:Exception){null}
                 if(image!=null){chosenSource="TheTVDB";log("TheTVDB · Imagen válida ${image.width}x${image.height}")}
+                else log("TheTVDB: sin imagen compatible")
                 return image
             }
-            val bitmap=withTimeoutOrNull(28000){
-                // Optional exact-episode preference; never use an arbitrary still for an unknown episode.
-                if(fallback && landscape && tvdb.preferEpisode && (episode || resolvedIdentity.subtitle.isNotBlank())){
-                    fromTvdb(true)?.let { return@withTimeoutOrNull it }
+            // Per-provider budgets: a slow provider must not consume the entire search and
+            // permanently prevent later configured providers (including TheTVDB) from running.
+            suspend fun attempt(source:String,limit:Long,block:suspend ()->Bitmap?):Bitmap? {
+                ensureActive()
+                return try {
+                    withTimeoutOrNull(limit){block()}
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){log("$source: "+e.javaClass.simpleName);null}
+            }
+            suspend fun search():Bitmap? {
+                if(fallback && landscape && tvdb.enabled && tvdb.preferEpisode && (episode || resolvedIdentity.subtitle.isNotBlank())){
+                    attempt("TheTVDB episodio",10500L){fromTvdb(true)}?.let { return it }
                 }
                 for(source in order){
-                    ensureActive()
-                    val image=try{
-                        when(source){"epg"->epg();"tmdb"->fromTmdb();"trakt"->fromTrakt();else->null}
-                    }catch(e:CancellationException){throw e}
-                    catch(e:Exception){log("$source: "+e.javaClass.simpleName);null}
-                    if(image!=null)return@withTimeoutOrNull image
+                    val image=when(source){
+                        "epg"->attempt(source,9000L){epg()}
+                        "tmdb"->attempt(source,11000L){fromTmdb()}
+                        "trakt"->attempt(source,11000L){fromTrakt()}
+                        else->null
+                    }
+                    if(image!=null)return image
                 }
-                if(fallback){fromTvdb(false)?.let { return@withTimeoutOrNull it }}
-                try{local()}catch(e:CancellationException){throw e}
-                catch(e:Exception){log("Base local: "+e.javaClass.simpleName);null}
+                if(fallback && tvdb.enabled)attempt("TheTVDB",12500L){fromTvdb(false)}?.let { return it }
+                else if(fallback)log("TheTVDB desactivado o sin configurar")
+                return attempt("Base local",5000L){local()}
             }
+            val bitmap=search()
             if(bitmap==null)log("Sin imagen válida (o tiempo de búsqueda agotado)")
             ensureActive()
             if(cache)results.put(key,Cached(System.currentTimeMillis(),bitmap,chosenSource))

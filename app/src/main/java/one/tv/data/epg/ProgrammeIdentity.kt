@@ -7,9 +7,17 @@ import java.util.Locale
 internal data class ProgrammeIdentity(val title:String,val season:Int?,val episode:Int?,val subtitle:String="",val conflict:Boolean=false) {
     val hasEpisode get()=season!=null && episode!=null
     val isSeries get()=season!=null || episode!=null
-    val searchTitle get()=if(isSeries && normalize(title)=="big bang")"The Big Bang Theory" else title
+    val searchTitle get()=canonicalTitle(title,isSeries)
+    val knownMovie get()=normalize(title) in surfTitles
 
     companion object {
+        // Verified local/original names refer to the same 2007 film, not the sequel.
+        private val surfTitles=setOf("bojos pel surf","locos por el surf","surf s up","surfs up")
+        fun canonicalTitle(value:String,series:Boolean=false):String=when{
+            normalize(value) in surfTitles -> "Surf's Up"
+            series && normalize(value) in setOf("big bang","big bang theory","the big bang theory") -> "The Big Bang Theory"
+            else -> value
+        }
         private val color=Regex("""\[\s*/?\s*COLOR(?:\s+[^\x5D\r\n]*)?\s*]""",RegexOption.IGNORE_CASE)
         private val seasonMarker=Regex("""(?i)(?<![\p{L}\p{N}])(?:T(?:emporada)?|S(?:eason)?)\s*(\d{1,3})(?=\s|[.,:/–\-]|E|$)""")
         private val episodeMarker=Regex("""(?i)(?<![\p{L}])(?:E(?:pisodio)?|Cap[ií]tulo)\s*(\d{1,5})(?=\W|$)""")
@@ -42,7 +50,7 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
         fun matchingTitle(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean {
             if(normalize(a.title)==normalize(b.title))return true
             val titles=setOf(normalize(a.title),normalize(b.title))
-            return (a.isSeries || b.isSeries) && titles==setOf("big bang","the big bang theory")
+            return ((a.isSeries || b.isSeries) && titles.all { it in setOf("big bang","big bang theory","the big bang theory") }) || titles.all { it in surfTitles }
         }
         fun compatible(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean =
             !a.conflict && !b.conflict && matchingTitle(a,b) && (a.season==null || b.season==null || a.season==b.season) &&

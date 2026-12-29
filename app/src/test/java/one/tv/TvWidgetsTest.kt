@@ -94,6 +94,27 @@ class TvWidgetsTest {
         assertNull(ProgrammeIdentity.parse("La Promesa E132").season)
         assertEquals(132,ProgrammeIdentity.parse("La Promesa T1",subtitle="Capítulo 132").episode)
     }
+    @Test fun sourceArtMatchesRealScheduleTitlesWithEpisodeSuffixes(){
+        val minute=60000L
+        fun p(start:Long,end:Long,title:String)=GridProgramme(start*minute,end*minute,title,"","","","","","","")
+        val lucifer=p(18*60+45,19*60+30,"Lucifer T2 E11 Azafata Interruptus")
+        assertEquals(1,ProgrammeArtworkMatch.select(lucifer,listOf(ArtworkEvent(18*60*minute,(18*60+45)*minute,"Lucifer"),
+            ArtworkEvent((18*60+45)*minute,(19*60+30)*minute,"Lucifer"))))
+        val sonsoles=p(17*60,20*60,"Y ahora, Sonsoles T5 E1062")
+        assertEquals(0,ProgrammeArtworkMatch.select(sonsoles,listOf(ArtworkEvent(17*60*minute,20*60*minute,"Y ahora, Sonsoles"))))
+        assertEquals(0,ProgrammeArtworkMatch.select(lucifer.copy(episode="T2 E24"),
+            listOf(ArtworkEvent(lucifer.start,lucifer.end,"Lucifer"))))
+        assertNull(ProgrammeArtworkMatch.select(lucifer,listOf(ArtworkEvent(lucifer.start,lucifer.end,"Lucifer","T2 E10"))))
+        assertEquals("Surf's Up",ProgrammeIdentity.parse("Bojos pel surf").searchTitle)
+        assertTrue(ProgrammeIdentity.matchingTitle(ProgrammeIdentity.parse("Bojos pel surf"),ProgrammeIdentity.parse("Locos por el surf")))
+        assertFalse(ProgrammeIdentity.matchingTitle(ProgrammeIdentity.parse("Bojos pel surf"),ProgrammeIdentity.parse("Locos por el surf 2")))
+    }
+    @Test fun sincroGuideOriginalVariantPreservesTheExactAsset(){
+        val url="https://cdn.sincroguia.tv/img/webp/q75/w1000/storage/60634/5f09c66f251249b5823be78e4f736ea5.jpeg.webp"
+        assertEquals(listOf(url,"https://cdn.sincroguia.tv/storage/60634/5f09c66f251249b5823be78e4f736ea5.jpeg"),ProgrammeArtworkUrls.variants(url))
+        val other="https://example.org/img/webp/q75/w1000/storage/60634/example.jpeg.webp"
+        assertEquals(listOf(other),ProgrammeArtworkUrls.variants(other))
+    }
     @Test fun portraitLookupMatchesOnlyTheSameBroadcast(){
         val p=GridProgramme(100,200,"Programa","desc","","","","","","")
         assertTrue(DashboardProgrammes.sameProgramme(p,p.copy(image="poster")))
