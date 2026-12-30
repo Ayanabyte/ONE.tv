@@ -123,7 +123,8 @@ final class Catalog {
   }finally{tmp.delete();}
  }
  void refresh(){
-  for(String[] r:rows("SELECT id,k,name,url,stamp FROM sources WHERE url!='' AND url!='native://tdt'")){
+  // EPG imports share the manual/automatic background queue in ManualGuideRefresh.
+  for(String[] r:rows("SELECT id,k,name,url,stamp FROM sources WHERE k<>2 AND url!='' AND url!='native://tdt'")){
    int hours=prefs.getInt("hours"+r[0],24);
    if(hours>0&&flag("on"+r[0])&&System.currentTimeMillis()-Long.parseLong(r[4])>=hours*3600000L)
     try{update(Integer.parseInt(r[1]),r[0],r[2],r[3],null);}catch(Exception ignored){}

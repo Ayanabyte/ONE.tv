@@ -64,6 +64,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean resumed, applicationOpened;
     private VideoView intro;
     private final Runnable introTimeout = this::finishIntro;
+    private static final long GUIDE_REFRESH_CHECK_MS = 15 * 60_000L;
+    private final Runnable guideRefresh = new Runnable() {
+        @Override public void run() {
+            if (!resumed || destroyed) return;
+            ManualGuideRefresh.refreshDue(MainActivity.this);
+            main.postDelayed(this, GUIDE_REFRESH_CHECK_MS);
+        }
+    };
     private void demoChannels() {
         String[] names = {"La 1", "La 2", "Antena 3", "Cuatro", "Telecinco", "laSexta", "Clan", "24h",
                 "Teledeporte", "TV3", "SX3", "Esport3", "DMAX", "Neox", "Nova", "Mega"};
@@ -567,6 +575,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         closePlaybackGuide();
         super.onPause();
         resumed = false;
+        main.removeCallbacks(guideRefresh);
         if (intro != null) {
             main.removeCallbacks(introTimeout);
             intro.pause();
@@ -584,6 +593,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onResume();
         OnlineRatings.schedule(this);
         resumed = true;
+        main.removeCallbacks(guideRefresh);
+        main.post(guideRefresh);
         if (intro != null) {
             resumeIntro();
         } else if (!applicationOpened) {
