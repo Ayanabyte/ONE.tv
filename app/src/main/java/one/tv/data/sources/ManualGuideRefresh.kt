@@ -44,6 +44,21 @@ internal object ManualGuideRefresh {
 
     fun enqueue(context:Context,id:String,url:String)=enqueue(context,id,url,automatic=false)
 
+    @Synchronized fun enqueueNative(context:Context,id:String){
+        if(id in pending.value)return
+        val app=context.applicationContext
+        pending.value=pending.value+id
+        scope.launch {
+            try {
+                NativeProviderGuide.refreshNow(app)
+            } catch(e:Exception){
+                Log.w("OneEpgRefresh","Native EPG refresh failed: "+e.javaClass.simpleName)
+            } finally {
+                synchronized(this@ManualGuideRefresh){pending.value=pending.value-id}
+            }
+        }
+    }
+
     @Synchronized private fun enqueue(context:Context,id:String,url:String,automatic:Boolean){
         if(id in pending.value)return
         val app=context.applicationContext

@@ -22,6 +22,16 @@ import one.tv.system.preferences.OnePreferences
 import one.tv.ui.components.*
 import one.tv.ui.theme.*
 import java.util.Date
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+internal object GuideRefreshUi {
+    fun suggestedUrl(name:String):String {
+        val normalized=java.text.Normalizer.normalize(name,java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"),"").lowercase(Locale.ROOT)
+        return if(normalized.contains("sincroguia"))"https://raw.githubusercontent.com/Ayanabyte/OneTV-EPG/main/output/epg.xml.gz" else ""
+    }
+}
 
 internal object SourceLabels { @JvmField val names=arrayOf("Televisión IPTV","Radio IPTV","EPG") }
 
@@ -78,7 +88,10 @@ class SourceScreen:ComponentActivity(){
         }
         render(0)
         if(kind==2) lifecycleScope.launch {
-            ManualGuideRefresh.running.drop(1).collect { render() }
+            ManualGuideRefresh.running.drop(1).collect {
+                loadJob?.join()
+                render()
+            }
         }
     }
     override fun onSaveInstanceState(out:Bundle){
@@ -129,7 +142,7 @@ class SourceScreen:ComponentActivity(){
             else { lifecycleScope.launch { yield();accept(v) };null }
         }
     }
-    private fun url(id:String,name:String)=input("URL",true){save(id,name,it)}
+    private fun url(id:String,name:String,initial:String="")=input("URL",true,initial){save(id,name,it)}
     private fun file(id:String,name:String){
         pendingId=id;pendingName=name
         try{picker.launch(arrayOf("*/*"))}catch(e:android.content.ActivityNotFoundException){toast("Usa QR o URL en este televisor")}
@@ -158,27 +171,53 @@ class SourceScreen:ComponentActivity(){
                 Catalog.fields.forEachIndexed { field,title->add(option("Prioridad · $title"){rank(field)}) }
             }else add(option("Prioridad de listas"){rank(-1)})
             for(s in sources){
-                val status=if(prefs.getBoolean("on"+s.id,true))s.status else "Desactivada"
-                add(option(s.name,status+(if(s.stamp>0)" · "+Date(s.stamp) else "")){ detail(s.id) })
+                val enabled=prefs.getBoolean("on"+s.id,true)
+                val refreshing=kind==2 && s.id in ManualGuideRefresh.running.value
+                val status=if(!enabled)"Desactivada" else if(refreshing)"Actualizando…" else s.status
+                if(kind==2){
+                    val origin=if(s.url.isBlank())" · Sin URL" else ""
+                    val date=if(s.stamp>0)" · "+SimpleDateFormat("dd/MM HH:mm",Locale("es","ES")).format(Date(s.stamp)) else ""
+                    add(Option(s.name,status+origin+date,submenu=true,
+                        rightLabel=if(refreshing)"Actualizando…" else "Actualizar",
+                        right={ if(!refreshing)refreshGuide(s.id,s.name,s.url) }){open { detail(s.id) }})
+                }else add(option(s.name,status+(if(s.stamp>0)" · "+Date(s.stamp) else "")){ detail(s.id) })
             }
         })
+    }
+    private fun refreshGuide(id:String,name:String,address:String){
+        if(id in ManualGuideRefresh.running.value)return
+        when {
+            address==NativeGuideStore.URL -> {
+                if(!prefs.getBoolean("on"+id,true))toast("Activa el EPG nativo para recibir programación")
+                else {
+                    ManualGuideRefresh.enqueueNative(this,id)
+                    toast("Consultando la programación TDT disponible")
+                }
+            }
+            address.isBlank() -> choose("Actualizar "+name,listOf("Introducir URL","Importar archivo actualizado")){ i ->
+                if(i==0)url(id,name,GuideRefreshUi.suggestedUrl(name)) else file(id,name)
+            }
+            else -> ManualGuideRefresh.enqueue(this,id,address)
+        }
     }
     private suspend fun detail(id:String):Panel {
         val s=repo.sources(kind).first { it.id==id }
         val guides=if(kind==0)listOf(0,2,4).associateWith { actions.ranked(2,it) } else emptyMap()
         return Panel(s.name,buildList {
             add(toggle("Activada","on$id"))
+            if(kind==2){
+                val refreshing=id in ManualGuideRefresh.running.value
+                add(Option(if(refreshing)"Actualizando en segundo plano" else "Actualizar ahora",
+                    if(s.url.isBlank())"Archivo importado · añade una URL para hacerlo automáticamente" else "",
+                    action={if(!refreshing)refreshGuide(id,s.name,s.url)}))
+            }
             if(s.url==NativeGuideStore.URL){
                 add(Option("Actualización automática","Al sintonizar · cada 10 min",action={
                     toast("ONE.tv recoge y guarda el EPG del canal TDT sintonizado. Cambia de canal para cargar otra guía.")
                 }))
                 add(option("Canales recibidos"){ stations(id){toast(it.name)} })
             }else if(s.url.isNotBlank()){
-                val refreshing=kind==2 && id in ManualGuideRefresh.running.value
-                add(Option(if(refreshing)"Actualizando en segundo plano" else "Actualizar ahora",action={
-                    if(kind==2)ManualGuideRefresh.enqueue(this@SourceScreen,id,s.url)
-                    else save(id,s.name,s.url)
-                }))
+                if(kind!=2)add(Option("Actualizar ahora",action={save(id,s.name,s.url)}))
                 val hours=listOf(0,1,6,12,24,48)
                 val labels=hours.map { if(it==0)"Manual" else "$it h" }
                 val current=hours.indexOf(prefs.getInt("hours$id",24))

@@ -31,7 +31,11 @@ internal object NativeProviderGuide {
         }
     }
 
-    private suspend fun refresh(context:Context,channels:List<Channels.Channel>)=withContext(Dispatchers.IO){
+    suspend fun refreshNow(context:Context)=withContext(Dispatchers.IO){
+        refresh(context,Channels.load(context),force=true)
+    }
+
+    private suspend fun refresh(context:Context,channels:List<Channels.Channel>,force:Boolean=false)=withContext(Dispatchers.IO){
         val catalog=Catalog.open(context)
         if(!NativeGuideStore.wantsRead(catalog))return@withContext
         var imported=0
@@ -45,7 +49,7 @@ internal object NativeProviderGuide {
                     ensureActive()
                     if(!channel.input.startsWith("com.tcl.tvinput/") || channel.service!=Channels.Service.TV)continue
                     val key="tdt/${channel.input}/${channel.id}"
-                    if(now-(checked[key] ?: 0L)<25000L)continue
+                    if(!force && now-(checked[key] ?: 0L)<25000L)continue
                     checked[key]=now
                     queried++
                     val events=read(context,channel.id,now)

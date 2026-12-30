@@ -41,7 +41,8 @@ import one.tv.ui.theme.*
             LazyColumn(Modifier.fillMaxWidth().weight(1f),state=list,
                 verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(10.dp,10.dp,10.dp,22.dp)){
                 itemsIndexed(panel.options){ i,o->
-                    val mod=Modifier.fillMaxWidth().heightIn(min=45.dp)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                    val mod=Modifier.weight(1f).heightIn(min=45.dp)
                         .then(if(i==panel.focus)Modifier.focusRequester(focus) else Modifier)
                         .focusProperties { canFocus=active }
                         .onFocusChanged { if(it.isFocused)onFocus(i) }
@@ -50,8 +51,11 @@ import one.tv.ui.theme.*
                             else when(it.key){
                                 Key.DirectionLeft -> if(onLeft!=null){ onLeft();true } else false
                                 Key.DirectionRight -> {
-                                    (o.right ?: o.action?.takeIf { o.submenu })?.invoke()
-                                    true
+                                    if(o.rightLabel!=null)false
+                                    else {
+                                        (o.right ?: o.action?.takeIf { o.submenu })?.invoke()
+                                        true
+                                    }
                                 }
                                 else -> false
                             }
@@ -84,8 +88,17 @@ import one.tv.ui.theme.*
                                     Box(Modifier.size(14.dp).background(Color.White,CircleShape))
                                 }
                             }
-                            if(o.submenu||o.right!=null)Label("›",20,ink)
+                            if(o.submenu||(o.right!=null && o.rightLabel==null))Label("›",20,ink)
                         }
+                    }
+                    o.rightLabel?.let { label ->
+                        Target(Modifier.width(140.dp).heightIn(min=45.dp)
+                            .focusProperties { canFocus=active }
+                            .onFocusChanged { if(it.isFocused)onFocus(i) },
+                            { o.right?.invoke() }){ ink,_ ->
+                            Label(label,15,ink,true,2)
+                        }
+                    }
                     }
                     if(active && i==panel.focus && !restored) LaunchedEffect(Unit){
                         focus.requestFocus()
