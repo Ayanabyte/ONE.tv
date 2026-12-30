@@ -252,6 +252,48 @@ internal class GuideResolver(private val store:Catalog) {
         }
     }
 
+    /** Lightweight daily widget scan. Only schedule and editorial fields, no artwork
+     * lookups or network work. The chosen schedule still owns title and airtime. */
+    fun dashboardSchedule(list:String,ch:Array<String>,start:Long,end:Long):List<GridProgramme>{
+        val bySource=mutableMapOf<String,List<GridProgramme>>()
+        fun rows(source:String,field:Int):List<GridProgramme> = bySource.getOrPut("$field/$source"){
+            val id=matchField(list,ch,source,field)
+            if(id.isBlank())emptyList() else store.rows(
+                """SELECT p.a,p.b,p.title,p.description,COALESCE(e.subtitle,''),COALESCE(e.episode,''),
+                    COALESCE(e.genre,''),COALESCE(e.year,'') FROM shows p
+                    LEFT JOIN show_editorial e ON e.s=p.s AND e.id=p.id AND e.a=p.a
+                    WHERE p.s=? AND p.id=? AND p.a<? AND p.b>? ORDER BY p.a LIMIT 600""",
+                source,id,end.toString(),start.toString()).map { r ->
+                GridProgramme(r[0].toLong(),r[1].toLong(),plain(r[2]),plain(r[3]),"","","","","","",
+                    subtitle=plain(r[4]),episode=r[5],genre=r[6],year=r[7])
+            }
+        }
+        val schedule=mutableListOf<GridProgramme>()
+        val ranked=rankedChannel(list,0,ch)
+        for(source in ranked){
+            for(row in rows(source,0)){
+                if(row.title.isNotBlank() && schedule.none { it.start<row.end && it.end>row.start })schedule.add(row)
+            }
+        }
+        if(schedule.isEmpty())return emptyList()
+        // Native DVB often has no category. Read editorial evidence only from
+        // enabled programme/description sources; never change its schedule.
+        val editorial=(ranked.map { it to 0 }+rankedChannel(list,1,ch).map { it to 1 }).distinct()
+            .map { (source,field)-> rows(source,field).let { entries -> entries to entries.map { ArtworkEvent(it.start,it.end,it.title,it.episode) } } }
+        return schedule.sortedBy { it.start }.map { row ->
+            if(row.genre.isNotBlank() && (row.episode.isNotBlank() || !DashboardProgrammes.genre(row,"serie","series")))return@map row
+            val matches=editorial.mapNotNull { (entries,events) ->
+                ProgrammeArtworkMatch.select(row,events)?.let { entries[it] }
+            }
+            row.copy(
+                genre=row.genre.ifBlank { matches.firstOrNull { it.genre.isNotBlank() }?.genre.orEmpty() },
+                episode=row.episode.ifBlank { matches.firstOrNull { it.episode.isNotBlank() }?.episode.orEmpty() },
+                subtitle=row.subtitle.ifBlank { matches.firstOrNull { it.subtitle.isNotBlank() }?.subtitle.orEmpty() },
+                year=row.year.ifBlank { matches.firstOrNull { it.year.isNotBlank() }?.year.orEmpty() }
+            )
+        }
+    }
+
     /** Widget-specific lookup: not gated by the full guide's thumbnail toggle or its schedule source. */
     fun artworkFor(list:String,ch:Array<String>,show:GridProgramme,landscape:Boolean):GuideArtworkLookup{
         val field=if(landscape)4 else 2

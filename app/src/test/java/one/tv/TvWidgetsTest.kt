@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TvWidgetsTest {
+    @Test fun dailyWidgetsIncludeAllChannelsAndOnlyCurrentAndUpcomingProgrammes(){
+        fun group(id:String)=ChannelGroup(id,listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
+            one.tv.domain.models.Station(id,id),""))))
+        fun row(a:Long,b:Long,title:String,genre:String="")=GridProgramme(a,b,title,"","","","","","","",genre=genre)
+        val groups=(1..30).map { group(it.toString()) }
+        var result=DailyDashboard()
+        for((i,g) in groups.withIndex()){
+            val rows=when(i){
+                20->listOf(row(1,100,"Finished","Cine"),row(90,150,"Current film","Cine"))
+                22->listOf(row(160,220,"Next film","Cinema"))
+                25->listOf(row(110,145,"Lucifer T2 E11","Series"),row(310,400,"Too late","Cine"))
+                else->listOf(row(100,200,"News","Informativos"))
+            }
+            result=DashboardProgrammes.mergeDay(result,g,rows,100,300,200,300,true,true,false)
+        }
+        assertEquals(listOf("Current film","Next film"),result.movies.map { it.show.title })
+        assertEquals(listOf("21","23"),result.movies.map { it.group.key })
+        assertEquals(listOf("Lucifer T2 E11"),result.series.map { it.show.title })
+        assertEquals(listOf("Next film"),DashboardProgrammes.upcoming(result.movies,150,300).map { it.show.title })
+    }
+
     @Test fun widgetDefaultsAndSavedOrder(){
         val defaults=TvWidgetSettings.order("")
         assertEquals(listOf(TvWidget.LIVE,TvWidget.RECENT,TvWidget.OTHER_CHANNELS,TvWidget.CONTINUE,TvWidget.HIGHLIGHTS),defaults.filter { it.defaultEnabled })

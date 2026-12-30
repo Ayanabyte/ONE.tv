@@ -15,12 +15,28 @@ import java.util.concurrent.TimeUnit
 internal object DashboardArtwork {
     private const val TAG="OneTvArtwork"
     private val slot=Semaphore(1)
-    private data class Key(val group:String,val start:Long,val end:Long,val title:String,val episode:String,
-        val landscape:Boolean,val revision:Long,val order:List<String>,val fallback:Boolean,val settings:List<Any>)
-    private data class Cached(val at:Long,val bitmap:Bitmap?,val source:String)
-    // A small bounded cache also deduplicates Directo, Otros canales and Destacados showing the same programme.
-    private val results=object:LruCache<Key,Cached>(6*1024*1024){
-        override fun sizeOf(key:Key,value:Cached)=512+(value.bitmap?.allocationByteCount ?: 0)
+    internal data class VisualKey(val group:String,val start:Long,val title:String,val landscape:Boolean)
+    private data class Key(val visual:VisualKey,val revision:Long,val order:List<String>,val fallback:Boolean,val settings:List<Any>)
+    private data class Cached(val key:Key,val at:Long,val bitmap:Bitmap?,val source:String,val success:Boolean)
+    // Keep a small, byte-bounded UI cache independent of lazy card lifetime. Disk
+    // caching still follows the user preference, and only visible cards decode.
+    private val budget=(Runtime.getRuntime().maxMemory()/12).coerceIn(6L*1024*1024,18L*1024*1024).toInt()
+    private val results=object:LruCache<VisualKey,Cached>(budget){
+        override fun sizeOf(key:VisualKey,value:Cached)=512+(value.bitmap?.allocationByteCount ?: 0)
+    }
+    fun visualKey(group:ChannelGroup,show:GridProgramme,landscape:Boolean)=
+        VisualKey(group.key,show.start,show.title.trim(),landscape)
+    fun peek(group:ChannelGroup,show:GridProgramme,landscape:Boolean):Bitmap? =
+        results.get(visualKey(group,show,landscape))?.bitmap
+    internal fun thumbnailSize(width:Int,height:Int,landscape:Boolean):Pair<Int,Int>{
+        val maxWidth=if(landscape)432 else 240
+        val maxHeight=if(landscape)270 else 360
+        val scale=minOf(1f,maxWidth.toFloat()/width.coerceAtLeast(1),maxHeight.toFloat()/height.coerceAtLeast(1))
+        return (width*scale).toInt().coerceAtLeast(1) to (height*scale).toInt().coerceAtLeast(1)
+    }
+    private fun thumbnail(bitmap:Bitmap,landscape:Boolean):Bitmap{
+        val (w,h)=thumbnailSize(bitmap.width,bitmap.height,landscape)
+        return if(w==bitmap.width && h==bitmap.height)bitmap else Bitmap.createScaledBitmap(bitmap,w,h,true)
     }
 
     private data class EvidenceKey(val group:String,val start:Long,val end:Long,val title:String,val revision:Long)
@@ -38,8 +54,7 @@ internal object DashboardArtwork {
     fun clear(){results.evictAll();evidence.evictAll()}
 
     suspend fun load(context:Context,repo:CatalogRepository,group:ChannelGroup,show:GridProgramme,
-        landscape:Boolean):Bitmap?=slot.withPermit {
-        withContext(Dispatchers.IO){
+        landscape:Boolean):Bitmap?=withContext(Dispatchers.IO){
             val app=context.applicationContext
             val sources=OnePreferences.sources(app)
             val field=if(landscape)4 else 2
@@ -58,13 +73,17 @@ internal object DashboardArtwork {
             val identity=ProgrammeIdentity.of(show)
             val revision=GuideRowsCache.revision.value
             val configuredOrder=if(landscape)ArtworkPriority.chosen(app,"fanart")+listOf("|")+ArtworkPriority.chosen(app,"episode") else ArtworkPriority.chosen(app,"poster")
-            val key=Key(group.key,show.start,show.end,show.title,show.episode+"|"+show.subtitle,landscape,revision,configuredOrder,fallback,
+            val visual=visualKey(group,show,landscape)
+            val key=Key(visual,revision,configuredOrder,fallback,
                 listOf(tm.enabled,tm.language,tm.on("poster"),tm.on("fanart"),tm.on("still"),
                     tr.enabled,tr.language,tr.on("poster"),tr.on("fanart"),tr.on("still"),tr.on("season"),Ratings.installed(app),tvdb.enabled,tvdb.preferEpisode,TvdbArtwork.revision))
-            if(cache)results.get(key)?.let {
-                val duration=if(it.bitmap==null)90000L else 30*60000L
-                if(System.currentTimeMillis()-it.at<duration){log("Caché · "+it.source);return@withContext it.bitmap}
+            fun hit():Cached?=results.get(visual)?.takeIf {
+                it.key==key && System.currentTimeMillis()-it.at < (if(it.success)30*60000L else 90000L)
             }
+            // A memory hit never waits behind a slow provider or another card.
+            hit()?.let { log("Caché · "+it.source);return@withContext it.bitmap }
+            slot.withPermit {
+            hit()?.let { log("Caché · "+it.source);return@withPermit it.bitmap }
             val evidenceKey=EvidenceKey(group.key,show.start,show.end,show.title,revision)
             val previous=if(cache)evidence.get(evidenceKey).orEmpty() else emptyList()
             var lookup=try { withTimeoutOrNull(2200L){repo.programmeArtwork(group,show,landscape)} }catch(e:CancellationException){throw e}catch(e:Exception){log("EPG: "+e.javaClass.simpleName);null}
@@ -193,11 +212,13 @@ internal object DashboardArtwork {
                 else if(fallback)log("TheTVDB desactivado o sin configurar")
                 return attempt("Base local",5000L){local()}
             }
-            val bitmap=search()
+            val bitmap=search()?.let { thumbnail(it,landscape) }
             if(bitmap==null)log("Sin imagen válida (o tiempo de búsqueda agotado)")
             ensureActive()
-            if(cache)results.put(key,Cached(System.currentTimeMillis(),bitmap,chosenSource))
-            bitmap
+            val old=results.get(visual)
+            val retained=bitmap ?: old?.bitmap
+            results.put(visual,Cached(key,System.currentTimeMillis(),retained,if(bitmap!=null)chosenSource else old?.source ?: chosenSource,bitmap!=null))
+            retained
         }
     }
 }

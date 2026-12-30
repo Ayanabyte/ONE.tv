@@ -159,6 +159,14 @@ internal class CatalogRepository(context:Context):MediaRepository {
         }
     }
 
+    /** Daily rows bypass the expensive decorated guide cache. No artwork/HTTP. */
+    suspend fun dashboardSchedule(group:ChannelGroup,start:Long,end:Long):List<GridProgramme> = withContext(guideReader){
+        group.broadcasts.firstNotNullOfOrNull { broadcast ->
+            val (list,station)=broadcast.guideStation()
+            store.guideResolver().dashboardSchedule(list,station,start,end).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+    }
+
     /** Query image roles independently of the first broadcast that provided the schedule. */
     suspend fun programmeArtwork(group:ChannelGroup,show:GridProgramme,landscape:Boolean):GuideArtworkLookup=withContext(guideReader){
         val resolver=store.guideResolver()

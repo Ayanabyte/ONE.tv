@@ -11,6 +11,34 @@ import java.io.ByteArrayInputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class)
 class AutomaticGuideRefreshTest {
+    @Test fun dashboardScheduleUsesMatchingCategoriesWithoutLoadingArtwork(){
+        val db=Catalog(RuntimeEnvironment.getApplication())
+        fun xml(category:String)=ByteArrayInputStream("""<tv><channel id="c"><display-name>Tele</display-name></channel>
+            <programme channel="c" start="20261230190000 +0100" stop="20261230200000 +0100">
+            <title>Una película</title>$category<icon src="https://example.org/poster.jpg"/></programme></tv>""".toByteArray())
+        val primary=db.update(2,"","Primary","",xml(""))
+        val secondary=db.update(2,"","Secondary","",xml("<category>Cine</category>"))
+        db.prefs.edit().putString("2rank0","$primary,$secondary").putString("guidetdt",primary).commit()
+        val t=Catalog.time("20261230190000 +0100")
+        val show=db.guideResolver().dashboardSchedule("tdt",arrayOf("c","Tele","",""),t,t+3600000).single()
+        assertEquals(t,show.start)
+        assertEquals("Cine",show.genre)
+        assertTrue(DashboardProgrammes.movie(show))
+        assertEquals("",show.image)
+    }
+
+    @Test fun widgetArtworkIdentitySurvivesMetadataChangesAndBoundsBitmapSize(){
+        val group=ChannelGroup("1",listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
+            one.tv.domain.models.Station("1","1"),""))))
+        val row=GridProgramme(100,200,"Código 10","","","","","","","")
+        val key=DashboardArtwork.visualKey(group,row,true)
+        assertEquals(key,DashboardArtwork.visualKey(group,row.copy(description="New description",end=201),true))
+        assertNotEquals(key,DashboardArtwork.visualKey(group,row,false))
+        assertNotEquals(key,DashboardArtwork.visualKey(group,row.copy(start=200),true))
+        assertEquals(432 to 243,DashboardArtwork.thumbnailSize(640,360,true))
+        assertEquals(240 to 360,DashboardArtwork.thumbnailSize(300,450,false))
+    }
+
     @Test fun historicalArtworkFillsOnlyTheImageForTheMatchingChannel(){
         val db=Catalog(RuntimeEnvironment.getApplication())
         val today=java.time.LocalDate.now()

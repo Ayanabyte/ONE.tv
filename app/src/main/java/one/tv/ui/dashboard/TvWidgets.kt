@@ -50,12 +50,31 @@ private val dashboardLogoSlot=Semaphore(1)
 internal data class DashboardShow(val group:ChannelGroup,val show:GridProgramme)
 private data class ArtworkResult(val complete:Boolean=false,val bitmap:Bitmap?=null)
 
+internal data class DailyDashboard(val movies:List<DashboardShow> = emptyList(),val series:List<DashboardShow> = emptyList(),val tonight:List<DashboardShow> = emptyList())
+
 internal object DashboardProgrammes {
     fun current(row:List<GridProgramme>,now:Long)=row.firstOrNull { now in it.start until it.end }
     fun next(row:List<GridProgramme>,now:Long)=row.firstOrNull { it.start>=now }
     fun progress(p:GridProgramme,now:Long)=((now-p.start).toFloat()/(p.end-p.start).coerceAtLeast(1)).coerceIn(0f,1f)
     fun scanGroups(priority:List<ChannelGroup>,guideOrder:List<ChannelGroup>,broad:Boolean):List<ChannelGroup> =
         (priority.take(1)+guideOrder.take(8)+priority).distinctBy { it.key }.take(if(broad)16 else 8)
+    fun movie(p:GridProgramme)=genre(p,"cine","cinema","pelicula","pel licula","pellicula","movie","film","longmetratge") || ProgrammeIdentity.of(p).knownMovie
+    fun series(p:GridProgramme)=!movie(p) && (p.episode.isNotBlank() || ProgrammeIdentity.of(p).isSeries || genre(p,"serie","series"))
+    // Keep only upcoming/ongoing entries and a bounded number of cards, regardless
+    // of how many channels were scanned. Earlier starts put live films first.
+    fun upcoming(items:List<DashboardShow>,now:Long,until:Long,limit:Int=60):List<DashboardShow> =
+        items.asSequence().filter { it.show.end>now && it.show.start<until }
+            .distinctBy { it.group.key to it.show.start }.sortedBy { it.show.start }.take(limit).toList()
+
+    fun mergeDay(state:DailyDashboard,group:ChannelGroup,rows:List<GridProgramme>,now:Long,until:Long,
+        tonightStart:Long,tonightEnd:Long,movies:Boolean,seriesEnabled:Boolean,evening:Boolean):DailyDashboard {
+        val entries=rows.filter { it.end>now && it.start<maxOf(until,tonightEnd) }.map { DashboardShow(group,it) }
+        return DailyDashboard(
+            if(movies)upcoming(state.movies+entries.filter { movie(it.show) },now,until) else emptyList(),
+            if(seriesEnabled)upcoming(state.series+entries.filter { series(it.show) },now,until) else emptyList(),
+            if(evening)upcoming(state.tonight+entries.filter { it.show.end>tonightStart },now,tonightEnd) else emptyList()
+        )
+    }
     fun usesPoster(widget:TvWidget)=widget==TvWidget.MOVIES || widget==TvWidget.SERIES
     fun otherChannels(groups:List<ChannelGroup>,current:Map<String,DashboardShow>,main:String):List<DashboardShow> =
         groups.asSequence().filter { it.key!=main }.mapNotNull { current[it.key] }
@@ -160,16 +179,16 @@ internal class TvWidgets(
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(Unit){while(isActive){now=System.currentTimeMillis();delay(30000)}}
         val timeBucket=now/(30*60000L)
-        val broad=widgets.any { it in listOf(TvWidget.HIGHLIGHTS,TvWidget.MOVIES,TvWidget.SERIES,TvWidget.TONIGHT,TvWidget.SPORTS,TvWidget.NEXT,TvWidget.NOW,TvWidget.OTHER_CHANNELS) }
+        val broad=widgets.any { it in listOf(TvWidget.HIGHLIGHTS,TvWidget.SPORTS,TvWidget.NEXT,TvWidget.NOW,TvWidget.OTHER_CHANNELS) }
         val day=widgets.any { it==TvWidget.MOVIES || it==TvWidget.SERIES || it==TvWidget.TONIGHT }
         val candidates=remember(prioritized,visible,broad){DashboardProgrammes.scanGroups(prioritized,visible,broad)}
         val needsGuide=broad || TvWidget.LIVE in widgets
-        LaunchedEffect(candidates,day,needsGuide){
+        LaunchedEffect(candidates,needsGuide){
             if(!needsGuide)return@LaunchedEffect
             delay(300)
             while(isActive){
                 val from=System.currentTimeMillis()/(30*60000L)*30*60000L
-                val until=if(day)tomorrow(from)+2*HOUR else from+4*HOUR
+                val until=from+4*HOUR
                 val snapshot=linkedMapOf<String,List<GridProgramme>>()
                 for((index,group) in candidates.withIndex()){
                     ensureActive()
@@ -191,7 +210,40 @@ internal class TvWidgets(
         val nowItems=remember(data,now,candidates){candidates.mapNotNull { g->DashboardProgrammes.current(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }}
         val otherNow=remember(nowItems,visible,main){DashboardProgrammes.otherChannels(visible,nowItems.associateBy { it.group.key },main.key)}
         val nextItems=remember(data,now,candidates){candidates.mapNotNull { g->DashboardProgrammes.next(data[g.key].orEmpty(),now)?.let { DashboardShow(g,it) } }.sortedBy { it.show.start }}
-        val future=remember(data,now,candidates,day){if(day)candidates.flatMap { g->data[g.key].orEmpty().filter { it.end>now }.map { DashboardShow(g,it) } } else emptyList()}
+        var daily by remember { mutableStateOf(DailyDashboard()) }
+        var dailyLoading by remember { mutableStateOf(day) }
+        LaunchedEffect(visible,day,widgets){
+            if(!day)return@LaunchedEffect
+            delay(450)
+            while(isActive){
+                val start=System.currentTimeMillis()
+                val dayEnd=maxOf(tomorrow(start),start+2*HOUR)
+                val eveningEnd=tomorrow(start)+2*HOUR
+                val until=if(TvWidget.TONIGHT in widgets)maxOf(dayEnd,eveningEnd) else dayEnd
+                var snapshot=DailyDashboard()
+                // All configured channels, one SQLite read at a time; no tuning,
+                // image requests, or persistent rows per channel during the scan.
+                for((index,group) in visible.withIndex()){
+                    ensureActive()
+                    val rows=try { repo.dashboardSchedule(group,start,until) }
+                        catch(_:android.database.SQLException){emptyList()}
+                        catch(_:SecurityException){emptyList()}
+                        catch(_:IllegalArgumentException){emptyList()}
+                    snapshot=withContext(Dispatchers.Default){DashboardProgrammes.mergeDay(snapshot,group,rows,start,dayEnd,
+                        tonight(start),eveningEnd,TvWidget.MOVIES in widgets,TvWidget.SERIES in widgets,TvWidget.TONIGHT in widgets)}
+                    // Yield to the live guide and input handling between channels.
+                    if(index%8==7)delay(40) else yield()
+                }
+                daily=snapshot
+                dailyLoading=false
+                delay(180000)
+            }
+        }
+        val dayEnd=maxOf(tomorrow(now),now+2*HOUR)
+        val movies=remember(daily,now,dayEnd){DashboardProgrammes.upcoming(daily.movies,now,dayEnd)}
+        val series=remember(daily,now,dayEnd){DashboardProgrammes.upcoming(daily.series,now,dayEnd)}
+        val evening=remember(daily,now){DashboardProgrammes.upcoming(daily.tonight,now,tomorrow(now)+2*HOUR)}
+
         val highlights=remember(nowItems,nextItems){(nowItems+nextItems).distinctBy { Tmdb.normalize(it.show.title) }
             .sortedWith(compareByDescending<DashboardShow>{it.show.image.isNotBlank()}
                 .thenByDescending { DashboardProgrammes.genre(it.show,"cine","pelicula","serie","entretenimiento","deporte") })
@@ -205,7 +257,7 @@ internal class TvWidgets(
         LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=2.dp,bottom=18.dp)){
             if(TvdbSettings(host).enabled)item(key="tvdb-credit"){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                    Box(Modifier.clickable { runCatching { host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.thetvdb.com"))) } }.padding(horizontal=3.dp)){
+                    Box(Modifier.padding(horizontal=3.dp)){
                         Label("Imágenes: TheTVDB.com",11,Muted)
                     }
                 }
@@ -223,10 +275,10 @@ internal class TvWidgets(
                         TvWidget.HIGHLIGHTS -> ProgrammeRow(widget,highlights,now,f)
                         TvWidget.NOW -> ProgrammeRow(widget,nowItems,now,f)
                         TvWidget.NEXT -> ProgrammeRow(widget,nextItems,now,f)
-                        TvWidget.MOVIES -> ProgrammeRow(widget,future.filter { it.show.start<tomorrow(now) && DashboardProgrammes.genre(it.show,"cine","pelicula","movie","film") }.sortedBy { it.show.start },now,f)
-                        TvWidget.SERIES -> ProgrammeRow(widget,future.filter { it.show.start<tomorrow(now) && (it.show.episode.isNotBlank() || DashboardProgrammes.genre(it.show,"serie","series")) }.sortedBy { it.show.start },now,f)
+                        TvWidget.MOVIES -> ProgrammeRow(widget,movies,now,f,dailyLoading)
+                        TvWidget.SERIES -> ProgrammeRow(widget,series,now,f,dailyLoading)
                         TvWidget.SPORTS -> ProgrammeRow(widget,nowItems.filter { DashboardProgrammes.genre(it.show,"deporte","sport","futbol","baloncesto","tenis") },now,f)
-                        TvWidget.TONIGHT -> ProgrammeRow(widget,future.filter { it.show.end>tonight(now) && it.show.start<tomorrow(now)+2*HOUR }.sortedBy { it.show.start },now,f)
+                        TvWidget.TONIGHT -> ProgrammeRow(widget,evening,now,f,dailyLoading)
                         TvWidget.REMINDERS -> ReminderRow(reminders,f)
                     }
                 }
@@ -259,9 +311,11 @@ internal class TvWidgets(
         group:ChannelGroup,show:GridProgramme?,modifier:Modifier,
         landscape:Boolean=true,logoFallback:Boolean=false
     ){
-        val images=prefs.getBoolean("tv.widget.images",true) && sources.getBoolean("images",true)
-        val result by key(group.key,show,landscape,images){
-            produceState(ArtworkResult()){
+        val images=prefs.getBoolean("tv.widget.images",true) && sources.getBoolean("images",true) && Tmdb.allowsGuideField(host,group,if(landscape)4 else 2)
+        val stable=show?.let { DashboardArtwork.visualKey(group,it,landscape) }
+        val result by key(stable,images){
+            val initial=remember { if(images && show!=null)DashboardArtwork.peek(group,show,landscape) else null }
+            produceState(ArtworkResult(initial!=null,initial)){
                 if(show==null || !images){
                     value=ArtworkResult(true)
                     return@produceState
@@ -269,7 +323,8 @@ internal class TvWidgets(
                 // Retry a transient image failure only while the widget remains on screen.
                 while(isActive){
                     val image=DashboardArtwork.load(host,repo,group,show,landscape)
-                    value=ArtworkResult(true,image)
+                    // Keep the already visible image while a source is refreshed.
+                    value=ArtworkResult(true,image ?: value.bitmap)
                     if(image!=null)break
                     delay(120000)
                 }
@@ -388,7 +443,7 @@ internal class TvWidgets(
         host.lifecycleScope.launch { cinemaAction(host,repo,group,show,show){} }
     }
 
-    @Composable private fun ProgrammeRow(widget:TvWidget,items:List<DashboardShow>,now:Long,focus:FocusRequester?){
+    @Composable private fun ProgrammeRow(widget:TvWidget,items:List<DashboardShow>,now:Long,focus:FocusRequester?,loading:Boolean=false){
         val portrait=DashboardProgrammes.usesPoster(widget)
         val width=if(portrait)TvWidgetSettings.height(prefs,widget,86,106,132)
             else TvWidgetSettings.height(prefs,widget,130,162,200)
@@ -399,7 +454,7 @@ internal class TvWidgets(
         Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
             Label(widget.title,17,Paper,true)
             LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=3.dp)){
-                itemsIndexed(items.distinctBy { it.group.key to it.show.start }.take(30),key={_,it->it.group.key+"/"+it.show.start}){ i,entry->
+                itemsIndexed(items.distinctBy { it.group.key to it.show.start }.take(if(widget in listOf(TvWidget.MOVIES,TvWidget.SERIES,TvWidget.TONIGHT))60 else 30),key={_,it->it.group.key+"/"+it.show.start}){ i,entry->
                     Column(Modifier.width(width.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                         // Only the image is selectable and outlined; the caption is on the black page.
                         WidgetTarget(Modifier.fillMaxWidth().aspectRatio(ratio)
@@ -415,7 +470,7 @@ internal class TvWidgets(
                         }
                     }
                 }
-                if(items.isEmpty())item { EmptyWidget("Sin programación disponible",imageHeight+captionHeight,focus) }
+                if(items.isEmpty())item { EmptyWidget(if(loading)"Buscando programación…" else "Sin programación disponible",imageHeight+captionHeight,focus) }
             }
         }
     }
