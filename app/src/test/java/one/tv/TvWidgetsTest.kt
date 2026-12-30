@@ -109,6 +109,21 @@ class TvWidgetsTest {
         assertTrue(ProgrammeIdentity.matchingTitle(ProgrammeIdentity.parse("Bojos pel surf"),ProgrammeIdentity.parse("Locos por el surf")))
         assertFalse(ProgrammeIdentity.matchingTitle(ProgrammeIdentity.parse("Bojos pel surf"),ProgrammeIdentity.parse("Locos por el surf 2")))
     }
+    @Test fun concatenatedEpisodeAndCatalanProgrammeNames(){
+        val live=GridProgramme(0,59*60000L,"Los gemelos reforman dos veces: edición celebrity Un cable para Gwyneth Paltrow","","","","","","","")
+        val identity=ProgrammeIdentity.of(live)
+        assertEquals("Celebrity IOU",identity.searchTitle)
+        assertEquals("Un cable para Gwyneth Paltrow",identity.subtitle)
+        assertEquals(0,ProgrammeArtworkMatch.select(live,listOf(ArtworkEvent(0,59*60000L,"Los gemelos reforman dos veces: Edición Celebrity"))))
+        val beta=live.copy(title="Beta Podcast T7")
+        assertEquals(0,ProgrammeArtworkMatch.select(beta,listOf(ArtworkEvent(0,59*60000L,"Betapodcast"))))
+        assertEquals(Catalog.norm("Betapodcast"),Catalog.norm(ProgrammeIdentity.of(beta).title))
+        assertNull(ProgrammeArtworkMatch.select(live,listOf(ArtworkEvent(0,59*60000L,"Los gemelos en la granja"))))
+        assertTrue(Transfer.validCredential("0123456789abcdef",false,false,false,true,false))
+        assertFalse(Transfer.validCredential("bad",false,false,false,true,false))
+        assertTrue(Transfer.validCredential("1234",false,false,false,false,true))
+        assertFalse(Transfer.validCredential("1234",false,false,false,false,false))
+    }
     @Test fun sincroGuideOriginalVariantPreservesTheExactAsset(){
         val url="https://cdn.sincroguia.tv/img/webp/q75/w1000/storage/60634/5f09c66f251249b5823be78e4f736ea5.jpeg.webp"
         assertEquals(listOf(url,"https://cdn.sincroguia.tv/storage/60634/5f09c66f251249b5823be78e4f736ea5.jpeg"),ProgrammeArtworkUrls.variants(url))

@@ -306,7 +306,21 @@ internal class GuideResolver(private val store:Catalog) {
                     row=valid.first();generic=true
                 }
             }
+            // The XML's separate title index contains only recurring generic images,
+            // not a schedule or an episode identity. Respect channel/source/format selection.
+            val archived=if(id.isNotBlank() && store.flag("fill$list") && !anchor.conflict){
+                val key=Catalog.norm(anchor.title)
+                val column=if(landscape)"fanart" else "poster"
+                store.rows("SELECT $column FROM generic_artwork WHERE s=? AND id=? AND title=? AND last>=?",
+                    source,id,key,java.time.LocalDate.now().minusDays(14).toString())
+                    .singleOrNull()?.firstOrNull().orEmpty()
+            }else ""
             if(row==null){
+                if(archived.isNotBlank()){
+                    candidates.add(GuideArtworkCandidate(archived,"$label · imagen general"))
+                    diagnostics.add("$label: imagen general de emisiones anteriores (canal: $id)")
+                    continue
+                }
                 diagnostics.add(if(id.isBlank())"$label: canal sin correspondencia" else "$label: no coincide título/horario/episodio")
                 continue
             }
@@ -316,6 +330,7 @@ internal class GuideResolver(private val store:Catalog) {
             val found=art(row,landscape)
             diagnostics.add("$label: ${found.size} URL ${if(generic)"(título y horario)" else "(canal: $id)"}")
             found.forEach { candidates.add(GuideArtworkCandidate(it,label)) }
+            if(archived.isNotBlank() && archived !in found)candidates.add(GuideArtworkCandidate(archived,"$label · imagen general"))
         }
         return GuideArtworkLookup(candidates.distinctBy { it.url }.take(16),diagnostics,
             episodeMatches.distinctBy { it.season to it.episode }.singleOrNull(),identityUrls.distinct().take(24))

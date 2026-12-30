@@ -12,9 +12,14 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
 
     companion object {
         // Verified local/original names refer to the same 2007 film, not the sequel.
+        private val celebrityTitle="Los gemelos reforman dos veces: Edición Celebrity"
+        private val celebrityTitles=setOf("los gemelos reforman dos veces edicion celebrity","celebrity iou")
+        private val betaTitles=setOf("beta podcast","betapodcast")
         private val surfTitles=setOf("bojos pel surf","locos por el surf","surf s up","surfs up")
         fun canonicalTitle(value:String,series:Boolean=false):String=when{
             normalize(value) in surfTitles -> "Surf's Up"
+            normalize(value) in celebrityTitles -> "Celebrity IOU"
+            normalize(value) in betaTitles -> "Beta Podcast"
             series && normalize(value) in setOf("big bang","big bang theory","the big bang theory") -> "The Big Bang Theory"
             else -> value
         }
@@ -26,7 +31,14 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
             .replace(Regex("""\p{M}+"""),"").lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]+""")," ").trim()
         private fun trim(s:String)=s.trim(' ','-',':','–','·',',','.')
         fun parse(title:String,episode:String="",subtitle:String=""):ProgrammeIdentity {
-            val clean=trim(color.replace(title,""))
+            val raw=trim(color.replace(title,""))
+            // EIT may concatenate the episode title without a season/episode separator.
+            val knownPrefix=Regex("""(?i)^Los gemelos reforman dos veces:\s*edici[oó]n\s+celebrity\b""").find(raw)
+            val attached=knownPrefix?.let { trim(raw.substring(it.range.last+1)) }.orEmpty()
+            val explicitSubtitle=subtitle.takeIf { it.isNotBlank() && normalize(raw).endsWith(" "+normalize(it)) }
+            val clean=if(knownPrefix!=null && attached.isNotBlank() && !seasonMarker.containsMatchIn(attached) && !episodeMarker.containsMatchIn(attached))
+                celebrityTitle else if(explicitSubtitle!=null && raw.endsWith(explicitSubtitle,true))
+                trim(raw.dropLast(explicitSubtitle.length)).ifBlank { raw } else raw
             val titlePair=pair.find(clean)?.takeIf { it.range.first>0 }
             val titleSeason=titlePair ?: seasonMarker.find(clean)?.takeIf { it.range.first>0 }
             val titleEpisode=titlePair ?: episodeMarker.find(clean)?.takeIf { it.range.first>0 }
@@ -44,13 +56,13 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
             val number=if(conflict)null else e2 ?: e1
             val suffixEnd=listOfNotNull(titleSeason,titleEpisode).maxOfOrNull { it.range.last+1 }
             val suffix=suffixEnd?.let { trim(clean.substring(it)) }.orEmpty()
-            return ProgrammeIdentity(base,season,number,subtitle.ifBlank { suffix }.trim(),conflict)
+            return ProgrammeIdentity(base,season,number,subtitle.ifBlank { suffix.ifBlank { attached.takeIf { clean==celebrityTitle }.orEmpty() } }.trim(),conflict)
         }
         fun of(show:GridProgramme)=parse(show.title,show.episode,show.subtitle)
         fun matchingTitle(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean {
             if(normalize(a.title)==normalize(b.title))return true
             val titles=setOf(normalize(a.title),normalize(b.title))
-            return ((a.isSeries || b.isSeries) && titles.all { it in setOf("big bang","big bang theory","the big bang theory") }) || titles.all { it in surfTitles }
+            return ((a.isSeries || b.isSeries) && titles.all { it in setOf("big bang","big bang theory","the big bang theory") }) || titles.all { it in surfTitles } || titles.all { it in celebrityTitles } || titles.all { it in betaTitles }
         }
         fun compatible(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean =
             !a.conflict && !b.conflict && matchingTitle(a,b) && (a.season==null || b.season==null || a.season==b.season) &&

@@ -11,6 +11,26 @@ import java.io.ByteArrayInputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class)
 class AutomaticGuideRefreshTest {
+    @Test fun historicalArtworkFillsOnlyTheImageForTheMatchingChannel(){
+        val db=Catalog(RuntimeEnvironment.getApplication())
+        val today=java.time.LocalDate.now()
+        val xml="""<tv><channel id="c"><display-name>Tele</display-name></channel>
+            <programme channel="c" start="20261215120000 +0000" stop="20261215130000 +0000"><title>Otro programa</title></programme>
+            <programme-artwork channel="c" title="betapodcast" first="${today.minusDays(2)}" last="${today.minusDays(1)}"
+            fanart="https://example.org/land.jpg" poster="https://example.org/poster.jpg"/></tv>"""
+        val id=db.update(2,"","Sincro","",ByteArrayInputStream(xml.toByteArray()))
+        val ch=arrayOf("c","Tele","","")
+        val t=Catalog.time("20261215120000 +0000")
+        val show=db.grid("tdt",ch,t,t+3600000).single().copy(title="Beta Podcast T7")
+        assertEquals(listOf("https://example.org/land.jpg"),db.guideResolver().artworkFor("tdt",ch,show,true).candidates.map { it.url })
+        assertNull(db.guideResolver().artworkFor("tdt",ch,show,true).episode)
+        assertTrue(db.guideResolver().artworkFor("tdt",arrayOf("different","Another","",""),show,true).candidates.isEmpty())
+        db.prefs.edit().putBoolean("filltdt",false).commit()
+        assertTrue(db.guideResolver().artworkFor("tdt",ch,show,true).candidates.isEmpty())
+        db.prefs.edit().putBoolean("filltdt",true).putBoolean("on"+id,false).commit()
+        assertTrue(db.guideResolver().artworkFor("tdt",ch,show,true).candidates.isEmpty())
+    }
+
     @Test fun onlyEnabledDueExternalEpgSourcesAreRefreshed(){
         val db=Catalog(RuntimeEnvironment.getApplication())
         val now=Catalog.time("20261230010000 +0100")

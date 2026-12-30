@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,6 +44,8 @@ internal class SettingsHost(
     private val omdb by lazy { TmdbSettings(host,"omdb") }
     private val ratingsKey by lazy { TmdbSettings(host,"ratings") }
     private var qrGithub by mutableStateOf(false)
+    private var qrTvdb by mutableStateOf(false)
+    private var qrTvdbPin by mutableStateOf(false)
     private var qrOmdb by mutableStateOf(false)
     private var qrRatings by mutableStateOf(false)
     private var qrTrakt by mutableStateOf(false)
@@ -86,16 +91,21 @@ internal class SettingsHost(
                 }
                 form?.let { EditSheet(it){form=null} }
                 tmdbQr?.let { qr ->
-                    Sheet(if(qrGithub)"Token de GitHub mediante QR" else if(qrOmdb)"Clave de OMDb" else if(qrRatings)"Importar OneTV-Ratings" else if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
+                    Sheet(if(qrGithub)"Token de GitHub mediante QR" else if(qrTvdbPin)"PIN de TheTVDB mediante QR" else if(qrTvdb)"Clave API de TheTVDB mediante QR" else if(qrOmdb)"Clave de OMDb" else if(qrRatings)"Importar OneTV-Ratings" else if(qrTrakt)"Introducir Client ID de Trakt" else "Introducir clave TMDB mediante QR",::closeTmdbQr){
                         Label(if(qrGithub)"Escanea y pega el token específico de OneTV-Ratings (Contents: Read-only). Solo red privada de confianza: HTTP local sin cifrar. 5 minutos." else if(qrRatings)"Escanea y envía el ZIP de OneTV-Ratings sin descomprimir. Red privada, HTTP sin cifrar. 5 minutos." else if(qrTrakt)"Escanea y pega solo el Client ID público. No envíes el Client Secret ni el token. 5 minutos." else "Escanea con el móvil. Solo red privada de confianza: HTTP local sin cifrar. 5 minutos.",14,Muted,false,4)
                         Image(qr.asImageBitmap(),"QR de configuración",Modifier.size(250.dp).align(Alignment.CenterHorizontally))
-                        Target(Modifier.fillMaxWidth().height(44.dp),::closeTmdbQr){ink,_->Label("Cancelar",16,ink)}
+                        val cancelFocus=remember { FocusRequester() }
+                        LaunchedEffect(Unit){cancelFocus.requestFocus()}
+                        Target(Modifier.fillMaxWidth().height(44.dp).focusRequester(cancelFocus),::closeTmdbQr){ink,_->Label("Cancelar",16,ink)}
                     }
                 }
-                if(tmdbPending!=null)Sheet(if(qrGithub)"Token de GitHub recibido" else if(qrOmdb)"Clave de OMDb recibida" else if(qrTrakt)"Client ID de Trakt recibido" else "Clave TMDB recibida",{tmdbPending=null}){
-                    Label(if(qrTrakt)"¿Guardar el identificador de Trakt recibido?" else "¿Guardar la clave recibida desde el móvil?",16,Paper)
-                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending?.let { if(qrGithub){if(ratingsKey.save(it.trim())){refresh();updateRatings()}else toast("Token no válido")}else if(qrOmdb){toast(if(omdb.save(it))"OMDb guardado" else "Clave no válida");refresh()}else if(qrTrakt)saveTraktId(it) else saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
-                    Target(Modifier.fillMaxWidth().height(44.dp),{tmdbPending=null}){ink,_->Label("Cancelar",16,ink)}
+                if(tmdbPending!=null)Sheet(if(qrGithub)"Token de GitHub recibido" else if(qrTvdbPin)"PIN de TheTVDB recibido" else if(qrTvdb)"Clave de TheTVDB recibida" else if(qrOmdb)"Clave de OMDb recibida" else if(qrTrakt)"Client ID de Trakt recibido" else "Clave TMDB recibida",{tmdbPending=null}){
+                    Label(if(qrTrakt)"¿Guardar el identificador de Trakt recibido?" else if(qrTvdbPin)"¿Guardar el PIN recibido desde el móvil?" else "¿Guardar la clave recibida desde el móvil?",16,Paper)
+                    val confirmFocus=remember { FocusRequester() }
+                    val cancelFocus=remember { FocusRequester() }
+                    LaunchedEffect(Unit){confirmFocus.requestFocus()}
+                    Target(Modifier.fillMaxWidth().height(44.dp).focusRequester(confirmFocus).focusProperties { down=cancelFocus },{tmdbPending?.let { if(qrGithub){if(ratingsKey.save(it.trim())){refresh();updateRatings()}else toast("Token no válido")}else if(qrOmdb){toast(if(omdb.save(it))"OMDb guardado" else "Clave no válida");refresh()}else if(qrTvdb || qrTvdbPin){val db=TvdbSettings(host);val ok=if(qrTvdbPin)db.savePin(it) else db.saveKey(it);toast(if(ok)"Credencial TheTVDB guardada" else "Credencial no válida");refresh()}else if(qrTrakt)saveTraktId(it) else saveTmdb(it) };tmdbPending=null}){ink,_->Label("Confirmar",16,ink)}
+                    Target(Modifier.fillMaxWidth().height(44.dp).focusRequester(cancelFocus).focusProperties { up=confirmFocus },{tmdbPending=null}){ink,_->Label("Cancelar",16,ink)}
                 }
                 traktCode?.let { device ->
                     Sheet("Vincular cuenta Trakt.tv",::closeTraktLink){
@@ -270,8 +280,15 @@ internal class SettingsHost(
             Option("The Movie Database (TMDB)","themoviedb.org",
                 previewUrl="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_2-d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b.svg"){
                 toast("https://www.themoviedb.org")
-            },Option("Trakt.tv","trakt.tv"){toast("https://trakt.tv")},Option("Volver"){backPanel()}
+            },Option("Trakt.tv","trakt.tv"){toast("https://trakt.tv")},link("TheTVDB.com","Datos e imágenes"){tvdbCredits()},Option("Volver"){backPanel()}
         ),message="This product uses the TMDB API but is not endorsed or certified by TMDB.")
+    }
+    private fun tvdbCredits(){
+        page("Atribución TheTVDB",listOf(
+            Option("TheTVDB.com","https://www.thetvdb.com"){toast("https://www.thetvdb.com")},
+            Option("Información de la API","https://www.thetvdb.com/api-information"){toast("https://www.thetvdb.com/api-information")},
+            Option("Volver"){backPanel()}
+        ),message="Datos e imágenes proporcionados por TheTVDB.com.")
     }
     private fun tvdbPage(){
         val settings=TvdbSettings(host)
@@ -284,11 +301,13 @@ internal class SettingsHost(
                     if(settings.saveKey(values.first())){refresh();null}else "No se pudo guardar la clave"
                 }
             })
+            add(Option("Introducir clave API mediante QR",submenu=true){startTmdbQr(forTvdb=true)})
             add(Option("PIN de suscriptor (si se requiere)",if(settings.hasPin)"••••••••" else "Opcional",submenu=true){
                 form=Form("PIN de TheTVDB",listOf("PIN"),setOf(0)){values->
                     if(settings.savePin(values.first())){refresh();null}else "PIN incorrecto"
                 }
             })
+            add(Option("Introducir PIN mediante QR",submenu=true){startTmdbQr(forTvdbPin=true)})
             if(settings.hasPin)add(Option("Eliminar PIN"){settings.removePin();refresh()})
             if(settings.hasKey)add(Option("Comprobar conexión"){
                 scope.launch { toast(if(TvdbArtwork.check(host))"Conexión TheTVDB correcta" else "No se pudo conectar: revisa la clave, PIN y red") }
@@ -296,10 +315,7 @@ internal class SettingsHost(
             add(Option("Preferir imagen exacta del episodio", "Antes de imágenes generales; se respeta la opción de completar imágenes", checked=settings.preferEpisode){
                 settings.prefer(!settings.preferEpisode);refresh()
             })
-            add(Option("TheTVDB.com","Información de API y atribución"){
-                runCatching { host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://www.thetvdb.com/api-information"))) }
-                    .onFailure { toast("https://www.thetvdb.com/api-information") }
-            })
+            add(link("TheTVDB.com","Información de API y atribución"){tvdbCredits()})
             if(settings.hasKey)add(link("Eliminar credenciales"){
                 page("¿Eliminar credenciales de TheTVDB?",listOf(Option("Cancelar"){backPanel()},Option("Eliminar"){settings.remove();backPanel()}))
             })
@@ -355,8 +371,8 @@ internal class SettingsHost(
         tmdbTransfer?.close();tmdbTransfer=null
         tmdbQrJob?.cancel();tmdbQrJob=null;tmdbQr=null
     }
-    private fun startTmdbQr(forTrakt:Boolean=false,ratings:Boolean=false,forOmdb:Boolean=false,forGithub:Boolean=false){
-        closeTmdbQr();qrTrakt=forTrakt;qrRatings=ratings;qrOmdb=forOmdb;qrGithub=forGithub
+    private fun startTmdbQr(forTrakt:Boolean=false,ratings:Boolean=false,forOmdb:Boolean=false,forGithub:Boolean=false,forTvdb:Boolean=false,forTvdbPin:Boolean=false){
+        closeTmdbQr();tmdbPending=null;qrTrakt=forTrakt;qrRatings=ratings;qrOmdb=forOmdb;qrGithub=forGithub;qrTvdb=forTvdb;qrTvdbPin=forTvdbPin
         tmdbQrJob=scope.launch {
             try{
                 withContext(Dispatchers.IO){
@@ -375,7 +391,7 @@ internal class SettingsHost(
                             }
                             return@withContext
                         }
-                        val value=server.serveCredential(forTrakt,forOmdb,forGithub)
+                        val value=server.serveCredential(forTrakt,forOmdb,forGithub,forTvdb,forTvdbPin)
                         withContext(Dispatchers.Main){
                             if(tmdbTransfer===server){tmdbQr=null;tmdbTransfer=null;tmdbPending=value}
                         }

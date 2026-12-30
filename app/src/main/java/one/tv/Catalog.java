@@ -36,6 +36,7 @@ final class Catalog {
   db.execSQL("CREATE TABLE IF NOT EXISTS shows(s INTEGER,id TEXT,a INTEGER,b INTEGER,title TEXT,description TEXT,image TEXT,uid TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_artwork(s INTEGER,id TEXT,a INTEGER,poster TEXT,fanart TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_image_options(s INTEGER,id TEXT,a INTEGER,posters TEXT,fanarts TEXT,unknowns TEXT,PRIMARY KEY(s,id,a))");
+  db.execSQL("CREATE TABLE IF NOT EXISTS generic_artwork(s INTEGER,id TEXT,title TEXT,poster TEXT,fanart TEXT,last TEXT,PRIMARY KEY(s,id,title))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_editorial(s INTEGER,id TEXT,a INTEGER,subtitle TEXT,episode TEXT,genre TEXT,year TEXT,country TEXT,credits TEXT,descriptors TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_details(s INTEGER,id TEXT,a INTEGER,age TEXT,score TEXT,quality TEXT,audio TEXT,accessibility TEXT,PRIMARY KEY(s,id,a))");
   restoreKnownEpgUrls();
@@ -77,7 +78,7 @@ final class Catalog {
  GuideResolver guideResolver(){return guides;}
  List<String> order(int k,int f){return guides.order(k,f);}
  void remove(String id){
-  for(String table:new String[]{"cinema_archive","channels","shows","show_details","show_editorial","show_artwork","show_image_options"})db.delete(table,"s=?",new String[]{id});
+  for(String table:new String[]{"cinema_archive","channels","shows","show_details","show_editorial","show_artwork","show_image_options","generic_artwork"})db.delete(table,"s=?",new String[]{id});
  }
  static String attr(String line,String key){
   Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"=\"([^\"]+)\"").matcher(line);
@@ -210,6 +211,7 @@ final class Catalog {
   int count=0;
   while(p.next()!=1){
    if(p.getEventType()!=2||p.getDepth()!=2)continue;
+   if("programme-artwork".equals(p.getName())){genericArtwork(s,p);continue;}
    boolean show="programme".equals(p.getName());
    if(!show&&!"channel".equals(p.getName()))continue;
    String id=p.getAttributeValue(null,show?"channel":"id"),name="",desc="",icon="",uid="",poster="",fanart="";
@@ -293,6 +295,23 @@ final class Catalog {
    count++;
   }
   if(count==0)throw new IOException();
+ }
+ private void genericArtwork(String s,XmlPullParser p){
+  String channel=Objects.toString(p.getAttributeValue(null,"channel"),"");
+  String title=norm(Objects.toString(p.getAttributeValue(null,"title"),""));
+  String poster=Objects.toString(p.getAttributeValue(null,"poster"),"");
+  String fanart=Objects.toString(p.getAttributeValue(null,"fanart"),"");
+  String first=Objects.toString(p.getAttributeValue(null,"first"),"");
+  String last=Objects.toString(p.getAttributeValue(null,"last"),"");
+  if(channel.isEmpty()||channel.length()>256||title.isEmpty()||title.length()>256)return;
+  try{
+   java.time.LocalDate start=java.time.LocalDate.parse(first),end=java.time.LocalDate.parse(last),now=java.time.LocalDate.now();
+   if(!start.isBefore(end)||end.isBefore(now.minusDays(14))||end.isAfter(now.plusDays(3)))return;
+  }catch(java.time.DateTimeException ignored){return;}
+  if(!webUrl(poster)||poster.length()>4096)poster="";
+  if(!webUrl(fanart)||fanart.length()>4096)fanart="";
+  if(poster.isEmpty()&&fanart.isEmpty())return;
+  db.execSQL("INSERT OR REPLACE INTO generic_artwork VALUES(?,?,?,?,?,?)",new Object[]{s,channel,title,poster,fanart,last});
  }
  private static String artworkUrlType(String url){
   String path=url.toLowerCase(Locale.ROOT).split("[?#]",2)[0];

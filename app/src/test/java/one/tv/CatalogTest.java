@@ -20,6 +20,20 @@ public class CatalogTest {
  String guide(String title,String image){
   return "<tv><channel id='c'><display-name>Tele</display-name></channel><programme channel='c' start='20261215120000 +0000' stop='20261215130000 +0000'><title>"+title+"</title><icon src='"+image+"'/></programme></tv>";
  }
+ @Test public void recurringArtworkDoesNotReplaceScheduleOrEpisode()throws Exception{
+  String first=java.time.LocalDate.now().minusDays(2).toString(),last=java.time.LocalDate.now().minusDays(1).toString();
+  String guide=guide("Otro programa","https://example.org/thumb.png").replace("</tv>",
+   "<programme-artwork channel='c' title='betapodcast' first='"+first+"' last='"+last+"' poster='https://example.org/p.jpg' fanart='https://example.org/land.jpg'/>"+
+   "<programme-artwork channel='c' title='sukha' first='"+last+"' last='"+last+"' fanart='https://example.org/unconfirmed.jpg'/></tv>");
+  String source=add(2,guide);
+  long start=Catalog.time("20261215120000 +0000"),end=Catalog.time("20261215130000 +0000");
+  String[] channel={"c","Tele","",""};
+  GridProgramme base=db.grid("tdt",channel,start,end).get(0);
+  assertEquals("Otro programa",base.getTitle());
+  assertEquals(1,db.rows("SELECT title FROM generic_artwork WHERE s=?",source).size());
+  assertEquals("betapodcast",db.rows("SELECT title FROM generic_artwork WHERE s=?",source).get(0)[0]);
+  assertEquals(1,db.rows("SELECT title FROM shows WHERE s=?",source).size());
+ }
  @Test public void fullGuideReadsWindowAndProgrammeMetadata()throws Exception{
   String tv=add(0,"#EXTM3U\n#EXTINF:-1 tvg-id=\"c\",Tele\nhttps://example.org/tv");
   add(2,guide("Programa","https://example.org/thumb.png").replace("</programme>",
