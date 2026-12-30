@@ -27,9 +27,7 @@ import java.util.Locale
 
 internal object GuideRefreshUi {
     fun suggestedUrl(name:String):String {
-        val normalized=java.text.Normalizer.normalize(name,java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"),"").lowercase(Locale.ROOT)
-        return if(normalized.contains("sincroguia"))"https://raw.githubusercontent.com/Ayanabyte/OneTV-EPG/main/output/epg.xml.gz" else ""
+        return Catalog.knownEpgUrl(name)
     }
 }
 
@@ -227,7 +225,7 @@ class SourceScreen:ComponentActivity(){
             }
             add(Option("Cambiar nombre"){input("Cambiar nombre",initial=s.name){render { actions.rename(id,it) }}})
             if(s.url!=NativeGuideStore.URL){
-                add(Option("Sustituir por URL"){url(id,s.name)})
+                add(Option("Cambiar URL",if(Catalog.webUrl(s.url))"Dirección guardada" else ""){url(id,s.name,s.url.takeIf { Catalog.webUrl(it) } ?: GuideRefreshUi.suggestedUrl(s.name))})
                 add(Option("Sustituir por archivo"){file(id,s.name)})
             }
             if(kind==2)Catalog.fields.forEachIndexed { i,title->

@@ -38,7 +38,28 @@ final class Catalog {
   db.execSQL("CREATE TABLE IF NOT EXISTS show_image_options(s INTEGER,id TEXT,a INTEGER,posters TEXT,fanarts TEXT,unknowns TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_editorial(s INTEGER,id TEXT,a INTEGER,subtitle TEXT,episode TEXT,genre TEXT,year TEXT,country TEXT,credits TEXT,descriptors TEXT,PRIMARY KEY(s,id,a))");
   db.execSQL("CREATE TABLE IF NOT EXISTS show_details(s INTEGER,id TEXT,a INTEGER,age TEXT,score TEXT,quality TEXT,audio TEXT,accessibility TEXT,PRIMARY KEY(s,id,a))");
+  restoreKnownEpgUrls();
  }
+ // Recover only known, previously configured public feeds. Never overwrite another saved URL.
+ static String knownEpgUrl(String name){
+  switch(norm(name==null?"":name)){
+   case "sincroguia":
+   case "sincroguiafanarts":
+   case "sincroguiafanart":
+    return "https://raw.githubusercontent.com/Ayanabyte/OneTV-EPG/main/output/epg.xml.gz";
+   case "tdtchannels":
+    return "https://www.tdtchannels.com/epg/TV.xml.gz";
+   default:return "";
+  }
+ }
+ void restoreKnownEpgUrls(){
+  for(String[] r:rows("SELECT id,name FROM sources WHERE k=2 AND (url IS NULL OR trim(url)='')")){
+   String address=knownEpgUrl(r[1]);
+   if(!address.isEmpty())db.execSQL("UPDATE sources SET url=? WHERE id=? AND k=2 AND (url IS NULL OR trim(url)='')",new Object[]{address,r[0]});
+  }
+ }
+ static boolean webUrl(String address){return address!=null&&(address.startsWith("https://")||address.startsWith("http://"));}
+
  static final String[] fields={"Programación","Descripciones","Póster","Logotipos","Fanart"};
  boolean flag(String key){return prefs.getBoolean(key,true);}
  List<String[]> rows(String sql,String...args){
@@ -102,6 +123,15 @@ final class Catalog {
     db.beginTransaction();
     try{
      if(existingOnly&&rows("SELECT id FROM sources WHERE id=? AND url=?",id,url).isEmpty())return "";
+     String savedUrl=url;
+     if(k==2&&!existingOnly){
+      // A file can replace the cached XML without changing its configured download origin.
+      List<String[]> previous=rows("SELECT url FROM sources WHERE id=? AND k=2",id);
+      String old=previous.isEmpty()?"":previous.get(0)[0];
+      if(!webUrl(url)&&webUrl(old))savedUrl=old;
+      else if(url.isEmpty()&&!old.isEmpty())savedUrl=old;
+      if(savedUrl.isEmpty())savedUrl=knownEpgUrl(name);
+     }
      if(id.isEmpty()){
       ContentValues values=new ContentValues();values.put("k",k);
       id=""+db.insertOrThrow("sources",null,values);
@@ -110,7 +140,7 @@ final class Catalog {
      String embedded="";
      if(k==2)xml(id,data);else embedded=playlist(k,id,data);
      if(existingOnly)db.execSQL("UPDATE sources SET stamp=?,status='Correcta',embedded=? WHERE id=?",new Object[]{System.currentTimeMillis(),embedded,id});
-     else db.execSQL("UPDATE sources SET name=?,url=?,stamp=?,status='Correcta',embedded=? WHERE id=?",new Object[]{name,url,System.currentTimeMillis(),embedded,id});
+     else db.execSQL("UPDATE sources SET name=?,url=?,stamp=?,status='Correcta',embedded=? WHERE id=?",new Object[]{name,savedUrl,System.currentTimeMillis(),embedded,id});
      db.setTransactionSuccessful();
     }finally{db.endTransaction();}
    }

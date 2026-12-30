@@ -38,6 +38,50 @@ class AutomaticGuideRefreshTest {
         assertFalse(ManualGuideRefresh.dueSources(db,now).any { it.id==fresh })
     }
 
+    @Test fun remoteAddressSurvivesFileImportsAndManualRefresh(){
+        val db=Catalog(RuntimeEnvironment.getApplication())
+        fun xml(title:String)=ByteArrayInputStream("""<tv><channel id="c"><display-name>Canal</display-name></channel>
+            <programme channel="c" start="20261229230000 +0100" stop="20261230024000 +0100">
+            <title>$title</title></programme></tv>""".toByteArray())
+        val address="https://example.org/epg.xml.gz"
+        val id=db.update(2,"","Mi EPG",address,xml("Original"))
+        db.prefs.edit().putString("fanarttdt",id).apply()
+        db.update(2,id,"Mi EPG","content://documents/updated.xml",xml("Actualizado"))
+        assertEquals(address,db.rows("SELECT url FROM sources WHERE id=?",id).single()[0])
+        db.update(2,id,"Mi EPG","",xml("Archivo QR"))
+        assertEquals(address,db.rows("SELECT url FROM sources WHERE id=?",id).single()[0])
+        assertEquals(id,db.update(2,id,"",address,xml("Manual"),true))
+        assertEquals(address,db.rows("SELECT url FROM sources WHERE id=?",id).single()[0])
+        assertEquals("Mi EPG",db.rows("SELECT name FROM sources WHERE id=?",id).single()[0])
+        assertEquals("Manual",db.rows("SELECT title FROM shows WHERE s=?",id).single()[0])
+        assertEquals(id,db.prefs.getString("fanarttdt",""))
+        val now=System.currentTimeMillis()
+        db.db.execSQL("UPDATE sources SET stamp=? WHERE id=?",arrayOf<Any>(now-48*3600000L,id))
+        assertTrue(ManualGuideRefresh.dueSources(db,now).contains(ManualGuideRefresh.Due(id,address)))
+    }
+
+    @Test fun recoversOnlyKnownMissingAddressesWithoutOverwritingConfiguredOnes(){
+        val db=Catalog(RuntimeEnvironment.getApplication())
+        fun source(name:String,url:String):String {
+            val values=android.content.ContentValues().apply {
+                put("k",2);put("name",name);put("url",url);put("stamp",0L)
+                put("status","Correcta");put("embedded","")
+            }
+            return db.db.insertOrThrow("sources",null,values).toString()
+        }
+        val sincro=source("Sincroguía fanarts","")
+        val tdt=source("TDT Channels","")
+        val unknown=source("Mi EPG","")
+        val explicit=source("Sincroguía","https://example.org/custom.gz")
+        db.restoreKnownEpgUrls()
+        fun url(id:String)=db.rows("SELECT url FROM sources WHERE id=?",id).single()[0]
+        assertEquals("https://raw.githubusercontent.com/Ayanabyte/OneTV-EPG/main/output/epg.xml.gz",url(sincro))
+        assertEquals("https://www.tdtchannels.com/epg/TV.xml.gz",url(tdt))
+        assertEquals("",url(unknown))
+        assertEquals("https://example.org/custom.gz",url(explicit))
+        assertTrue(ManualGuideRefresh.dueSources(db,System.currentTimeMillis()).any { it.id==sincro })
+    }
+
     @Test fun refreshedSincroguiaXmlContainsActualCodigo10Landscape(){
         val db=Catalog(RuntimeEnvironment.getApplication())
         val xml="""<tv><channel id="Cuatro.es"><display-name>Cuatro</display-name></channel>
