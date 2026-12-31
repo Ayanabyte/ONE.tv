@@ -10,6 +10,16 @@ import one.tv.CinemaDesign as D
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class)
 class CinemaGuideTest {
+    @Test fun gridFormatMatchesConfiguredPosterOrFanart(){
+        assertFalse(cinemaGridLandscape("poster"))
+        assertTrue(cinemaGridLandscape("fanart"))
+        assertFalse(cinemaGridLandscape(null))
+        assertEquals(D.rowH*2f/3f,cinemaThumbnailWidth(500f,200,300,false),.001f)
+        assertEquals(0f,cinemaThumbnailWidth(500f,640,360,false),0f)
+        assertEquals(0f,cinemaThumbnailWidth(500f,300,300,false),0f)
+        assertEquals(0f,cinemaThumbnailWidth(399f,200,300,false),0f)
+    }
+
     @Test fun alignAcrossMidnight(){
         val s=cinemaSample()
         assertEquals(6,s.visible.size)

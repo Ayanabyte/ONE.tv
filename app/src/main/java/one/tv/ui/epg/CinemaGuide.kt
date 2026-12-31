@@ -18,7 +18,6 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.tv.material3.Text
 import kotlinx.coroutines.*
-import one.tv.data.cache.ImageStore
 import one.tv.system.preferences.OnePreferences
 import one.tv.CinemaDesign as D
 import kotlin.math.roundToInt
@@ -48,27 +47,11 @@ internal const val cinemaChoice="Cinematográfica"
     }
 }
 
-@Composable internal fun CinemaArtwork(p:GridProgramme,wide:Boolean,modifier:Modifier){
-    val context=LocalContext.current
-    val urls=(listOf(p.image)+p.imageAlternatives).filter(String::isNotBlank)
-    val image by key(urls,wide){
-        produceState<android.graphics.Bitmap?>(null){
-            if(urls.isEmpty())return@produceState
-            val prefs=OnePreferences.sources(context)
-            if(prefs.getBoolean("images",true) && prefs.getBoolean("epg",true)){
-                val cache=prefs.getBoolean("cache",true)
-                for(url in urls){
-                    val bitmap=if(Trakt.imageUrl(url).isNotBlank())TraktArtwork.load(context,listOf(url),wide)
-                        else ImageStore.load(context,listOf(url),cache,landscape=wide)
-                    if(bitmap!=null){value=bitmap;break}
-                }
-            }
-        }
-    }
+@Composable internal fun CinemaArtwork(p:GridProgramme,group:ChannelGroup?,revision:Int,repo:CatalogRepository,modifier:Modifier){
+    val image=group?.let { CinemaThumbnail(p,it,revision,repo,landscape=false,detail=true) }
     Box(modifier.background(D.station),contentAlignment=Alignment.Center){
-        val b=image
-        if(b!=null)Image(b.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-        else if(!wide)CinemaText(p.title,20,D.muted,Modifier.padding(10.px),center=true,lines=4)
+        if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        else CinemaText(p.title,20,D.muted,Modifier.padding(10.px),center=true,lines=4)
     }
 }
 
@@ -107,22 +90,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
             Ratings.report(c,lookup,match,t,k)
             val desc=Tmdb.allowsGuideField(c,group,1)
             val enriched=MetadataPriority.enrich(c,poster,t,k,desc)
-            val allowed=Tmdb.allowsGuideField(c,group,2)
-            val images=buildList<String>{
-                for(source in ArtworkPriority.chosen(c,"poster")){
-                    when(source){
-                        "epg"->addAll(urls)
-                        "tmdb"->if(allowed && tm.on("poster"))add(t?.poster.orEmpty())
-                        "trakt"->if(allowed && k!=null){
-                            if(tr.on("season") && Tmdb.query(base)?.episode!=null)addAll(k.seasonPosters)
-                            if(tr.on("poster"))addAll(k.poster)
-                        }
-                    }
-                }
-                if(allowed && ArtworkPriority.fallback(c))add(match.poster)
-            }.filter(String::isNotBlank).distinct()
-            val show=enriched.copy(image=images.firstOrNull().orEmpty(),imageAlternatives=images.drop(1),
-                age=enriched.age.ifBlank { match.age })
+            val show=enriched.copy(age=enriched.age.ifBlank { match.age })
             val warnings=Ratings.combine(base.descriptors,match.levels,true)
             value=CinemaDetail(show,warnings,t?.mediaType ?: k?.mediaType)
             val id=match.id.ifBlank { t?.imdbId ?: k?.metadata?.imdbId.orEmpty() }
@@ -177,6 +145,8 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
 
 @Composable internal fun CinemaScreen(s:CinemaState,info:CinemaDetail?,logos:ChannelLogos,management:CinemaManagementUi=CinemaManagementUi(),
     video:@Composable BoxScope.()->Unit){
+    val context=LocalContext.current.applicationContext
+    val artworkRepo=remember(context){CatalogRepository(context)}
     BoxWithConstraints(Modifier.fillMaxSize()){
         val scale=minOf(constraints.maxWidth/960f,constraints.maxHeight/540f)
         CompositionLocalProvider(LocalDensity provides Density(scale,1f)){
@@ -187,7 +157,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                 clipPath(window,ClipOp.Difference){ drawRect(Color.Black) }
             }){
                 val poster=Modifier.offset(D.margin.px,D.top.px).size(D.poster.px,D.posterH.px).clip(RoundedCornerShape(D.radius.px))
-                if(info!=null)CinemaArtwork(info.show,false,poster) else Box(poster.background(D.station))
+                if(s.selected!=null)CinemaArtwork(s.selected!!,s.group,s.revision,artworkRepo,poster) else Box(poster.background(D.station))
                 Box(Modifier.offset(D.info.px,D.top.px).size((D.videoX-D.info-40).px,D.videoH.px)){
                     if(info!=null)CinemaInfo(info,s.now)
                     else CinemaText(if(s.channels.isEmpty())"Guía TV" else "Sin programación disponible",32,D.muted)
@@ -206,7 +176,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                     CinemaLabels(info.show.age,info.warnings)
                 }
                 Box(Modifier.offset(D.margin.px,D.grid.px)){
-                    CinemaTimeline(s,logos,management)
+                    CinemaTimeline(s,logos,artworkRepo,management)
                 }
                 if(management.hint.isNotBlank()){
                     Box(Modifier.offset(D.margin.px,0.px).width((D.width-2*D.margin).px).height(D.top.px),

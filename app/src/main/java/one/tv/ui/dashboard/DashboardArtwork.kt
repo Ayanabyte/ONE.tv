@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 internal object DashboardArtwork {
     private const val TAG="OneTvArtwork"
     private val slot=Semaphore(1)
+    private val detailSlot=Semaphore(1)
     internal data class VisualKey(val group:String,val start:Long,val title:String,val landscape:Boolean)
     private data class Key(val visual:VisualKey,val revision:Long,val order:List<String>,val fallback:Boolean,val settings:List<Any>)
     private data class Cached(val key:Key,val at:Long,val bitmap:Bitmap?,val source:String,val success:Boolean)
@@ -54,7 +55,7 @@ internal object DashboardArtwork {
     fun clear(){results.evictAll();evidence.evictAll()}
 
     suspend fun load(context:Context,repo:CatalogRepository,group:ChannelGroup,show:GridProgramme,
-        landscape:Boolean):Bitmap?=withContext(Dispatchers.IO){
+        landscape:Boolean,detail:Boolean=false):Bitmap?=withContext(Dispatchers.IO){
             val app=context.applicationContext
             val sources=OnePreferences.sources(app)
             val field=if(landscape)4 else 2
@@ -82,7 +83,7 @@ internal object DashboardArtwork {
             }
             // A memory hit never waits behind a slow provider or another card.
             hit()?.let { log("Caché · "+it.source);return@withContext it.bitmap }
-            slot.withPermit {
+            (if(detail)detailSlot else slot).withPermit {
             hit()?.let { log("Caché · "+it.source);return@withPermit it.bitmap }
             val evidenceKey=EvidenceKey(group.key,show.start,show.end,show.title,revision)
             val previous=if(cache)evidence.get(evidenceKey).orEmpty() else emptyList()

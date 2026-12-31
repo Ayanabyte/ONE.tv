@@ -47,9 +47,10 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
     }
 }
 
-@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos,management:CinemaManagementUi=CinemaManagementUi()){
+@Composable internal fun CinemaTimeline(s:CinemaState,logos:ChannelLogos,repo:CatalogRepository,management:CinemaManagementUi=CinemaManagementUi()){
     val nowX=D.x(s.now,s.start)
     val context=LocalContext.current
+    val landscape=cinemaGridLandscape(one.tv.system.preferences.OnePreferences.sources(context).getString("epg_artwork","poster"))
     val bold=remember { context.resources.getFont(R.font.inter_700) }
     val normal=remember { context.resources.getFont(R.font.inter_400) }
     val height=D.gridStart+D.rows*D.rowH+(D.rows-1)*D.spacing
@@ -87,9 +88,9 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                         for(p in programmes)key(g.key,p.start,p.end){
                             val span=D.span(p,s.start)
                             if(span!=null){
-                                val image=if(span.second-span.first>=D.thumbAt)CinemaThumbnail(p,g,s.revision) else null
+                                val image=if(span.second-span.first>=D.thumbAt)CinemaThumbnail(p,g,s.revision,repo,landscape) else null
                                 CinemaBlock(p,span.first,span.second,nowX.coerceIn(span.first-8,span.second+8),
-                                    p==focused,s.now>=p.end,bold,normal,bitmap=image)
+                                    p==focused,s.now>=p.end,bold,normal,bitmap=image,landscape=landscape)
                             }
                         }
                         if(programmes.isEmpty() || (active && focused==null)){
@@ -122,9 +123,9 @@ internal fun cinemaMarqueeDistance(selected:Boolean,titleWidth:Float,available:F
     if(selected && available>0f && titleWidth>available)titleWidth+gap else 0f
 
 @Composable internal fun CinemaBlock(p:GridProgramme,l:Float,r:Float,nowX:Float,selected:Boolean,ended:Boolean,
-    bold:Typeface,normal:Typeface,empty:Boolean=false,bitmap:Bitmap?=null){
+    bold:Typeface,normal:Typeface,empty:Boolean=false,bitmap:Bitmap?=null,landscape:Boolean=true){
     val width=r-l
-    val thumb=if(empty)0f else cinemaThumbnailWidth(width,bitmap?.width ?: 0,bitmap?.height ?: 0)
+    val thumb=if(empty)0f else cinemaThumbnailWidth(width,bitmap?.width ?: 0,bitmap?.height ?: 0,landscape)
     val titlePaint=remember(bold){TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{typeface=bold}}
     val timePaint=remember(normal){TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{typeface=normal}}
     val clock=remember(p.start,p.end){D.time(p.start)+"–"+D.time(p.end)}

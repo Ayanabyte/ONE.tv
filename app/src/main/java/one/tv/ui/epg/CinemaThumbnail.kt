@@ -1,104 +1,45 @@
 package one.tv
 
-import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import one.tv.data.cache.ImageStore
 import one.tv.system.preferences.OnePreferences
 import one.tv.CinemaDesign as D
 
-/** Reserve space only after an actual bitmap has been decoded. */
-internal fun cinemaThumbnailWidth(blockWidth:Float,imageWidth:Int,imageHeight:Int):Float {
-    if(blockWidth<D.thumbAt || imageHeight<=0 || imageWidth<=imageHeight)return 0f
+/** Keep the format selected in the guide settings; never stretch the wrong orientation. */
+internal fun cinemaGridLandscape(format:String?)=format=="fanart"
+
+/** Reserve space only after an actual bitmap of the chosen orientation has been decoded. */
+internal fun cinemaThumbnailWidth(blockWidth:Float,imageWidth:Int,imageHeight:Int,landscape:Boolean=true):Float {
+    if(blockWidth<D.thumbAt || !ImageStore.matchesArtworkFormat(imageWidth,imageHeight,landscape))return 0f
     return (D.rowH*imageWidth.toFloat()/imageHeight).coerceIn(1f,D.rowH*16f/9f)
 }
 
-// Do not launch an unbounded number of requests when the guide opens.
-private val thumbnailSlots=Semaphore(3)
-
-@Composable internal fun CinemaThumbnail(p:GridProgramme,group:ChannelGroup,revision:Int):Bitmap?{
+/** The grid and selected programme use the same provider priorities, matching and
+ * byte-bounded cache as the dashboard. The selected card has its own single slot. */
+@Composable internal fun CinemaThumbnail(p:GridProgramme,group:ChannelGroup,revision:Int,repo:CatalogRepository,
+    landscape:Boolean=true,detail:Boolean=false):Bitmap?{
     val c=LocalContext.current.applicationContext
     if(LocalInspectionMode.current)return null
-    val bitmap by key(p,group.key,revision){
-        produceState<Bitmap?>(null){
-            val prefs=OnePreferences.sources(c)
-            if(!prefs.getBoolean("images",true) || !prefs.getBoolean("epg",true))return@produceState
+    val prefs=OnePreferences.sources(c)
+    val enabled=prefs.getBoolean("images",true) && prefs.getBoolean("epg",true) &&
+        Tmdb.allowsGuideField(c,group,if(landscape)4 else 2)
+    if(!enabled)return null
+    val stable=DashboardArtwork.visualKey(group,p,landscape)
+    val bitmap by key(stable,revision,detail){
+        val initial=remember { DashboardArtwork.peek(group,p,landscape) }
+        produceState<Bitmap?>(initial){
+            // Briefly debounce selection changes so fast DPAD movement doesn't
+            // start remote searches for every focused programme.
+            delay(if(detail)150L else 250L)
             try {
-                value=thumbnailSlots.withPermit {
-                    loadCinemaThumbnail(c,p,group)
-                }
+                value=DashboardArtwork.load(c,repo,group,p,landscape,detail) ?: value
             }catch(e:CancellationException){throw e}
-            catch(_:Exception){ /* No image: keep the full cell available for the title. */ }
+            catch(_:Exception){ /* Leave the title visible if no image can be obtained. */ }
         }
     }
     return bitmap
-}
-
-private suspend fun loadCinemaThumbnail(c:Context,p:GridProgramme,g:ChannelGroup):Bitmap?{
-    val prefs=OnePreferences.sources(c)
-    val cache=prefs.getBoolean("cache",true)
-    if(!Tmdb.allowsGuideField(c,g,4))return null
-    val sources=ArtworkPriority.chosen(c,if(Tmdb.query(p)?.episode!=null)"episode" else "fanart")
-    val fallback=ArtworkPriority.fallback(c)
-    val urls=(listOf(p.image)+p.imageAlternatives).filter(String::isNotBlank).distinct()
-    val tm=TmdbSettings(c)
-    val tr=TraktSettings(c)
-    val episode=Tmdb.query(p)?.episode!=null
-    var movie:TmdbInfo?=null
-    var trakt:TraktInfo?=null
-    var tmTried=false
-    var trTried=false
-    suspend fun tmInfo():TmdbInfo?{
-        if(!tmTried){
-            tmTried=true
-            if(tm.enabled)movie=withTimeoutOrNull(10000L){Tmdb.lookup(c,p)}
-        }
-        return movie
-    }
-    suspend fun trInfo():TraktInfo?{
-        if(!trTried){
-            trTried=true
-            if(tr.enabled)trakt=withTimeoutOrNull(10000L){Trakt.lookup(c,p,movie)}
-        }
-        return trakt
-    }
-    suspend fun images(list:List<String>):Bitmap?{
-        for(url in list.filter(String::isNotBlank).distinct().take(8)){
-            val loaded=withTimeoutOrNull(8000L){
-                if(Trakt.imageUrl(url).isNotBlank())TraktArtwork.load(c,listOf(url),true)
-                else ImageStore.load(c,listOf(url),cache,landscape=true)
-            }
-            if(loaded!=null && loaded.width>loaded.height){
-                return withContext(Dispatchers.Default){
-                    val ratio=minOf(1f,256f/maxOf(loaded.width,loaded.height))
-                    if(ratio==1f)loaded else Bitmap.createScaledBitmap(loaded,
-                        (loaded.width*ratio).toInt().coerceAtLeast(1),(loaded.height*ratio).toInt().coerceAtLeast(1),true)
-                }
-            }
-        }
-        return null
-    }
-    for(source in sources){
-        val bitmap=when(source){
-            "epg"->images(urls)
-            "tmdb"->tmInfo()?.let { data->images(listOf(
-                data.still.takeIf { episode && tm.on("still") }.orEmpty(),
-                data.fanart.takeIf { tm.on("fanart") }.orEmpty())) }
-            "trakt"->trInfo()?.let { data->images(
-                data.still.takeIf { episode && tr.on("still") }.orEmpty()+
-                    data.fanart.takeIf { tr.on("fanart") }.orEmpty()) }
-            else->null
-        }
-        if(bitmap!=null)return bitmap
-    }
-    if(fallback){
-        val match=Ratings.resolve(c,p,movie,trakt)
-        images(listOf(match.fanart))?.let { return it }
-    }
-    return null
 }
