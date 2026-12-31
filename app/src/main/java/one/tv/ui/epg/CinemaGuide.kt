@@ -104,9 +104,46 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
     return info
 }
 
+internal data class CinemaHeading(val title:String,val episodeLine:String)
+
+/** Keep display metadata separate from the programme's identity and search keys. */
+internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
+    fun norm(value:String)=ProgrammeIdentity.normalize(value)
+    val categories=p.genre.split(Regex("[,;/·|]")).map(::norm).filter(String::isNotBlank).toSet()
+    val generic=setOf("serie","series","serial","pelicula","peliculas","cine","programa","programas","tv","television")
+    fun metadata(value:String):Boolean {
+        val parts=value.split(Regex("[,;/·|]")).map(::norm).filter(String::isNotBlank)
+        return parts.isEmpty() || norm(value)==norm(p.genre) || parts.all { it in categories || it in generic }
+    }
+    val identity=ProgrammeIdentity.of(p)
+    val rawIdentity=ProgrammeIdentity.parse(p.title,p.episode)
+    val movie=kind=="movie"
+    // A genuine film title may itself contain a colon or an episode number.
+    var title=if(movie)p.title.trim() else identity.title.ifBlank { p.title.trim() }
+    // Some XMLTV providers append category labels after a middle dot.
+    val segments=title.split(" · ").toMutableList()
+    while(segments.size>1 && metadata(segments.last()))segments.removeAt(segments.lastIndex)
+    title=segments.joinToString(" · ").ifBlank { p.title.trim() }
+    fun chapterText(raw:String):String {
+        val value=raw.trim()
+        if(metadata(value) || norm(value)==norm(title) || norm(value)==norm(p.title))return ""
+        val marked=ProgrammeIdentity.parse("Contenido "+value)
+        val text=(if(marked.isSeries && marked.title=="Contenido")marked.subtitle else value).trim()
+        return text.takeUnless { metadata(it) || norm(it)==norm(title) || norm(it)==norm(p.title) }.orEmpty()
+    }
+    if(movie)return CinemaHeading(title,"")
+    val subtitleIdentity=ProgrammeIdentity.parse("Contenido "+p.subtitle)
+    val season=if(identity.conflict)null else identity.season ?: subtitleIdentity.season
+    val episode=if(identity.conflict)null else identity.episode ?: subtitleIdentity.episode
+    val chapter=listOf(p.subtitle,rawIdentity.subtitle,identity.subtitle).map(::chapterText).firstOrNull(String::isNotBlank).orEmpty()
+    return CinemaHeading(title,listOfNotNull(season?.let { "Temporada $it" },episode?.let { "Episodio $it" },
+        chapter.takeIf(String::isNotBlank)).joinToString(" · "))
+}
+
 @Composable private fun CinemaInfo(info:CinemaDetail,now:Long){
     val p=info.show
     val q=Tmdb.query(p)
+    val heading=cinemaHeading(p,info.kind ?: q?.type)
     val kind=when(info.kind ?: q?.type){"movie"->"PELÍCULA";"tv","show"->"SERIE";else->""}
     val scores=p.providerScores.split('·').mapNotNull { item->
         val name=listOf("IMDb","Rotten Tomatoes","Metacritic").firstOrNull { item.trim().startsWith("$it ") }
@@ -114,9 +151,9 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
     }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceBetween){
         if(kind.isNotEmpty())CinemaText(kind,15,D.label)
-        CinemaText(listOf(p.title,p.subtitle).filter(String::isNotBlank).distinct().joinToString(" · "),D.title,Color.White,bold=true)
-        CinemaText(listOfNotNull(p.year,p.genre.replace(" / "," · "),q?.season?.let{"T$it"},q?.episode?.let{"E$it"},
-            p.episode.takeIf { q?.episode==null },D.duration((p.end-p.start)/60000))
+        CinemaText(heading.title,D.title,Color.White,bold=true)
+        if(heading.episodeLine.isNotBlank())CinemaText(heading.episodeLine,26,Color.White,lines=2)
+        CinemaText(listOfNotNull(p.year,p.genre.replace(" / "," · "),D.duration((p.end-p.start)/60000))
             .filter { it.isNotBlank() && it!="null" }.joinToString(" · "),D.meta,D.amber,bold=true)
         if(scores.isNotEmpty())Row(horizontalArrangement=Arrangement.spacedBy(12.px)){
             for((name,note) in scores)Row(Modifier.height(34.px).background(D.chip,RoundedCornerShape(6.px)).padding(horizontal=9.px),
@@ -127,7 +164,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                 CinemaText(note.replace('.',','),20,D.description)
             }
         }
-        if(p.description.isNotBlank())CinemaText(p.description,D.synopsis,D.description,lines=3)
+        if(p.description.isNotBlank())CinemaText(p.description,D.synopsis,D.description,lines=if(heading.episodeLine.isBlank())3 else 2)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.px)){
             CinemaText(D.time(p.start)+" – "+D.time(p.end),D.meta,D.amber,bold=true)
             Box(Modifier.size(D.progress.px,D.progressH.px).background(D.progressTrack)){

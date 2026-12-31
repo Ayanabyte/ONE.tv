@@ -29,6 +29,20 @@ class CinemaScreenTest {
         ui.onNodeWithText("Cuatro").assertDoesNotExist()
         for(i in 1..6)ui.onNodeWithText(i.toString()).assertIsDisplayed()
     }
+    @Test fun selectedSeriesShowsEpisodeBelowCleanTitle(){
+        val old=cinemaSample()
+        val p=old.selected!!.copy(title="The Closer T4 E7 Muerte en el trabajo",
+            subtitle="Muerte en el trabajo",episode="T4 E7",genre="Series, Policíaca")
+        val s=old.copy(rows=old.rows+(old.group!!.key to listOf(p)))
+        ui.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                CinemaScreen(s,CinemaDetail(p,emptyList(),"tv"),ChannelLogos(ui.activity)) { Box(Modifier) }
+            }
+        }
+        ui.onNodeWithText("The Closer").assertIsDisplayed()
+        ui.onNodeWithText("Temporada 4 · Episodio 7 · Muerte en el trabajo").assertIsDisplayed()
+        ui.onNodeWithText("The Closer T4 E7 Muerte en el trabajo · Muerte en el trabajo").assertDoesNotExist()
+    }
     @Test fun cardsKeepTheirWidthWhenTheNumberOfWarningsChanges(){
         val warnings=mutableStateOf(listOf(Advisory("violencia","Violencia",2)))
         ui.setContent {

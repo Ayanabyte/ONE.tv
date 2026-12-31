@@ -10,6 +10,20 @@ import one.tv.CinemaDesign as D
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class)
 class CinemaGuideTest {
+    @Test fun headingDoesNotRepeatGenreOrSeriesTitle(){
+        val p=cinemaSample().selected!!.copy(title="Los misterios de Murdoch T1",genre="Series, Policíaca",subtitle="Serie, Policíaca",episode="")
+        assertEquals(CinemaHeading("Los misterios de Murdoch","Temporada 1"),cinemaHeading(p,"tv"))
+        assertEquals(CinemaHeading("Los misterios de Murdoch",""),cinemaHeading(p.copy(title="Los misterios de Murdoch",subtitle="Los misterios de Murdoch"),"tv"))
+        assertEquals("Los misterios de Murdoch",cinemaHeading(p.copy(title="Los misterios de Murdoch · Series, Policíaca",subtitle=""),"tv").title)
+    }
+    @Test fun headingSeparatesEpisodeTitleAndNumberWithoutDuplicatingThem(){
+        val p=cinemaSample().selected!!.copy(title="The Closer T4 E7 Muerte en el trabajo",genre="Series, Policíaca",subtitle="Muerte en el trabajo",episode="T4 E7")
+        assertEquals(CinemaHeading("The Closer","Temporada 4 · Episodio 7 · Muerte en el trabajo"),cinemaHeading(p,"tv"))
+        assertEquals(CinemaHeading("The Closer","Temporada 4 · Episodio 7"),cinemaHeading(p.copy(title="The Closer",subtitle="Episodio 7"),"tv"))
+        assertEquals(CinemaHeading("The Closer","Temporada 4 · Episodio 7 · Muerte en el trabajo"),cinemaHeading(p.copy(subtitle="Series, Policíaca"),"tv"))
+        assertEquals(CinemaHeading("Origen",""),cinemaHeading(p.copy(title="Origen",genre="Cine",subtitle="Ciencia ficción",episode=""),"movie"))
+    }
+
     @Test fun gridFormatMatchesConfiguredPosterOrFanart(){
         assertFalse(cinemaGridLandscape("poster"))
         assertTrue(cinemaGridLandscape("fanart"))
