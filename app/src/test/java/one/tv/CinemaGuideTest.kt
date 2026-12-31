@@ -10,6 +10,15 @@ import one.tv.CinemaDesign as D
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[30],application=android.app.Application::class)
 class CinemaGuideTest {
+    @Test fun compositeEpgSubtitleIsNotAnEpisodeTitle(){
+        val p=cinemaSample().selected!!.copy(title="Saber y Ganar",genre="Entretenimiento, Concurso",
+            year="1997",age="TP",subtitle="Entretenimiento,Concurso | 2025 | TP | ★5.8/10",episode="")
+        assertEquals(CinemaHeading("Saber y Ganar",""),cinemaHeading(p,"tv"))
+        assertEquals(CinemaHeading("Saber y Ganar","Temporada 3 · Episodio 7"),cinemaHeading(p.copy(episode="T3 E7"),"tv"))
+        assertEquals(CinemaHeading("Saber y Ganar","Temporada 3 · Episodio 7 · El reto final"),
+            cinemaHeading(p.copy(episode="T3 E7",subtitle="El reto final | 2025 | TP | ★5.8/10"),"tv"))
+    }
+
     @Test fun headingDoesNotRepeatGenreOrSeriesTitle(){
         val p=cinemaSample().selected!!.copy(title="Los misterios de Murdoch T1",genre="Series, Policíaca",subtitle="Serie, Policíaca",episode="")
         assertEquals(CinemaHeading("Los misterios de Murdoch","Temporada 1"),cinemaHeading(p,"tv"))

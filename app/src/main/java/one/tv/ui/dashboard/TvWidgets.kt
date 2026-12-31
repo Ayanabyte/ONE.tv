@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -257,8 +258,10 @@ internal class TvWidgets(
         LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=2.dp,bottom=18.dp)){
             if(TvdbSettings(host).enabled)item(key="tvdb-credit"){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                    Box(Modifier.padding(horizontal=3.dp)){
-                        Label("Imágenes: TheTVDB.com",11,Muted)
+                    WidgetTarget(Modifier.padding(horizontal=3.dp).size(64.dp,34.dp),
+                        {openTvdbAttribution(host)}) {
+                        Image(painterResource(R.drawable.tvdb_brand_dark),"Imágenes proporcionadas por TheTVDB.com",
+                            Modifier.fillMaxSize().padding(4.dp),contentScale=ContentScale.Fit)
                     }
                 }
             }

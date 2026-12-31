@@ -29,6 +29,17 @@ class CinemaScreenTest {
         ui.onNodeWithText("Cuatro").assertDoesNotExist()
         for(i in 1..6)ui.onNodeWithText(i.toString()).assertIsDisplayed()
     }
+    @Test fun compositeSubtitleIsNotShownAsSecondMetadataRow(){
+        val old=cinemaSample()
+        val repeated="Entretenimiento,Concurso | 2025 | TP | ★5.8/10"
+        val p=old.selected!!.copy(title="Saber y Ganar",subtitle=repeated,year="1997",genre="Entretenimiento, Concurso",age="TP")
+        val s=old.copy(rows=old.rows+(old.group!!.key to listOf(p)))
+        ui.setContent { CompositionLocalProvider(LocalInspectionMode provides true) {
+            CinemaScreen(s,CinemaDetail(p,emptyList(),"tv"),ChannelLogos(ui.activity)) { Box(Modifier) }
+        } }
+        ui.onNodeWithText(repeated).assertDoesNotExist()
+        ui.onNodeWithText("1997 · Entretenimiento, Concurso",substring=true).assertIsDisplayed()
+    }
     @Test fun selectedSeriesShowsEpisodeBelowCleanTitle(){
         val old=cinemaSample()
         val p=old.selected!!.copy(title="The Closer T4 E7 Muerte en el trabajo",

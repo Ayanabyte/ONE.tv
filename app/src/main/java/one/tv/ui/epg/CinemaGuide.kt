@@ -111,9 +111,29 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
     fun norm(value:String)=ProgrammeIdentity.normalize(value)
     val categories=p.genre.split(Regex("[,;/·|]")).map(::norm).filter(String::isNotBlank).toSet()
     val generic=setOf("serie","series","serial","pelicula","peliculas","cine","programa","programas","tv","television")
-    fun metadata(value:String):Boolean {
-        val parts=value.split(Regex("[,;/·|]")).map(::norm).filter(String::isNotBlank)
+    fun category(value:String):Boolean {
+        val parts=value.split(Regex("[,;/]")).map(::norm).filter(String::isNotBlank)
         return parts.isEmpty() || norm(value)==norm(p.genre) || parts.all { it in categories || it in generic }
+    }
+    fun technical(value:String):Boolean {
+        val raw=value.trim()
+        val normalized=norm(raw)
+        return raw.matches(Regex("(?:19|20)\\d{2}")) ||
+            normalized in setOf("tp","apta","todos los publicos","sin clasificar","nr","tv g","tv pg","tv 14","tv ma") ||
+            raw.matches(Regex("(?i)(?:\\+\\s*)?(?:0|7|12|13|16|18)\\s*\\+?")) ||
+            raw.matches(Regex("(?i)(?:[★⭐]\\s*)?\\d{1,2}(?:[.,]\\d+)?\\s*/\\s*10"))
+    }
+    fun metadata(value:String):Boolean {
+        if(category(value))return true
+        // Native/XMLTV subtitles can be a composite metadata banner, not an episode:
+        // genre | production year | age classification | provider score.
+        val fields=value.split(Regex("[|·]")).filter(String::isNotBlank)
+        return fields.size>1 && fields.all { category(it) || technical(it) }
+    }
+    fun cleanChapter(value:String):String {
+        val fields=value.split('|').map(String::trim)
+        return if(fields.size>1 && fields.any(::technical))
+            fields.filterNot { category(it) || technical(it) }.joinToString(" · ") else value
     }
     val identity=ProgrammeIdentity.of(p)
     val rawIdentity=ProgrammeIdentity.parse(p.title,p.episode)
@@ -125,7 +145,7 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
     while(segments.size>1 && metadata(segments.last()))segments.removeAt(segments.lastIndex)
     title=segments.joinToString(" · ").ifBlank { p.title.trim() }
     fun chapterText(raw:String):String {
-        val value=raw.trim()
+        val value=cleanChapter(raw.trim())
         if(metadata(value) || norm(value)==norm(title) || norm(value)==norm(p.title))return ""
         val marked=ProgrammeIdentity.parse("Contenido "+value)
         val text=(if(marked.isSeries && marked.title=="Contenido")marked.subtitle else value).trim()

@@ -285,8 +285,8 @@ internal class SettingsHost(
     }
     private fun tvdbCredits(){
         page("Atribución TheTVDB",listOf(
-            Option("TheTVDB.com","https://www.thetvdb.com"){toast("https://www.thetvdb.com")},
-            Option("Información de la API","https://www.thetvdb.com/api-information"){toast("https://www.thetvdb.com/api-information")},
+            Option("TheTVDB.com",TVDB_HOME){openTvdbAttribution(host)},
+            Option("Información de la API",TVDB_API_INFO){openTvdbAttribution(host,TVDB_API_INFO)},
             Option("Volver"){backPanel()}
         ),message="Datos e imágenes proporcionados por TheTVDB.com.")
     }

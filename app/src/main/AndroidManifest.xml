@@ -12,6 +12,8 @@
         <package android:name="com.tcl.tbrowser"/>
         <package android:name="com.tcl.tv"/>
         <intent><action android:name="android.media.tv.TvInputService"/></intent>
+        <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.APP_BROWSER"/></intent>
+        <intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent>
     </queries>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:label="One.tv" android:allowBackup="false" android:usesCleartextTraffic="true"
