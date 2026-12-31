@@ -221,6 +221,19 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
                 }
                 Box(Modifier.offset(D.videoX.px,D.top.px).size(D.videoW.px,D.videoH.px).clip(RoundedCornerShape(D.radius.px))){
                     video()
+                    // No live TV session: do not expose the dashboard through the preview hole.
+                    if(s.live==null){
+                        Box(Modifier.fillMaxSize().background(Color.Black))
+                        if(OnePreferences.home(context).getBoolean("clock",true)){
+                            val date=java.time.Instant.ofEpochMilli(s.now).atZone(java.time.ZoneId.systemDefault())
+                            Column(Modifier.align(Alignment.TopEnd).padding(top=8.px,end=18.px)
+                                .width(210.px),horizontalAlignment=Alignment.End){
+                                CinemaFit(D.time(s.now),43,Modifier.fillMaxWidth(),Color.White)
+                                CinemaFit(date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")),20,
+                                    Modifier.fillMaxWidth(),D.description,false)
+                            }
+                        }
+                    }
                     Row(Modifier.padding(12.px).background(D.red,RoundedCornerShape(15.px)).padding(horizontal=10.px,vertical=4.px),
                         verticalAlignment=Alignment.CenterVertically){
                         CinemaText(if(s.live!=null)"●  EN DIRECTO" else "VISTA PREVIA",15,Color.White,bold=true)

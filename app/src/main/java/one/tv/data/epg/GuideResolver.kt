@@ -221,13 +221,26 @@ internal class GuideResolver(private val store:Catalog) {
         val fanart=landscapeOverride ?: (store.prefs.getString("epg_artwork","poster")=="fanart")
         val images=if(store.flag("images")&&store.flag("epg"))rankedChannel(list,if(fanart)4 else 2,ch) else emptyList()
         return schedule.sortedBy { it[0].toLong() }.map { row ->
-            fun enrichment(field:Int, sources:List<String>):String {
-                for(source in sources){
-                    val match=rows(source,field).singleOrNull { compatible(row,it) } ?: continue
-                    if(match[field+2].isNotBlank())return match[field+2]
+            // The schedule may come from native DVB or an artwork-only XMLTV feed.
+            // Match editorial data by programme identity and overlapping airtime, not
+            // literal title (which may contain season/episode suffixes).
+            val anchor=GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),"","","","","","","",
+                subtitle=plain(row[11]),episode=row[12])
+            val identity=ProgrammeIdentity.of(anchor)
+            val editorial=descriptions.mapNotNull { source ->
+                val options=rows(source,1).filter { candidate ->
+                    ProgrammeIdentity.compatible(identity,ProgrammeIdentity.parse(plain(candidate[2]),candidate[12],plain(candidate[11])))
                 }
-                return ""
+                ProgrammeArtworkMatch.select(anchor,options.map {
+                    // The title was already checked including the explicit subtitle above.
+                    val candidateIdentity=ProgrammeIdentity.parse(plain(it[2]),it[12],plain(it[11]))
+                    ArtworkEvent(it[0].toLong(),it[1].toLong(),candidateIdentity.title,
+                        candidateIdentity.season?.let { season -> "T$season" }.orEmpty() +
+                            candidateIdentity.episode?.let { number -> " E$number" }.orEmpty())
+                })?.let { options[it] }
             }
+            fun editorialValue(index:Int)=editorial.firstOrNull { it[index].isNotBlank() }?.get(index).orEmpty()
+            fun fill(index:Int)=row[index].ifBlank { editorialValue(index) }
             fun parseUrls(encoded:String):List<String>{
                 if(encoded.isEmpty())return emptyList()
                 return try {
@@ -246,9 +259,9 @@ internal class GuideResolver(private val store:Catalog) {
                     addAll(parseUrls(candidate[22]))
                 }
             }.filter(String::isNotBlank).distinct().take(16)
-            GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),plain(enrichment(1,descriptions)),
-                candidates.firstOrNull().orEmpty(),row[6],row[7],row[8],row[9],row[10],
-                plain(row[11]),row[12],row[13],row[14],row[15],row[16],row[17],candidates.drop(1))
+            GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),plain(editorialValue(3)),
+                candidates.firstOrNull().orEmpty(),fill(6),fill(7),row[8],row[9],row[10],
+                plain(fill(11)),fill(12),fill(13),fill(14),fill(15),fill(16),fill(17),candidates.drop(1))
         }
     }
 

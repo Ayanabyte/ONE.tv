@@ -273,6 +273,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         fullPlaybackGuide = true;
         guide.startFullGuide(bounds -> kotlin.Unit.INSTANCE);
         dashboardGuideView = guide.view();
+        // The dashboard is not part of the guide's transparent video preview.
+        for (int i = 0; i < overlay.getChildCount(); i++)
+            overlay.getChildAt(i).setVisibility(View.INVISIBLE);
         overlay.addView(dashboardGuideView, new FrameLayout.LayoutParams(-1, -1));
         dashboardGuideView.setFocusableInTouchMode(true);
         dashboardGuideView.requestFocus();
@@ -393,6 +396,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if (dashboardGuideView != null) {
             overlay.removeView(dashboardGuideView);
             dashboardGuideView = null;
+            for (int i = 0; i < overlay.getChildCount(); i++)
+                overlay.getChildAt(i).setVisibility(View.VISIBLE);
+            if (overlay.getChildCount() > 0) overlay.getChildAt(0).requestFocus();
             DashboardWorkGate.setGuideVisible(false);
             fullPlaybackGuide = false;
             return;

@@ -27,6 +27,35 @@ class AutomaticGuideRefreshTest {
         assertEquals("",show.image)
     }
 
+    @Test fun artworkOnlyPreferredDescriptionSourceFallsBackToMatchingEpisode(){
+        val db=Catalog(RuntimeEnvironment.getApplication())
+        fun xml(title:String,from:String,to:String,extra:String)=ByteArrayInputStream(
+            """<tv><channel id="c"><display-name>La 1</display-name></channel>
+            <programme channel="c" start="$from" stop="$to"><title>$title</title>$extra</programme></tv>""".toByteArray())
+        val start="20261231191500 +0100"
+        val end="20261231201500 +0100"
+        val primary=db.update(2,"","Sincroguía","",xml("La Promesa",start,end,
+            "<icon src='https://example.org/poster.jpg'/>"))
+        val secondary=db.update(2,"","Otra guía","",xml("La Promesa T1 E42","20261231191700 +0100",
+            "20261231201700 +0100","<desc>Sinopsis del episodio.</desc><category>Serie</category>"))
+        val ch=arrayOf("c","La 1","","")
+        db.prefs.edit().putString("2rank0","$primary,$secondary")
+            .putString("map/field/1/tdt/c",primary).putBoolean("filltdt",true).commit()
+        val t=Catalog.time(start)
+        val show=db.grid("tdt",ch,t,t+3600000).single()
+        assertEquals(t,show.start)
+        assertEquals("La Promesa",show.title)
+        assertEquals("Sinopsis del episodio.",show.description)
+        assertEquals("Serie",show.genre)
+        db.prefs.edit().putString("map/field/1/tdt/c","-").commit()
+        assertEquals("",db.grid("tdt",ch,t,t+3600000).single().description)
+        db.prefs.edit().putString("map/field/1/tdt/c",primary).putBoolean("filltdt",false).commit()
+        assertEquals("",db.grid("tdt",ch,t,t+3600000).single().description)
+        db.update(2,primary,"","",xml("La Promesa T1 E43",start,end,""))
+        db.prefs.edit().putBoolean("filltdt",true).commit()
+        assertEquals("",db.grid("tdt",ch,t,t+3600000).single().description)
+    }
+
     @Test fun widgetArtworkIdentitySurvivesMetadataChangesAndBoundsBitmapSize(){
         val group=ChannelGroup("1",listOf(Broadcast.Internet(one.tv.domain.models.Entry("x","",
             one.tv.domain.models.Station("1","1"),""))))
