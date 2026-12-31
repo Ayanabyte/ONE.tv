@@ -421,6 +421,14 @@ internal class FullGuide(
             }
         }
         val (tmdbInfo,traktInfo)=metadata
+        val tvdbMetadata by key(baseSelected,selectedGroup,cacheRevision){
+            produceState<TvdbMetadata?>(null){
+                if(baseSelected!=null && !isDenseGuide(currentProgrammes)){
+                    delay(450)
+                    value=TvdbArtwork.lookupMetadata(context,baseSelected)
+                }
+            }
+        }
         val match by key(baseSelected,metadata,cacheRevision){
             produceState(CatalogMatch()){
                 if(baseSelected!=null && !isDenseGuide(currentProgrammes)){
@@ -439,7 +447,7 @@ internal class FullGuide(
             }
         }
         val allowDescription=Tmdb.allowsGuideField(context,selectedGroup,1)
-        val selected=baseSelected?.let { MetadataPriority.enrich(context,it,tmdbInfo,traktInfo,allowDescription) }?.let { it.copy(providerScores=scores,age=it.age.ifBlank { match.age }) }
+        val selected=baseSelected?.let { MetadataPriority.enrich(context,it,tmdbInfo,traktInfo,allowDescription,tvdbMetadata) }?.let { it.copy(providerScores=scores,age=it.age.ifBlank { match.age }) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
         val image by key(baseSelected,selectedGroup,landscape,cacheRevision,metadata,match.poster,match.fanart){
             produceState<Artwork?>(null){
@@ -685,6 +693,8 @@ internal class FullGuide(
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Label(metadata,13,Muted)
             Score(show.score)
+            if(show.metadataTvdb)Image(androidx.compose.ui.res.painterResource(R.drawable.tvdb_brand_dark),
+                "TheTVDB.com",Modifier.size(46.dp,20.dp),contentScale=ContentScale.Fit)
         }
         if(show.providerScores.isNotBlank())Label(show.providerScores,12,Muted,false,if(full)2 else 1)
         Metadata(show,full,levels)

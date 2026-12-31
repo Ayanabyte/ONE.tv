@@ -369,6 +369,15 @@ internal class TvWidgets(
 
     @Composable private fun Live(group:ChannelGroup,show:GridProgramme?,next:GridProgramme?,now:Long,focus:FocusRequester?){
         val h=TvWidgetSettings.height(prefs,TvWidget.LIVE,158,192,232).dp
+        // Only the single live hero performs a synopsis lookup; do not enrich every card.
+        val tvdb by produceState<TvdbMetadata?>(null,group.key,show,DashboardWorkGate.guideOpen){
+            value=null
+            if(show!=null && !DashboardWorkGate.guideOpen && Tmdb.allowsGuideField(host,group,1)){
+                delay(500)
+                value=TvdbArtwork.lookupMetadata(host,show)
+            }
+        }
+        val display=show?.let { MetadataPriority.enrich(host,it,null,null,Tmdb.allowsGuideField(host,group,1),tvdb) }
         // Text is independent of the two clean 16:9 images; focus never covers the description.
         BoxWithConstraints(Modifier.fillMaxWidth()){
             val heroWidth=minOf(h*16f/9f,maxWidth*.30f)
@@ -390,7 +399,9 @@ internal class TvWidgets(
                         }
                         Label(show?.title ?: "Ver canal",20,Paper,true,2)
                         if(show!=null){
-                            if(show.description.isNotBlank())Label(show.description.replace(Regex("\\s+")," "),13,Paper,false,3)
+                            display?.description?.takeIf(String::isNotBlank)?.let { Label(it.replace(Regex("\\s+")," "),13,Paper,false,3) }
+                            if(display?.metadataTvdb==true)Image(painterResource(R.drawable.tvdb_brand_dark),"TheTVDB.com",
+                                Modifier.size(44.dp,18.dp),contentScale=ContentScale.Fit)
                             Label(times(show),12,Muted,true)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 Progress(DashboardProgrammes.progress(show,now),Modifier.weight(1f))

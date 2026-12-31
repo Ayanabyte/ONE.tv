@@ -19,7 +19,8 @@ internal data class GridProgramme(
     val credits: String = "",
     val descriptors: String = "",
     val imageAlternatives: List<String> = emptyList(),
-    val providerScores: String = ""
+    val providerScores: String = "",
+    val metadataTvdb: Boolean = false
 )
 
 internal fun Broadcast.guideStation(): Pair<String,Array<String>> = when(this){

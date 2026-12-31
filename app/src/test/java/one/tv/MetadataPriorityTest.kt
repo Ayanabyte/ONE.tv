@@ -10,6 +10,10 @@ class MetadataPriorityTest {
     @Test fun missingValueFallsThrough() {
         assertEquals("Trakt", MetadataPriority.choose(listOf("tmdb","trakt","epg"),"EPG","","Trakt"))
     }
+    @Test fun tvdbCanBeSelectedOrFallThrough() {
+        assertEquals("Capítulo TVDB",MetadataPriority.choose(listOf("tvdb","epg","tmdb","trakt"),"EPG","TMDB","Trakt","Capítulo TVDB"))
+        assertEquals("TMDB",MetadataPriority.choose(listOf("tvdb","tmdb","epg"),"EPG","TMDB",""," "))
+    }
     @Test fun allMissingReturnsEmpty() {
         assertEquals("", MetadataPriority.choose(listOf("epg","tmdb","trakt"),""," ",""))
     }

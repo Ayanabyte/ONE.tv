@@ -83,15 +83,18 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
             value=CinemaDetail(poster.copy(age=poster.age.ifBlank { local.age }),Ratings.combine(base.descriptors,local.levels,true))
             val tm=TmdbSettings(c)
             val tr=TraktSettings(c)
+            val tvdbTask=async { TvdbArtwork.lookupMetadata(c,lookup) }
             val t=if(tm.enabled)Tmdb.lookup(c,lookup) else null
             val k=if(tr.enabled)Trakt.lookup(c,lookup,t) else null
             val resolved=Ratings.resolve(c,lookup,t,k)
             val match=if(resolved.id.isBlank() && t?.imdbId.isNullOrBlank() && k?.metadata?.imdbId.isNullOrBlank())local else resolved
             Ratings.report(c,lookup,match,t,k)
             val desc=Tmdb.allowsGuideField(c,group,1)
-            val enriched=MetadataPriority.enrich(c,poster,t,k,desc)
-            val show=enriched.copy(age=enriched.age.ifBlank { match.age })
             val warnings=Ratings.combine(base.descriptors,match.levels,true)
+            val preliminary=MetadataPriority.enrich(c,poster,t,k,desc)
+            value=CinemaDetail(preliminary.copy(age=preliminary.age.ifBlank { match.age }),warnings,t?.mediaType ?: k?.mediaType)
+            val enriched=MetadataPriority.enrich(c,poster,t,k,desc,tvdbTask.await())
+            val show=enriched.copy(age=enriched.age.ifBlank { match.age })
             value=CinemaDetail(show,warnings,t?.mediaType ?: k?.mediaType)
             val id=match.id.ifBlank { t?.imdbId ?: k?.metadata?.imdbId.orEmpty() }
             if(id.isNotBlank()){
@@ -196,6 +199,8 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
                 now<p.start->"Empieza en "+D.duration((p.start-now+59999)/60000)
                 else->"Quedan "+D.duration((p.end-now+59999)/60000)
             },18,D.muted)
+            if(p.metadataTvdb)Image(androidx.compose.ui.res.painterResource(R.drawable.tvdb_brand_dark),
+                "TheTVDB.com",Modifier.size(86.px,32.px),contentScale=ContentScale.Fit)
         }
     }
 }

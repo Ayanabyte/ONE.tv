@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -218,9 +219,10 @@ internal class PlaybackGuide(
                 if(current!=null){
                     delay(350)
                     val canDescribe=Tmdb.allowsGuideField(context,group,1)
+                    val tvdbTask=async { TvdbArtwork.lookupMetadata(context,current.programme) }
                     val info=if(TmdbSettings(context).enabled)Tmdb.lookup(context,current.programme) else null
                     val extra=if(TraktSettings(context).enabled)Trakt.lookup(context,current.programme,info) else null
-                    val show=MetadataPriority.enrich(context,current.programme,info,extra,canDescribe)
+                    val show=MetadataPriority.enrich(context,current.programme,info,extra,canDescribe,tvdbTask.await())
                     val match=Ratings.resolve(context,current.programme,info,extra)
                     val images=buildList<String> {
                         for(source in ArtworkPriority.chosen(context,"episode")){
@@ -297,8 +299,10 @@ internal class PlaybackGuide(
                             }
                             Row(Modifier.weight(1f,false).padding(top=5.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 picture?.let { Image(it.asImageBitmap(),null,Modifier.width(80.dp).fillMaxHeight(),contentScale=ContentScale.Fit) }
-                                if(show.description.isNotBlank())Box(Modifier.weight(1f).verticalScroll(synopsis)){
+                                if(show.description.isNotBlank())Column(Modifier.weight(1f).verticalScroll(synopsis)){
                                     Label(show.description,14,Paper,false,Int.MAX_VALUE)
+                                    if(show.programme.metadataTvdb)Image(androidx.compose.ui.res.painterResource(R.drawable.tvdb_brand_dark),
+                                        "TheTVDB.com",Modifier.size(46.dp,20.dp),contentScale=ContentScale.Fit)
                                 }
                             }
                         }

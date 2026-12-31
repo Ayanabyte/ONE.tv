@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -15,7 +17,7 @@ import one.tv.data.cache.ImageStore
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Optional official API v4 integration for TV widgets. No scraping or bundled credentials. */
+/** Optional official API v4 integration for programme artwork and metadata. */
 internal class TvdbSettings(context:Context){
     private val key=TmdbSettings(context,"tvdb")
     private val pin=TmdbSettings(context,"tvdb_pin")
@@ -23,6 +25,8 @@ internal class TvdbSettings(context:Context){
     val hasKey get()=key.hasKey
     val hasPin get()=pin.hasKey
     val preferEpisode get()=key.on("episode_first")
+    val metadataEnabled get()=key.on("metadata")
+    fun metadata(value:Boolean){key.set("metadata",value);TvdbArtwork.clear()}
     fun credentials():Pair<String,String>?=key.credential()?.let { it to pin.credential().orEmpty() }
     fun enable(value:Boolean){key.set("enabled",value);TvdbArtwork.clear()}
     fun prefer(value:Boolean){key.set("episode_first",value);TvdbArtwork.clear()}
@@ -32,6 +36,9 @@ internal class TvdbSettings(context:Context){
     fun remove(){key.remove();pin.remove();TvdbArtwork.clear()}
 }
 
+internal data class TvdbMetadata(val description:String="",val seriesDescription:String="",
+    val episodeTitle:String="",val episodeNumber:String="",val episodeMatched:Boolean=false,val mediaType:String?=null)
+
 internal object TvdbArtwork {
     private val http=OkHttpClient.Builder().connectTimeout(4,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS)
         .callTimeout(7,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
@@ -40,9 +47,11 @@ internal object TvdbArtwork {
     @Volatile private var token:Token?=null
     @Volatile private var throttleUntil=0L
     private val cache=LruCache<String,Pair<Long,Art?>>(96)
+    private val metadataCache=LruCache<String,Pair<Long,TvdbMetadata?>>(128)
+    private val metadataSlot=Semaphore(1)
     @Volatile var revision=0L
         private set
-    @Synchronized fun clear(){token=null;throttleUntil=0L;cache.evictAll();revision++;DashboardArtwork.clear()}
+    @Synchronized fun clear(){token=null;throttleUntil=0L;cache.evictAll();metadataCache.evictAll();revision++;DashboardArtwork.clear()}
     private fun JSONObject.str(name:String)=if(isNull(name))"" else optString(name,"")
     private fun JSONArray?.objects()=this?.let { a->List(a.length()){a.optJSONObject(it)}.filterNotNull() }.orEmpty()
     private fun JSONArray?.strings()=this?.let { a->List(a.length()){a.optString(it)} }.orEmpty()
@@ -91,7 +100,7 @@ internal object TvdbArtwork {
     internal fun findTitle(q:TmdbQuery,results:List<JSONObject>,kind:String):Int?{
         val matches=results.filter { item ->
             val names=listOf(item.str("name"),item.str("title"))+item.optJSONArray("aliases").strings()+item.optJSONObject("translations").values()
-            names.any { Tmdb.normalize(ProgrammeIdentity.canonicalTitle(it,kind=="series"))==Tmdb.normalize(q.title) } &&
+            names.any { Tmdb.normalize(ProgrammeIdentity.canonicalTitle(it,kind=="series"))==Tmdb.normalize(ProgrammeIdentity.canonicalTitle(q.title,kind=="series")) } &&
                 item.str("type")==kind
         }.distinctBy { it.str("tvdb_id") }
         val yearMatches=matches.filter { q.year.isNotBlank() && it.str("year")==q.year }
@@ -100,6 +109,79 @@ internal object TvdbArtwork {
         } ?: return null
         return item.str("tvdb_id").toIntOrNull()?.takeIf { it>0 }
     }
+
+    /** Refuse an ambiguous title or numbering conflict, including an incomplete paged title search. */
+    internal fun matchingEpisode(identity:ProgrammeIdentity,response:JSONObject?):JSONObject?{
+        if(identity.conflict || identity.season==null)return null
+        if(identity.episode==null && (identity.subtitle.length<4 ||
+                response?.optJSONObject("links")?.str("next").orEmpty().isNotBlank()))return null
+        return response?.optJSONObject("data")?.optJSONArray("episodes").objects()
+            .filter { it.optInt("seasonNumber",-1)==identity.season &&
+                if(identity.episode!=null)it.optInt("number",-1)==identity.episode
+                else Tmdb.normalize(it.str("name"))==Tmdb.normalize(identity.subtitle) }
+            .singleOrNull()
+    }
+
+    private fun episodeRecord(id:Int,identity:ProgrammeIdentity,get:(String,Map<String,String>)->JSONObject):JSONObject?{
+        if(identity.season==null || identity.conflict || (identity.episode==null && identity.subtitle.isBlank()))return null
+        val params=mutableMapOf("page" to "0","season" to identity.season.toString())
+        if(identity.episode!=null)params["episodeNumber"]=identity.episode.toString()
+        val spanish=try { get("series/$id/episodes/official/spa",params) }catch(_:IOException){null}
+        matchingEpisode(identity,spanish)?.let { return it }
+        // An English response is useful only if it preserves the exact episode identity.
+        val fallback=try { get("series/$id/episodes/official",params) }catch(_:IOException){null}
+        return matchingEpisode(identity,fallback)
+    }
+
+    internal fun preferredText(spanish:String,english:String)=spanish.ifBlank { english }
+
+    suspend fun lookupMetadata(context:Context,show:GridProgramme):TvdbMetadata?=withContext(Dispatchers.IO){ metadataSlot.withPermit {
+        val settings=TvdbSettings(context)
+        if(!settings.enabled || !settings.metadataEnabled || !settings.hasKey)return@withPermit null
+        val q=Tmdb.query(show) ?: return@withPermit null
+        val identity=ProgrammeIdentity.of(show)
+        if(identity.conflict)return@withPermit null
+        val key="$q/"+identity.subtitle
+        metadataCache.get(key)?.takeIf { System.currentTimeMillis()-it.first<
+            (if(it.second==null)90000L else 30*60000L) }?.let { return@withPermit it.second }
+        val stamp=revision
+        val result=try {
+            val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9)
+            val bearer=login(settings,deadline) ?: return@withPermit null
+            fun get(path:String,params:Map<String,String> = emptyMap())=request(path,params,bearer,null,deadline)
+            fun translated(path:String,language:String):JSONObject? =
+                try { get("$path/translations/$language").optJSONObject("data") }catch(_:IOException){null}
+            fun translation(path:String):Pair<String,String>{
+                val es=translated(path,"spa")
+                val en=if(es?.str("overview").orEmpty().isBlank() || es?.str("name").orEmpty().isBlank())
+                    translated(path,"eng") else null
+                return preferredText(es?.str("name").orEmpty(),en?.str("name").orEmpty()) to
+                    preferredText(es?.str("overview").orEmpty(),en?.str("overview").orEmpty())
+            }
+            val params=mutableMapOf("query" to q.title,"limit" to "30")
+            if(q.type!=null)params["type"]=if(q.type=="movie")"movie" else "series"
+            val results=get("search",params).optJSONArray("data").objects()
+            val kinds=when(q.type){"movie"->listOf("movie");"tv"->listOf("series");else->listOf("series","movie")}
+            val match=kinds.mapNotNull { kind->findTitle(q,results,kind)?.let { kind to it } }.singleOrNull()
+            if(match==null)null else if(match.first=="movie"){
+                TvdbMetadata(description=translation("movies/${match.second}").second,mediaType="movie")
+            }else{
+                val id=match.second
+                val record=episodeRecord(id,identity,::get)
+                val chapterId=record?.optInt("id",0) ?: 0
+                val chapter=if(chapterId>0)translation("episodes/$chapterId") else "" to ""
+                val description=chapter.second.ifBlank { record?.str("overview").orEmpty() }
+                val subtitle=chapter.first.ifBlank { record?.str("name").orEmpty() }
+                val number=record?.let { "T"+it.optInt("seasonNumber")+" E"+it.optInt("number") }.orEmpty()
+                // Never pass a series overview off as a specific episode synopsis.
+                val general=if(description.isBlank())translation("series/$id").second else ""
+                TvdbMetadata(description,general,subtitle,number,record!=null,"tv")
+            }
+        }catch(e:CancellationException){throw e}catch(_:Exception){null}
+        if(stamp==revision)metadataCache.put(key,System.currentTimeMillis() to result)
+        ensureActive()
+        result
+    } }
 
     private fun fetch(settings:TvdbSettings,q:TmdbQuery,identity:ProgrammeIdentity,deadline:Long,imdbId:String,episodeOnly:Boolean):Art? {
         val bearer=login(settings,deadline) ?: return null
@@ -111,21 +193,7 @@ internal object TvdbArtwork {
         }catch(_:IOException){null}else null
         val id=byId ?: findTitle(q,get("search",mapOf("query" to q.title,"type" to kind,"limit" to "30")).optJSONArray("data").objects(),kind) ?: return null
         var still=""
-        // Only a known episode number with its season (or an exact unique translated title) is valid.
-        if(kind=="series" && identity.season!=null && !identity.conflict){
-            val params=mutableMapOf("page" to "0","season" to identity.season.toString())
-            if(identity.episode!=null)params["episodeNumber"]=identity.episode.toString()
-            if(identity.episode!=null || identity.subtitle.isNotBlank()){
-                val response=try { get("series/$id/episodes/official/spa",params) }
-                    catch(_:IOException){ if(System.nanoTime()<deadline)try { get("series/$id/episodes/official",params) }catch(_:IOException){null} else null }
-                val matching=response?.optJSONObject("data")?.optJSONArray("episodes").objects()
-                    .filter { it.optInt("seasonNumber",-1)==identity.season &&
-                        if(identity.episode!=null)it.optInt("number",-1)==identity.episode
-                        else identity.subtitle.length>=4 && Tmdb.normalize(it.str("name"))==Tmdb.normalize(identity.subtitle) }
-                if(identity.episode!=null || response?.optJSONObject("links")?.str("next").orEmpty().isBlank())
-                    still=image(matching.singleOrNull()?.str("image").orEmpty())
-            }
-        }
+        if(kind=="series")still=image(episodeRecord(id,identity,::get)?.str("image").orEmpty())
         if(episodeOnly)return Art(still=still)
         // Use the official movie/series artwork, not arbitrary chapter images.
         val path=if(kind=="movie")"movies" else "series"

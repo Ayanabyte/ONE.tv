@@ -191,7 +191,7 @@ internal class SettingsHost(
                 link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
                 link("TMDB","Metadatos e imágenes"){tmdbPage()},
                 link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
-                link("TheTVDB","Imágenes de películas, series y capítulos en TV"){tvdbPage()},
+                link("TheTVDB","Imágenes y sinopsis de películas, series y capítulos"){tvdbPage()},
                 link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()},
                 link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings activo" else "Avisos XMLTV · Importar por QR"){
                     page("Clasificaciones y niveles",listOf(
@@ -212,7 +212,7 @@ internal class SettingsHost(
                 },
                 link("Prioridad de imágenes","EPG, TMDB y Trakt.tv"){artworkPriorityPage()},
                 link("Diagnóstico de imágenes TV","Últimos programas y consultas"){artworkDiagnosticsPage()},
-                link("Prioridad de metadatos","EPG, TMDB y Trakt.tv"){metadataPriorityPage()},
+                link("Prioridad de metadatos","EPG, TMDB, Trakt y TheTVDB"){metadataPriorityPage()},
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
             else -> listOf(interactiveTv(),link("Créditos","Fuentes y atribuciones"){tmdbCredits()},Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
@@ -312,6 +312,9 @@ internal class SettingsHost(
             if(settings.hasKey)add(Option("Comprobar conexión"){
                 scope.launch { toast(if(TvdbArtwork.check(host))"Conexión TheTVDB correcta" else "No se pudo conectar: revisa la clave, PIN y red") }
             })
+            add(Option("Sinopsis y datos de episodios","Español primero; inglés si no existe traducción",checked=settings.metadataEnabled){
+                settings.metadata(!settings.metadataEnabled);refresh()
+            })
             add(Option("Preferir imagen exacta del episodio", "Antes de imágenes generales; se respeta la opción de completar imágenes", checked=settings.preferEpisode){
                 settings.prefer(!settings.preferEpisode);refresh()
             })
@@ -319,7 +322,7 @@ internal class SettingsHost(
             if(settings.hasKey)add(link("Eliminar credenciales"){
                 page("¿Eliminar credenciales de TheTVDB?",listOf(Option("Cancelar"){backPanel()},Option("Eliminar"){settings.remove();backPanel()}))
             })
-        },message="Fuente opcional para widgets de TV. Imágenes de películas, series y episodios proporcionadas por TheTVDB.com. Requiere una clave de proyecto y, según la licencia, PIN de suscriptor.")
+        },message="Fuente opcional para todos los canales de TV. Metadatos e imágenes de películas, series y episodios proporcionados por TheTVDB.com. Requiere una clave de proyecto y, según la licencia, PIN de suscriptor.")
     }
 
     private fun tmdbPage(){
