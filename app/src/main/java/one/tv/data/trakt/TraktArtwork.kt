@@ -77,11 +77,11 @@ internal object TraktArtwork {
 }
 
 internal object ArtworkPriority {
-    val sources=listOf("epg","tmdb","trakt")
-    fun label(key:String)=when(key){"epg"->"EPG / Sincroguía";"tmdb"->"TMDB";else->"Trakt.tv"}
+    val sources=listOf("epg","tmdb","trakt","tvdb","local")
+    fun label(key:String)=when(key){"epg"->"EPG / Sincroguía";"tmdb"->"TMDB";"tvdb"->"TheTVDB";"local"->"OneTV-Ratings (IMDb)";else->"Trakt.tv"}
     private fun prefs(context:Context)=context.getSharedPreferences("artwork_priority",Context.MODE_PRIVATE)
     internal fun normalize(raw:String)= (raw.split(',').filter { it in sources }+sources).distinct()
-    fun order(context:Context,kind:String)=normalize(prefs(context).getString(kind,"").orEmpty()).let { if(kind=="logo")it.filterNot { source -> source=="epg" } else it }
+    fun order(context:Context,kind:String)=normalize(prefs(context).getString(kind,"").orEmpty()).let { if(kind=="logo")it.filterNot { source -> source in setOf("epg","local") } else it }
     fun chosen(context:Context,kind:String):List<String> = order(context,kind).let {
         if(prefs(context).getBoolean("fallback",true))it else it.take(1)
     }

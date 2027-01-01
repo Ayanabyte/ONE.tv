@@ -26,6 +26,21 @@ class TvdbMetadataTest {
         assertEquals(12,TvdbArtwork.matchingEpisode(ProgrammeIdentity.parse("Big Bang","T8","Segundo capítulo"),response)?.optInt("id"))
         assertNull(TvdbArtwork.matchingEpisode(ProgrammeIdentity.parse("Big Bang","T8","Capítulo desconocido"),response))
     }
+    @Test fun tvdbIsSelectableForArtworkAndMetadata(){
+        val c=RuntimeEnvironment.getApplication()
+        TvdbSettings(c).enable(true)
+        for(field in MetadataPriority.fields.keys)assertTrue("Missing TVDB for "+field,"tvdb" in MetadataPriority.order(c,field))
+        for(kind in listOf("poster","fanart","episode","logo"))assertTrue("Missing TVDB for "+kind,"tvdb" in ArtworkPriority.order(c,kind))
+        c.getSharedPreferences("metadata_priority",0).edit().putString("title","tvdb,epg").commit()
+        val p=GridProgramme(0,60000,"Big Bang","","","","","","","",genre="Serie")
+        val enriched=MetadataPriority.enrich(c,p,null,null,true,TvdbMetadata(title="The Big Bang Theory",mediaType="tv"))
+        assertEquals("The Big Bang Theory",enriched.title)
+        assertTrue(enriched.metadataTvdb)
+    }
+    @Test fun readsOnlyUnambiguousImdbIds(){
+        assertEquals("tt1234567",TvdbArtwork.imdbId(JSONObject("""{"remoteIds":[{"id":"123"},{"id":"tt1234567"}]}""")))
+        assertEquals("",TvdbArtwork.imdbId(JSONObject("""{"remoteIds":[{"id":"tt1234567"},{"id":"tt7654321"}]}""")))
+    }
     @Test fun spanishThenEnglish(){
         assertEquals("Español",TvdbArtwork.preferredText("Español","English"))
         assertEquals("English",TvdbArtwork.preferredText("","English"))

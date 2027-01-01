@@ -134,8 +134,8 @@ internal object DashboardArtwork {
                 // or the full guide's separate thumbnail switch is turned off.
                 val result=lookup ?: repo.programmeArtwork(group,show,landscape).also { lookup=it }
                 result.diagnostics.forEach { log(it) }
-                val attached=if(landscape)(listOf(show.image)+show.imageAlternatives).filter(String::isNotBlank)
-                    .map { GuideArtworkCandidate(it,"EPG de la programación") } else emptyList()
+                val attached=(listOf(show.image)+show.imageAlternatives).filter(String::isNotBlank)
+                    .map { GuideArtworkCandidate(it,"EPG de la programación") }
                 val candidates=(result.candidates+attached).distinctBy { it.url }
                 if(candidates.isEmpty())log("EPG: sin candidatos")
                 tryUrls(candidates,7500L)
@@ -165,7 +165,7 @@ internal object DashboardArtwork {
                 return image
             }
             suspend fun local():Bitmap? {
-                if(!fallback || !Ratings.installed(app))return null
+                if(!Ratings.installed(app))return null
                 val match=localMatch ?: Ratings.resolve(app,resolved,tmdb,trakt).also { localMatch=it }
                 val url=if(landscape)match.fanart else match.poster
                 if(url.isBlank()){log("Base local: sin imagen");return null}
@@ -174,7 +174,7 @@ internal object DashboardArtwork {
             suspend fun fromTvdb(episodeOnly:Boolean):Bitmap? {
                 if(!tvdb.enabled){log("TheTVDB desactivado o sin configurar");return null}
                 val kind=Tmdb.query(resolved)?.type
-                if(kind !in listOf("movie","tv"))return null
+                if(Tmdb.query(resolved)==null)return null
                 val imdb=if(kind=="movie"){
                     val direct=listOfNotNull(tmdb?.imdbId,trakt?.metadata?.imdbId).filter(String::isNotBlank).distinct().singleOrNull()
                     direct ?: if(Ratings.installed(app))withTimeoutOrNull(1400L){
@@ -197,21 +197,28 @@ internal object DashboardArtwork {
                 catch(e:Exception){log("$source: "+e.javaClass.simpleName);null}
             }
             suspend fun search():Bitmap? {
-                if(fallback && landscape && tvdb.enabled && tvdb.preferEpisode && (episode || resolvedIdentity.subtitle.isNotBlank())){
-                    attempt("TheTVDB episodio",10500L){fromTvdb(true)}?.let { return it }
-                }
                 for(source in order){
                     val image=when(source){
                         "epg"->attempt(source,9000L){epg()}
                         "tmdb"->attempt(source,11000L){fromTmdb()}
                         "trakt"->attempt(source,11000L){fromTrakt()}
+                        "tvdb"->attempt(source,12500L){fromTvdb(episode && landscape && tvdb.preferEpisode)}
+                        "local"->attempt(source,5000L){local()}
                         else->null
                     }
                     if(image!=null)return image
                 }
-                if(fallback && tvdb.enabled)attempt("TheTVDB",12500L){fromTvdb(false)}?.let { return it }
-                else if(fallback)log("TheTVDB desactivado o sin configurar")
-                return attempt("Base local",5000L){local()}
+                // A missing exact episode picture may use general fanart in its own configured order.
+                if(fallback && episode && landscape){
+                    for(source in ArtworkPriority.chosen(app,"fanart")){
+                        val image=when(source){
+                            "tvdb"->attempt(source,12500L){fromTvdb(false)}
+                            else->null // Already tried EPG, TMDB, Trakt and local above.
+                        }
+                        if(image!=null)return image
+                    }
+                }
+                return null
             }
             val bitmap=search()?.let { thumbnail(it,landscape) }
             if(bitmap==null)log("Sin imagen válida (o tiempo de búsqueda agotado)")

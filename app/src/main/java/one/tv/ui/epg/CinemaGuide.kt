@@ -62,41 +62,45 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
     val base=s.selected
     val group=s.group
     val info by produceState<CinemaDetail?>(null,base,group,s.revision){
-        delay(150)
         if(base==null || group==null){value=null;return@produceState}
         val initial=base.copy(image="",imageAlternatives=emptyList())
         value=CinemaDetail(initial,Ratings.combine(base.descriptors,emptyList(),true))
+        delay(150)
         try {
-            val posters=repo.readGuide {
+            val posters=try { repo.readGuide {
                 group.broadcasts.firstNotNullOfOrNull {
                     val (list,ch)=it.guideStation()
                     guideResolver().grid(list,ch,base.start,base.end,false)
                         .firstOrNull { it.start==base.start && it.title==base.title }
                 }
-            }
+            } }catch(e:CancellationException){throw e}catch(_:Exception){null}
             val urls=posters?.let { listOf(it.image)+it.imageAlternatives }.orEmpty().filter(String::isNotBlank)
-            val poster=initial.copy(image=urls.firstOrNull().orEmpty(),imageAlternatives=urls.drop(1))
-            val lookup=base.copy(year=base.year.ifBlank { posters?.year.orEmpty() },
+            val poster=initial.copy(image=urls.firstOrNull().orEmpty(),imageAlternatives=urls.drop(1),
+                description=base.description.ifBlank { posters?.description.orEmpty() },
+                descriptors=base.descriptors.ifBlank { posters?.descriptors.orEmpty() },year=base.year.ifBlank { posters?.year.orEmpty() })
+            val lookup=poster.copy(
                 image=poster.image, imageAlternatives=(urls.drop(1)+listOf(base.image)+base.imageAlternatives).filter(String::isNotBlank).distinct())
             val local=Ratings.resolve(c,lookup,null,null)
             Ratings.report(c,lookup,local,null,null)
-            value=CinemaDetail(poster.copy(age=poster.age.ifBlank { local.age }),Ratings.combine(base.descriptors,local.levels,true))
+            value=CinemaDetail(poster.copy(age=poster.age.ifBlank { local.age }),Ratings.combine(poster.descriptors,local.levels,true))
             val tm=TmdbSettings(c)
             val tr=TraktSettings(c)
             val tvdbTask=async { TvdbArtwork.lookupMetadata(c,lookup) }
             val t=if(tm.enabled)Tmdb.lookup(c,lookup) else null
             val k=if(tr.enabled)Trakt.lookup(c,lookup,t) else null
             val resolved=Ratings.resolve(c,lookup,t,k)
-            val match=if(resolved.id.isBlank() && t?.imdbId.isNullOrBlank() && k?.metadata?.imdbId.isNullOrBlank())local else resolved
+            val match=if(resolved.levels.isEmpty() && local.levels.isNotEmpty() || resolved.id.isBlank() && t?.imdbId.isNullOrBlank() && k?.metadata?.imdbId.isNullOrBlank())local else resolved
             Ratings.report(c,lookup,match,t,k)
             val desc=Tmdb.allowsGuideField(c,group,1)
-            val warnings=Ratings.combine(base.descriptors,match.levels,true)
-            val preliminary=MetadataPriority.enrich(c,poster,t,k,desc)
+            val warnings=Ratings.combine(poster.descriptors,match.levels,true)
+            val preliminary=MetadataPriority.enrich(c,poster,t,k,desc,local=match)
             value=CinemaDetail(preliminary.copy(age=preliminary.age.ifBlank { match.age }),warnings,t?.mediaType ?: k?.mediaType)
-            val enriched=MetadataPriority.enrich(c,poster,t,k,desc,tvdbTask.await())
-            val show=enriched.copy(age=enriched.age.ifBlank { match.age })
-            value=CinemaDetail(show,warnings,t?.mediaType ?: k?.mediaType)
-            val id=match.id.ifBlank { t?.imdbId ?: k?.metadata?.imdbId.orEmpty() }
+            val tvdb=tvdbTask.await()
+            val tvdbMatch=if(tvdb?.imdbId.isNullOrBlank())match else Ratings.resolve(c,lookup,t,k,tvdb).let { if(it.id.isBlank() || it.levels.isEmpty() && match.levels.isNotEmpty())match else it }
+            val enriched=MetadataPriority.enrich(c,poster,t,k,desc,tvdb,tvdbMatch)
+            val show=enriched.copy(age=enriched.age.ifBlank { tvdbMatch.age })
+            value=CinemaDetail(show,Ratings.combine(poster.descriptors,tvdbMatch.levels,true),t?.mediaType ?: k?.mediaType ?: tvdb?.mediaType)
+            val id=tvdbMatch.id.ifBlank { t?.imdbId ?: k?.metadata?.imdbId.orEmpty() }
             if(id.isNotBlank()){
                 val scores=OnlineRatings.fetch(c,id)
                 if(scores.isNotBlank())value=value?.copy(show=show.copy(providerScores=scores))

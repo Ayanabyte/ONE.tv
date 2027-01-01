@@ -24,9 +24,9 @@ internal object Ratings {
     )
     private val aliases=mapOf(
         "violencia" to "violencia", "violence" to "violencia", "drogas" to "drogas",
-        "drogasysustanciastoxicas" to "drogas", "drugs" to "drogas", "sexo" to "sexo",
+        "drogasysustanciastoxicas" to "drogas", "sustanciastoxicas" to "drogas", "sustancias" to "drogas", "drugs" to "drogas", "sexo" to "sexo",
         "sex" to "sexo", "lenguaje" to "lenguaje", "profanity" to "lenguaje",
-        "miedo" to "miedo", "miedooangustia" to "miedo", "fear" to "miedo",
+        "miedo" to "miedo", "angustia" to "miedo", "miedooangustia" to "miedo", "fear" to "miedo",
         "desnudez" to "desnudez", "nudity" to "desnudez", "alcohol" to "alcohol",
         "tabaco" to "tabaco", "smoking" to "tabaco", "apuestas" to "apuestas",
         "gambling" to "apuestas", "compras" to "compras", "discriminacion" to "discriminacion",
@@ -153,10 +153,10 @@ internal object Ratings {
     }
 
     suspend fun lookup(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):List<Advisory> = resolve(c,show,tmdb,trakt).levels
-    suspend fun resolve(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?):CatalogMatch = withContext(Dispatchers.IO){
+    suspend fun resolve(c:Context,show:GridProgramme,tmdb:TmdbInfo?,trakt:TraktInfo?,tvdb:TvdbMetadata?=null):CatalogMatch = withContext(Dispatchers.IO){
         val q=Tmdb.query(show) ?: return@withContext CatalogMatch()
-        if(q.episode==null && show.episode.isNotBlank())return@withContext CatalogMatch()
-        val ids=listOfNotNull(tmdb?.imdbId,trakt?.metadata?.imdbId).filter { it.matches(Regex("tt[0-9]+")) }.distinct()
+        if(q.episode==null && show.episode.isNotBlank() && tvdb?.episodeMatched!=true)return@withContext CatalogMatch()
+        val ids=listOfNotNull(tmdb?.imdbId,trakt?.metadata?.imdbId,tvdb?.imdbId?.takeIf { q.episode==null || tvdb?.episodeMatched==true }).filter { it.matches(Regex("tt[0-9]+")) }.distinct()
         if(ids.size>1 || (q.episode!=null && ids.isEmpty()))return@withContext CatalogMatch()
         val fallback=CatalogMatch(id=ids.singleOrNull().orEmpty())
         if(!installed(c))return@withContext fallback.copy(reason="Base sin instalar")

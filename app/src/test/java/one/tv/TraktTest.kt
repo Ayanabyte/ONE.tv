@@ -30,7 +30,7 @@ class TraktTest {
         assertTrue(Trakt.images(data,"poster").isEmpty())
     }
     @Test fun fillsPriorityWithoutDuplicates(){
-        assertEquals(listOf("trakt","epg","tmdb"),ArtworkPriority.normalize("trakt,epg,trakt,unknown"))
-        assertEquals(listOf("epg","tmdb","trakt"),ArtworkPriority.normalize(""))
+        assertEquals(listOf("trakt","epg","tmdb","tvdb","local"),ArtworkPriority.normalize("trakt,epg,trakt,unknown"))
+        assertEquals(listOf("epg","tmdb","trakt","tvdb","local"),ArtworkPriority.normalize(""))
     }
 }

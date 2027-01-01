@@ -215,7 +215,7 @@ internal class SettingsHost(
                 },
                 link("Imágenes de contenidos","Póster, fanart, episodios y logos"){
                     page("Imágenes de contenidos",listOf(
-                        link("Prioridad de imágenes"){artworkPriorityPage()},
+                        link("Prioridad de imágenes","EPG, TMDB, Trakt, TheTVDB y base local"){artworkPriorityPage()},
                         link("Diagnóstico de imágenes TV"){artworkDiagnosticsPage()}
                     ))
                 },

@@ -259,7 +259,7 @@ internal class GuideResolver(private val store:Catalog) {
                     addAll(parseUrls(candidate[22]))
                 }
             }.filter(String::isNotBlank).distinct().take(16)
-            GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),plain(editorialValue(3)),
+            GridProgramme(row[0].toLong(),row[1].toLong(),plain(row[2]),plain(editorialValue(3).ifBlank { if(store.prefs.getString("map/field/1/$list/${ch[0]}","")=="-")"" else row[3] }),
                 candidates.firstOrNull().orEmpty(),fill(6),fill(7),row[8],row[9],row[10],
                 plain(fill(11)),fill(12),fill(13),fill(14),fill(15),fill(16),fill(17),candidates.drop(1))
         }
@@ -294,11 +294,12 @@ internal class GuideResolver(private val store:Catalog) {
         val editorial=(ranked.map { it to 0 }+rankedChannel(list,1,ch).map { it to 1 }).distinct()
             .map { (source,field)-> rows(source,field).let { entries -> entries to entries.map { ArtworkEvent(it.start,it.end,it.title,it.episode) } } }
         return schedule.sortedBy { it.start }.map { row ->
-            if(row.genre.isNotBlank() && (row.episode.isNotBlank() || !DashboardProgrammes.genre(row,"serie","series")))return@map row
+            if(row.description.isNotBlank() && row.genre.isNotBlank() && (row.episode.isNotBlank() || !DashboardProgrammes.genre(row,"serie","series")))return@map row
             val matches=editorial.mapNotNull { (entries,events) ->
                 ProgrammeArtworkMatch.select(row,events)?.let { entries[it] }
             }
             row.copy(
+                description=row.description.ifBlank { matches.firstOrNull { it.description.isNotBlank() }?.description.orEmpty() },
                 genre=row.genre.ifBlank { matches.firstOrNull { it.genre.isNotBlank() }?.genre.orEmpty() },
                 episode=row.episode.ifBlank { matches.firstOrNull { it.episode.isNotBlank() }?.episode.orEmpty() },
                 subtitle=row.subtitle.ifBlank { matches.firstOrNull { it.subtitle.isNotBlank() }?.subtitle.orEmpty() },

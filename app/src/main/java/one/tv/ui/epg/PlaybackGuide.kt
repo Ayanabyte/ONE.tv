@@ -219,30 +219,25 @@ internal class PlaybackGuide(
                 if(current!=null){
                     delay(350)
                     val canDescribe=Tmdb.allowsGuideField(context,group,1)
+                    val local=Ratings.resolve(context,current.programme,null,null)
+                    value=current.copy(levels=local.levels,programme=current.programme.copy(age=current.programme.age.ifBlank { local.age }))
                     val tvdbTask=async { TvdbArtwork.lookupMetadata(context,current.programme) }
                     val info=if(TmdbSettings(context).enabled)Tmdb.lookup(context,current.programme) else null
                     val extra=if(TraktSettings(context).enabled)Trakt.lookup(context,current.programme,info) else null
-                    val show=MetadataPriority.enrich(context,current.programme,info,extra,canDescribe,tvdbTask.await())
-                    val match=Ratings.resolve(context,current.programme,info,extra)
-                    val images=buildList<String> {
-                        for(source in ArtworkPriority.chosen(context,"episode")){
-                            when(source){
-                                "epg"->addAll(listOf(show.image)+show.imageAlternatives)
-                                "tmdb"->if(Tmdb.allowsGuideField(context,group,2) && TmdbSettings(context).on("still"))add(info?.still.orEmpty())
-                                "trakt"->if(Tmdb.allowsGuideField(context,group,2) && TraktSettings(context).on("still"))addAll(extra?.still.orEmpty())
-                            }
-                        }
-                    }.filter(String::isNotBlank).distinct()
-                    val p=show.copy(image=images.firstOrNull().orEmpty(),imageAlternatives=images.drop(1),age=show.age.ifBlank { match.age })
-                    value=current.copy(title=listOf(p.title,p.subtitle).filter(String::isNotBlank).distinct().joinToString(" · "),description=p.description,programme=p,levels=match.levels)
+                    val matched=Ratings.resolve(context,current.programme,info,extra)
+                    val match=if(matched.levels.isNotEmpty() || local.id.isBlank())matched else local
+                    val early=MetadataPriority.enrich(context,current.programme,info,extra,canDescribe,local=match)
+                    value=current.copy(description=early.description,programme=early,levels=match.levels)
+                    val tvdb=tvdbTask.await()
+                    val finalMatch=if(tvdb?.imdbId.isNullOrBlank())match else Ratings.resolve(context,current.programme,info,extra,tvdb).let { if(it.levels.isEmpty() && match.levels.isNotEmpty())match else it }
+                    val p=MetadataPriority.enrich(context,current.programme,info,extra,canDescribe,tvdb,finalMatch)
+                    value=current.copy(title=listOf(p.title,p.subtitle).filter(String::isNotBlank).distinct().joinToString(" · "),description=p.description,programme=p,levels=finalMatch.levels)
                 }
             }
         }
-        val picture by key(enriched?.programme?.image,enriched?.programme?.imageAlternatives){
+        val picture by key(group,current?.programme){
             produceState<android.graphics.Bitmap?>(null){
-                enriched?.programme?.let { p ->
-                    value=ImageStore.load(context,listOf(p.image)+p.imageAlternatives,true)
-                }
+                if(group!=null && current!=null) value=DashboardArtwork.load(context,repository,group,current.programme,false,detail=true)
             }
         }
         val synopsis=key(channel,schedule?.current?.start){ rememberScrollState() }

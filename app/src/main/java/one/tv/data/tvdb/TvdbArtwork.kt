@@ -37,13 +37,14 @@ internal class TvdbSettings(context:Context){
 }
 
 internal data class TvdbMetadata(val description:String="",val seriesDescription:String="",
-    val episodeTitle:String="",val episodeNumber:String="",val episodeMatched:Boolean=false,val mediaType:String?=null)
+    val episodeTitle:String="",val episodeNumber:String="",val episodeMatched:Boolean=false,val mediaType:String?=null,
+    val title:String="",val genre:String="",val year:String="",val country:String="",val credits:String="",val age:String="",val imdbId:String="")
 
 internal object TvdbArtwork {
     private val http=OkHttpClient.Builder().connectTimeout(4,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS)
         .callTimeout(7,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private data class Token(val value:String,val at:Long)
-    private data class Art(val still:String="",val fanarts:List<String> = emptyList(),val posters:List<String> = emptyList())
+    private data class Art(val still:String="",val fanarts:List<String> = emptyList(),val posters:List<String> = emptyList(),val logos:List<String> = emptyList())
     @Volatile private var token:Token?=null
     @Volatile private var throttleUntil=0L
     private val cache=LruCache<String,Pair<Long,Art?>>(96)
@@ -135,6 +136,26 @@ internal object TvdbArtwork {
 
     internal fun preferredText(spanish:String,english:String)=spanish.ifBlank { english }
 
+    internal fun imdbId(detail:JSONObject?):String = detail?.optJSONArray("remoteIds").objects()
+        .map { it.str("id") }.filter { it.matches(Regex("tt[0-9]+")) }.distinct().singleOrNull().orEmpty()
+
+    private fun metadataFields(detail:JSONObject?,name:String,year:String):TvdbMetadata {
+        val people=detail?.optJSONArray("characters").objects()
+        fun names(role:String)=people.filter { it.str("peopleType").equals(role,true) }
+            .map { it.str("personName") }.filter(String::isNotBlank).distinct().take(6).joinToString(", ")
+        val director=names("Director")
+        val cast=names("Actor")
+        val age=detail?.optJSONArray("contentRatings").objects().filter { it.str("country").lowercase() in setOf("esp","es") }
+            .map { it.str("name").trim().removePrefix("+").removeSuffix("+") }
+            .filter { it in setOf("0","7","12","16","18","TP") }.distinct().singleOrNull().orEmpty()
+        return TvdbMetadata(title=name.ifBlank { detail?.str("name").orEmpty() },
+            genre=detail?.optJSONArray("genres").objects().map { it.str("name") }.filter(String::isNotBlank).distinct().joinToString(", "),
+            year=detail?.str("year").orEmpty().ifBlank { year }.takeIf { it.matches(Regex("[0-9]{4}")) }.orEmpty(),
+            country=detail?.str("originalCountry").orEmpty(),
+            credits=listOfNotNull(director.takeIf(String::isNotBlank)?.let { "Dirección: "+it },
+                cast.takeIf(String::isNotBlank)?.let { "Reparto: "+it }).joinToString(" · "),age=age,imdbId=imdbId(detail))
+    }
+
     suspend fun lookupMetadata(context:Context,show:GridProgramme):TvdbMetadata?=withContext(Dispatchers.IO){ metadataSlot.withPermit {
         val settings=TvdbSettings(context)
         if(!settings.enabled || !settings.metadataEnabled || !settings.hasKey)return@withPermit null
@@ -164,7 +185,9 @@ internal object TvdbArtwork {
             val kinds=when(q.type){"movie"->listOf("movie");"tv"->listOf("series");else->listOf("series","movie")}
             val match=kinds.mapNotNull { kind->findTitle(q,results,kind)?.let { kind to it } }.singleOrNull()
             if(match==null)null else if(match.first=="movie"){
-                TvdbMetadata(description=translation("movies/${match.second}").second,mediaType="movie")
+                val translated=translation("movies/${match.second}")
+                val detail=try { get("movies/${match.second}/extended").optJSONObject("data") }catch(_:IOException){null}
+                metadataFields(detail,translated.first,q.year).copy(description=translated.second.ifBlank { detail?.str("overview").orEmpty() },mediaType="movie")
             }else{
                 val id=match.second
                 val record=episodeRecord(id,identity,::get)
@@ -174,8 +197,14 @@ internal object TvdbArtwork {
                 val subtitle=chapter.first.ifBlank { record?.str("name").orEmpty() }
                 val number=record?.let { "T"+it.optInt("seasonNumber")+" E"+it.optInt("number") }.orEmpty()
                 // Never pass a series overview off as a specific episode synopsis.
-                val general=if(description.isBlank())translation("series/$id").second else ""
-                TvdbMetadata(description,general,subtitle,number,record!=null,"tv")
+                val series=translation("series/$id")
+                val detail=try { get("series/$id/extended").optJSONObject("data") }catch(_:IOException){null}
+                val chapterDetails=if(chapterId>0)try { get("episodes/$chapterId/extended").optJSONObject("data") }catch(_:IOException){null} else null
+                val fields=metadataFields(detail,series.first,q.year)
+                fields.copy(description=description,seriesDescription=series.second.ifBlank { detail?.str("overview").orEmpty() },
+                    episodeTitle=subtitle,episodeNumber=number,episodeMatched=record!=null,mediaType="tv",
+                    // Never use a series IMDb ID for an individual chapter.
+                    imdbId=if(record!=null)imdbId(chapterDetails) else if(identity.hasEpisode)"" else fields.imdbId)
             }
         }catch(e:CancellationException){throw e}catch(_:Exception){null}
         if(stamp==revision)metadataCache.put(key,System.currentTimeMillis() to result)
@@ -183,15 +212,19 @@ internal object TvdbArtwork {
         result
     } }
 
-    private fun fetch(settings:TvdbSettings,q:TmdbQuery,identity:ProgrammeIdentity,deadline:Long,imdbId:String,episodeOnly:Boolean):Art? {
+    private fun fetch(settings:TvdbSettings,q:TmdbQuery,identity:ProgrammeIdentity,deadline:Long,imdbId:String,episodeOnly:Boolean,logo:Boolean):Art? {
         val bearer=login(settings,deadline) ?: return null
         fun get(path:String,params:Map<String,String> = emptyMap())=request(path,params,bearer,null,deadline)
-        val kind=if(q.type=="movie")"movie" else "series"
+        val inferred=if(q.type==null){
+            val results=get("search",mapOf("query" to q.title,"limit" to "30")).optJSONArray("data").objects()
+            listOf("series","movie").mapNotNull { kind->findTitle(q,results,kind)?.let { kind to it } }.singleOrNull() ?: return null
+        }else null
+        val kind=inferred?.first ?: if(q.type=="movie")"movie" else "series"
         // IMDb ID can come from the previously matched poster/metadata or the local catalogue.
         val byId=if(imdbId.matches(Regex("tt[0-9]+")) && kind=="movie")try{
             get("search/remoteid/$imdbId").optJSONArray("data").objects().mapNotNull { it.optJSONObject("movie")?.optInt("id")?.takeIf { id->id>0 } }.distinct().singleOrNull()
         }catch(_:IOException){null}else null
-        val id=byId ?: findTitle(q,get("search",mapOf("query" to q.title,"type" to kind,"limit" to "30")).optJSONArray("data").objects(),kind) ?: return null
+        val id=inferred?.second ?: byId ?: findTitle(q,get("search",mapOf("query" to q.title,"type" to kind,"limit" to "30")).optJSONArray("data").objects(),kind) ?: return null
         var still=""
         if(kind=="series")still=image(episodeRecord(id,identity,::get)?.str("image").orEmpty())
         if(episodeOnly)return Art(still=still)
@@ -209,27 +242,35 @@ internal object TvdbArtwork {
             val w=a.optInt("width");val h=a.optInt("height"); a.optInt("type")==(if(kind=="movie")14 else 2) || w>0 && h.toFloat()/w in 1.25f..2.0f
         }.map { image(it.str("image")) }
         val posters=(listOf(image(detail?.str("image").orEmpty()))+portrait).filter(String::isNotBlank).distinct().take(3)
-        return Art(still,wide,posters)
+        val logoTypes=if(logo)try { get("artwork/types").optJSONArray("data").objects().filter { Tmdb.normalize(it.str("name")).replace(" ","")=="clearlogo" }.map { it.optInt("id") }.toSet() }catch(_:IOException){emptySet<Int>()} else emptySet()
+        val logos=art.filter { it.optInt("type") in logoTypes }.map { image(it.str("image")) }.filter(String::isNotBlank).distinct().take(3)
+        return Art(still,wide,posters,logos)
     }
 
-    suspend fun load(context:Context,show:GridProgramme,landscape:Boolean,episodeOnly:Boolean=false,imdbId:String=""):Bitmap?=withContext(Dispatchers.IO){
+    suspend fun urls(context:Context,show:GridProgramme,landscape:Boolean,episodeOnly:Boolean=false,imdbId:String="",logo:Boolean=false):List<String> = withContext(Dispatchers.IO){
         val settings=TvdbSettings(context)
-        if(!settings.enabled || !settings.hasKey)return@withContext null
-        val q=Tmdb.query(show)?.takeIf { it.type in listOf("tv","movie") } ?: return@withContext null
+        if(!settings.enabled || !settings.hasKey)return@withContext emptyList()
+        val original=Tmdb.query(show) ?: return@withContext emptyList()
+        val q=original
         val identity=ProgrammeIdentity.of(show)
-        if(episodeOnly && (q.type!="tv" || (!identity.hasEpisode && (identity.season==null || identity.subtitle.isBlank()))))return@withContext null
-        val key="$q/"+identity.subtitle+"/$imdbId/$episodeOnly"
+        if(episodeOnly && (q.type!="tv" || (!identity.hasEpisode && (identity.season==null || identity.subtitle.isBlank()))))return@withContext emptyList()
+        val key="$q/"+identity.subtitle+"/$imdbId/$episodeOnly/$logo"
         val cached=cache.get(key)?.takeIf { System.currentTimeMillis()-it.first < (if(it.second==null)90000L else 30*60000L) }
         val data=if(cached!=null)cached.second else try {
-                fetch(settings,q,identity,System.nanoTime()+TimeUnit.SECONDS.toNanos(7),imdbId,episodeOnly).also { cache.put(key,System.currentTimeMillis() to it) }
+                fetch(settings,q,identity,System.nanoTime()+TimeUnit.SECONDS.toNanos(7),imdbId,episodeOnly,logo).also { cache.put(key,System.currentTimeMillis() to it) }
             }catch(e:CancellationException){throw e}catch(_:Exception){null}
-        if(data==null)return@withContext null
-        val urls=if(landscape)listOf(data.still)+(if(episodeOnly)emptyList() else data.fanarts) else data.posters
+        if(data==null)return@withContext emptyList()
+        val urls=if(logo)data.logos else if(landscape) { if(episodeOnly)listOf(data.still) else data.fanarts+listOf(data.still) } else data.posters
+        urls.filter(String::isNotBlank).distinct()
+    }
+
+    suspend fun load(context:Context,show:GridProgramme,landscape:Boolean,episodeOnly:Boolean=false,imdbId:String="",logo:Boolean=false):Bitmap?=withContext(Dispatchers.IO){
+        val urls=urls(context,show,landscape,episodeOnly,imdbId,logo)
         val useCache=one.tv.system.preferences.OnePreferences.sources(context).getBoolean("cache",true)
         withTimeoutOrNull(5000L){
             for(url in urls.filter(String::isNotBlank).distinct().take(3)){
                 ensureActive()
-                val bitmap=withTimeoutOrNull(3000L){ImageStore.load(context,listOf(url),useCache,landscape=landscape)}
+                val bitmap=withTimeoutOrNull(3000L){ImageStore.load(context,listOf(url),useCache,landscape=if(logo)null else landscape)}
                 if(bitmap!=null)return@withTimeoutOrNull bitmap
             }
             null

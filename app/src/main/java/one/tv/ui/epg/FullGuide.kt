@@ -429,14 +429,20 @@ internal class FullGuide(
                 }
             }
         }
-        val match by key(baseSelected,metadata,cacheRevision){
+        val localMatch by key(baseSelected,cacheRevision){
+            produceState(CatalogMatch()){
+                if(baseSelected!=null) value=Ratings.resolve(context,baseSelected,null,null)
+            }
+        }
+        val remoteMatch by key(baseSelected,metadata,tvdbMetadata,cacheRevision){
             produceState(CatalogMatch()){
                 if(baseSelected!=null && !isDenseGuide(currentProgrammes)){
                     delay(120)
-                    value=Ratings.resolve(context,baseSelected,tmdbInfo,traktInfo)
+                    value=Ratings.resolve(context,baseSelected,tmdbInfo,traktInfo,tvdbMetadata)
                 }
             }
         }
+        val match=if(remoteMatch.id.isNotBlank() && remoteMatch.levels.isNotEmpty())remoteMatch else if(localMatch.levels.isNotEmpty())localMatch else if(remoteMatch.id.isNotBlank())remoteMatch else localMatch
         val levels=match.levels
         val scores by key(match.id){
             produceState(""){
@@ -447,7 +453,7 @@ internal class FullGuide(
             }
         }
         val allowDescription=Tmdb.allowsGuideField(context,selectedGroup,1)
-        val selected=baseSelected?.let { MetadataPriority.enrich(context,it,tmdbInfo,traktInfo,allowDescription,tvdbMetadata) }?.let { it.copy(providerScores=scores,age=it.age.ifBlank { match.age }) }
+        val selected=baseSelected?.let { MetadataPriority.enrich(context,it,tmdbInfo,traktInfo,allowDescription,tvdbMetadata,match) }?.let { it.copy(providerScores=scores,age=it.age.ifBlank { match.age }) }
         val landscape=prefs.getString("epg_artwork","poster")=="fanart"
         val image by key(baseSelected,selectedGroup,landscape,cacheRevision,metadata,match.poster,match.fanart){
             produceState<Artwork?>(null){
@@ -481,13 +487,14 @@ internal class FullGuide(
                             }
                             TraktArtwork.load(context,candidates,landscape)
                         }else null
+                        "tvdb" -> if(allowed)TvdbArtwork.load(context,selected,landscape,hasEpisode && landscape,match.id) else null
+                        "local" -> if(allowed)ImageStore.load(context,listOf(if(landscape)match.fanart else match.poster),cache,landscape=landscape) else null
                         else -> null
                     }
                     if(bitmap!=null){value=Artwork(bitmap,true);break}
                 }
-                if(value==null && allowed && ArtworkPriority.fallback(context)){
-                    val url=if(landscape)match.fanart else match.poster
-                    if(url.isNotBlank())ImageStore.load(context,listOf(url),cache,landscape=landscape)?.let { value=Artwork(it,true) }
+                if(value==null && allowed && hasEpisode && landscape && ArtworkPriority.fallback(context) && "tvdb" in ArtworkPriority.chosen(context,"fanart")){
+                    TvdbArtwork.load(context,selected,true,false,match.id)?.let { value=Artwork(it,true) }
                 }
                 if(value==null && prefs.getBoolean("fallback",true)){
                     value=when(val broadcast=selectedGroup?.preferred){
@@ -737,12 +744,13 @@ internal class FullGuide(
                 Column(Modifier.weight(1f).fillMaxWidth(.61f).verticalScroll(scroll).padding(end=12.dp),
                     verticalArrangement=Arrangement.spacedBy(9.dp)){
                     Box(Modifier.height(36.dp),contentAlignment=Alignment.CenterStart){Logo(group.preferred)}
-                    val titleLogo by key(tmdbLogo,traktLogos){
+                    val titleLogo by key(show,tmdbLogo,traktLogos){
                         produceState<Bitmap?>(null){
                             for(source in ArtworkPriority.chosen(context,"logo")){
                                 value=when(source){
                                     "tmdb"->if(tmdbLogo.isNotBlank())ImageStore.load(context,listOf(tmdbLogo),true) else null
                                     "trakt"->TraktArtwork.load(context,traktLogos)
+                                    "tvdb"->if(OnePreferences.sources(context).getBoolean("images",true) && Tmdb.allowsGuideField(context,group,2))TvdbArtwork.load(context,show,true,logo=true) else null
                                     else->null
                                 }
                                 if(value!=null)break
