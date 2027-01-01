@@ -22,11 +22,21 @@ class SettingsComposeTest {
             host=SettingsHost(a,OnePreferences.home(a),{}, {},SourceCatalog(a),{},TdtSelection(a),{}, {_,_->})
             a.setContentView(host.view())
         }
-        ui.onNode(hasText("Menú superior") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        ui.onNode(hasText("Contenido de TV") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        ui.onNode(hasText("Fuentes") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        ui.onNode(hasText("Televisión") and hasClickAction()).assertIsFocused()
+        ui.onNode(hasText("Guía de programación") and hasClickAction()).assertExists()
+        ui.onNode(hasText("Proveedores de metadatos") and hasClickAction()).assertExists()
+        ui.runOnIdle { Assert.assertTrue(host.backPanel()) }
+        ui.onNode(hasText("Fuentes") and hasClickAction()).assertIsFocused()
+        for(title in listOf("Fuentes","Televisión","EPG")){
+            // The currently focused semantics node disambiguates a sidebar item
+            // from any similarly named source link in the right-hand panel.
+            ui.onNode(hasText(title) and hasClickAction() and isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
+        }
+        ui.onNode(hasText("Widgets") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         ui.onNode(hasText("Mostrar último canal") and hasClickAction()).assertIsFocused()
         ui.runOnIdle { Assert.assertTrue(host.backPanel()) }
-        ui.onNode(hasText("Contenido de TV") and hasClickAction()).assertIsFocused()
+        ui.onNode(hasText("Widgets") and hasClickAction()).assertIsFocused()
     }
     @Test fun launcherIconSelectorShowsAllChoices(){
         val a=ui.activity
@@ -34,8 +44,9 @@ class SettingsComposeTest {
             val host=SettingsHost(a,OnePreferences.home(a),{}, {},SourceCatalog(a),{},TdtSelection(a),{}, {_,_->})
             a.setContentView(host.view())
         }
-        ui.onNode(hasText("Menú superior") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        ui.onNode(hasText("Contenido de TV") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        for(title in listOf("Fuentes","Televisión","EPG","Widgets","Menú superior")){
+            ui.onNode(hasText(title) and hasClickAction() and isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
+        }
         ui.onNode(hasText("Apariencia") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         ui.onNode(hasText("Icono del launcher") and hasClickAction()).assertIsFocused().performClick()
         ui.onNode(hasText("O! clásico") and hasClickAction()).assertExists()
