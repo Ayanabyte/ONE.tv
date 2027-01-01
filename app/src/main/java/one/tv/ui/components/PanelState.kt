@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class Option(val title:String,val detail:String="",val checked:Boolean?=null,
     val submenu:Boolean=false,val icon:Int=0,val right:(()->Unit)?=null,
-    val previewUrl:String?=null,val rightLabel:String?=null,val action:(()->Unit)?=null)
+    val previewUrl:String?=null,val rightLabel:String?=null,
+    val moveDelta:((Int)->Unit)?=null,val cancelMove:(()->Unit)?=null,val action:(()->Unit)?=null)
 data class Panel(val title:String="",val options:List<Option> = emptyList(),val focus:Int=0,
     val busy:Boolean=false,val message:String="",val revision:Long=0,val previewUrl:String?=null)
 

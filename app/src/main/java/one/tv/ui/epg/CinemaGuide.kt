@@ -121,22 +121,24 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
     fun technical(value:String):Boolean {
         val raw=value.trim()
         val normalized=norm(raw)
-        return raw.matches(Regex("(?:19|20)\\d{2}")) ||
+        return raw.matches(Regex("[⓪⑦⑫⑯⑱]")) ||
+            raw.matches(Regex("(?:19|20)\\d{2}")) ||
             normalized in setOf("tp","apta","todos los publicos","sin clasificar","nr","tv g","tv pg","tv 14","tv ma") ||
             raw.matches(Regex("(?i)(?:\\+\\s*)?(?:0|7|12|13|16|18)\\s*\\+?")) ||
             raw.matches(Regex("(?i)(?:[★⭐]\\s*)?\\d{1,2}(?:[.,]\\d+)?\\s*/\\s*10"))
     }
     fun metadata(value:String):Boolean {
-        if(category(value))return true
+        if(category(value) || value.trim().matches(Regex("[⓪⑦⑫⑯⑱]")))return true
         // Native/XMLTV subtitles can be a composite metadata banner, not an episode:
         // genre | production year | age classification | provider score.
         val fields=value.split(Regex("[|·]")).filter(String::isNotBlank)
         return fields.size>1 && fields.all { category(it) || technical(it) }
     }
     fun cleanChapter(value:String):String {
-        val fields=value.split('|').map(String::trim)
+        val cleaned=value.replace(Regex("[⓪⑦⑫⑯⑱]"), "").trim()
+        val fields=cleaned.split('|').map(String::trim)
         return if(fields.size>1 && fields.any(::technical))
-            fields.filterNot { category(it) || technical(it) }.joinToString(" · ") else value
+            fields.filterNot { category(it) || technical(it) }.joinToString(" · ") else cleaned
     }
     val identity=ProgrammeIdentity.of(p)
     val rawIdentity=ProgrammeIdentity.parse(p.title,p.episode)
@@ -179,12 +181,21 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
         CinemaText(listOfNotNull(p.year,p.genre.replace(" / "," · "),D.duration((p.end-p.start)/60000))
             .filter { it.isNotBlank() && it!="null" }.joinToString(" · "),D.meta,D.amber,bold=true)
         if(scores.isNotEmpty())Row(horizontalArrangement=Arrangement.spacedBy(12.px)){
-            for((name,note) in scores)Row(Modifier.height(34.px).background(D.chip,RoundedCornerShape(6.px)).padding(horizontal=9.px),
-                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.px)){
-                val icon=CinemaIcons.current[name]
-                if(icon!=null)Image(icon.asImageBitmap(),name,Modifier.size(if(name=="IMDb")56.px else 28.px,26.px))
-                else CinemaText(name,16,Color.White)
-                CinemaText(note.replace('.',','),20,D.description)
+            for((name,note) in scores){
+                if(name=="IMDb")Row(Modifier.height(34.px).background(Color(0xFFF5C518),RoundedCornerShape(5.px)).padding(horizontal=6.px),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
+                    val icon=CinemaIcons.current[name]
+                    if(icon!=null)Image(icon.asImageBitmap(),name,Modifier.size(56.px,26.px))
+                    else CinemaText(name,20,Color.Black,bold=true)
+                    Box(Modifier.width(1.px).height(21.px).background(Color.Black.copy(alpha=.30f)))
+                    CinemaFit(note.replace('.',','),23,Modifier.width(37.px),Color.Black)
+                }else Row(Modifier.height(34.px).background(D.chip,RoundedCornerShape(6.px)).padding(horizontal=9.px),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.px)){
+                    val icon=CinemaIcons.current[name]
+                    if(icon!=null)Image(icon.asImageBitmap(),name,Modifier.size(28.px,26.px))
+                    else CinemaText(name,16,Color.White)
+                    CinemaText(note.replace('.',','),20,D.description)
+                }
             }
         }
         if(p.description.isNotBlank())CinemaText(p.description,D.synopsis,D.description,lines=if(heading.episodeLine.isBlank())3 else 2)

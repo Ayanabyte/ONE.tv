@@ -19,6 +19,13 @@ class CinemaGuideTest {
             cinemaHeading(p.copy(episode="T3 E7",subtitle="El reto final | 2025 | TP | ★5.8/10"),"tv"))
     }
 
+    @Test fun ageGlyphIsNotAnEpisodeTitle(){
+        val p=cinemaSample().selected!!.copy(title="9-1-1",genre="Series, Acción",age="16",subtitle="⑯",episode="")
+        assertEquals(CinemaHeading("9-1-1",""),cinemaHeading(p,"tv"))
+        assertEquals(CinemaHeading("9-1-1","Temporada 2 · Episodio 4 · La llamada"),
+            cinemaHeading(p.copy(episode="T2 E4",subtitle="⑯ La llamada"),"tv"))
+    }
+
     @Test fun headingDoesNotRepeatGenreOrSeriesTitle(){
         val p=cinemaSample().selected!!.copy(title="Los misterios de Murdoch T1",genre="Series, Policíaca",subtitle="Serie, Policíaca",episode="")
         assertEquals(CinemaHeading("Los misterios de Murdoch","Temporada 1"),cinemaHeading(p,"tv"))
@@ -130,3 +137,4 @@ class CinemaGuideTest {
         assertNull(archiveUrl(url+"{unsupported}",1,p,p.end))
     }
 }
+

@@ -154,7 +154,7 @@ private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(t
                 CinemaFit(second,17,Modifier.fillMaxWidth(),Color.White)
             }
         }
-        for((tag,lvl) in tags)Row(frame.width(D.descriptorCardW.px).testTag("cinema-descriptor-"+tag.file).semantics { contentDescription=tag.name }.padding(horizontal=5.px,vertical=2.px),
+        for((tag,lvl) in tags)Row(Modifier.fillMaxHeight().width(D.descriptorCardW.px).testTag("cinema-descriptor-"+tag.file).semantics { contentDescription=tag.name }.padding(horizontal=5.px,vertical=2.px),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
             Symbol(tag.file,tag.name.take(1),Modifier.size(46.px).background(tag.color),D.navy)
             Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.Center){

@@ -42,12 +42,19 @@ import one.tv.ui.theme.*
                 verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(10.dp,10.dp,10.dp,22.dp)){
                 itemsIndexed(panel.options){ i,o->
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                    val moving=o.cancelMove!=null
                     val mod=Modifier.weight(1f).heightIn(min=45.dp)
                         .then(if(i==panel.focus)Modifier.focusRequester(focus) else Modifier)
                         .focusProperties { canFocus=active }
                         .onFocusChanged { if(it.isFocused)onFocus(i) }
                         .onPreviewKeyEvent {
                             if(it.type!=KeyEventType.KeyDown) false
+                            else if(moving)when(it.key){
+                                Key.DirectionUp -> {o.moveDelta?.invoke(-1);true}
+                                Key.DirectionDown -> {o.moveDelta?.invoke(1);true}
+                                Key.DirectionLeft,Key.DirectionRight -> true
+                                else -> false
+                            }
                             else when(it.key){
                                 Key.DirectionLeft -> if(onLeft!=null){ onLeft();true } else false
                                 Key.DirectionRight -> {
@@ -60,8 +67,9 @@ import one.tv.ui.theme.*
                                 else -> false
                             }
                         }
-                    Target(mod,{ o.action?.invoke() }){ ink,focused->
-                        Row(Modifier.fillMaxWidth().padding(15.dp,9.dp),verticalAlignment=Alignment.CenterVertically,
+                    Target(mod,{ o.action?.invoke() }){ normalInk,focused->
+                        val ink=if(moving)Color.Black else normalInk
+                        Row(Modifier.fillMaxWidth().then(if(moving)Modifier.background(Color(0xFFD8E45A)) else Modifier).padding(15.dp,9.dp),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(12.dp)){
                             if(o.icon!=0){
                                 // ImageView supports adaptive icons as well as bitmap and vector drawables.
@@ -79,7 +87,7 @@ import one.tv.ui.theme.*
                             }
                             Box(Modifier.weight(1f)){Label(o.title,16,ink,true,2)}
                             if(o.detail.isNotBlank())Box(Modifier.widthIn(max=260.dp)){
-                                Label(o.detail,14,if(focused)Color.DarkGray else Muted,false,2)
+                                Label(o.detail,14,if(focused || moving)Color.DarkGray else Muted,false,2)
                             }
                             o.previewUrl?.let { AssetPreviewPair(it,Modifier.width(176.dp),52.dp) }
                             o.checked?.let { checked->

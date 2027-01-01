@@ -33,7 +33,7 @@ internal class SettingsHost(
     val sources:SourceCatalog,val pick:Consumer<Kind>,val selection:TdtSelection,val applyTdt:Runnable,
     val assign:BiConsumer<Kind,Consumer<EpgMatcher.Result>>
 ) {
-    private val categories=listOf("Menú superior","Contenido de TV","Apariencia","Al encender","Fuentes","Sistema")
+    private val categories=listOf("Fuentes","Televisión","EPG","Widgets","Menú superior","Apariencia","Al encender","Sistema","Acerca de")
     private val model=PanelState()
     private val assetCatalog by lazy { AssetCatalog(host) }
     private var category by mutableIntStateOf(0)
@@ -126,11 +126,13 @@ internal class SettingsHost(
     fun openFocusedPanel():Boolean {
         if(!expanded){expanded=true;section();return true}
         val row=model.panel.value.options.getOrNull(model.cursor) ?: return true
+        if(row.cancelMove!=null)return true
         (row.right ?: row.action?.takeIf { row.submenu })?.invoke()
         return true
     }
     fun backPanel():Boolean {
         if(!expanded)return false
+        model.panel.value.options.getOrNull(model.cursor)?.cancelMove?.let { it();return true }
         epoch++
         scan=null
         sourcePage=null
@@ -142,6 +144,13 @@ internal class SettingsHost(
     private fun page(title:String,options:List<Option>,at:Int=0,message:String="",previewUrl:String?=null){
         model.show(title,options,restore ?: at,message,previewUrl=previewUrl)
         restore=null
+    }
+    private fun <T> reorder(title:String,items:List<T>,label:(T)->String,save:(List<T>)->Unit){
+        val editor=ReorderPanel(title,items,label,save){ panel ->
+            page(panel.title,panel.options,panel.focus,panel.message)
+        }
+        val panel=editor.panel()
+        page(panel.title,panel.options,panel.focus,panel.message)
     }
     private fun enter(next:()->Unit) {
         history.addLast(rebuild to model.cursor)
@@ -155,23 +164,29 @@ internal class SettingsHost(
     private fun toast(msg:String)=Toast.makeText(host,msg,Toast.LENGTH_LONG).show()
     private fun section(){
         rebuild={section()}
-        page(categories[category],when(category){
-            0 -> listOf(link("Apartados visibles"){tabs(false)},link("Orden de apartados"){tabs(true)},
+        page(categories[category],when(categories[category]){
+            "Menú superior" -> listOf(link("Apartados visibles"){tabs(false)},link("Orden de apartados"){tabs(true)},
                 choice("Alineación","alignment","Centrado","Izquierda"),toggle("Mostrar logo","logo"),toggle("Mostrar reloj","clock",true))
-            1 -> listOf(
+            "Televisión" -> listOf(
+                choice("Vista de TV","tv.layout","Widgets ligeros","Lista de canales"),
+                interactiveTv()
+            )
+            "EPG" -> listOf(
+                choice("Diseño de la guía","guideDesign","Clásica","Cinematográfica"),
+                Option("Opacidad del panel","Ajustar sobre el vídeo",submenu=true){
+                    (host as? MainActivity)?.previewGuideOpacity()
+                }
+            )
+            "Widgets" -> listOf(
                 Option("Mostrar último canal",checked=TvWidgetSettings.enabled(prefs,TvWidget.LIVE)){
                     prefs.edit().putBoolean("tv.widget.LIVE",!TvWidgetSettings.enabled(prefs,TvWidget.LIVE)).apply();refresh()
                 },
-                choice("Vista de TV","tv.layout","Widgets ligeros","Lista de canales"),
                 toggle("Mostrar imágenes en widgets","tv.widget.images",true),
                 link("Personalizar widgets"){widgetsPage()},
                 link("Restablecer widgets"){page("¿Restablecer widgets?",listOf(
                     Option("Cancelar"){backPanel()},Option("Restablecer"){TvWidgetSettings.reset(prefs);backPanel()}))}
             )
-            2 -> listOf(link("Icono del launcher",LauncherIcon.current(host).label){icons()},
-                Option("Opacidad del panel","Ajustar sobre el vídeo",submenu=true){
-                    (host as? MainActivity)?.previewGuideOpacity()
-                },
+            "Apariencia" -> listOf(link("Icono del launcher",LauncherIcon.current(host).label){icons()},
                 choice("Acento","accent","Amarillo","Celeste","Blanco"),
                 choice("Escala de texto","scale","100 %","80 %","90 %","110 %","120 %"),
                 choice("Tamaño de tarjetas","cards","Mediano","Pequeño","Grande"),
@@ -182,17 +197,29 @@ internal class SettingsHost(
                         prefs.edit().clear().apply();backPanel()
                     }))
                 })
-            3 -> listOf(Option("Abrir aplicación en","TV"))
-            4 -> listOf(link("Canales","TDT e IPTV"){
-                    page("Canales",listOf(link("TDT","DVB-T2"){terrestrial(Service.TV)},link("IPTV","M3U y Xtream Codes"){source(Kind.CHANNELS)}))
-                },link("Radio"){source(Kind.RADIO)},link("EPG","TV y radio"){
-                    page("EPG",listOf(choice("Diseño de la guía","guideDesign","Clásica","Cinematográfica"),link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
-                },link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){logoSettings()},
-                link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()},
-                link("TMDB","Metadatos e imágenes"){tmdbPage()},
-                link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
-                link("TheTVDB","Imágenes y sinopsis de películas, series y capítulos"){tvdbPage()},
-                link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()},
+            "Al encender" -> listOf(Option("Abrir aplicación en","TV"))
+            "Fuentes" -> listOf(
+                link("Televisión","TDT e IPTV"){
+                    page("Televisión",listOf(link("TDT","DVB-T2"){terrestrial(Service.TV)},link("IPTV","M3U y Xtream Codes"){source(Kind.CHANNELS)}))
+                },link("Radio","TDT e IPTV"){source(Kind.RADIO)},
+                link("Guía de programación","XMLTV y EPG nativo"){
+                    page("Guía de programación",listOf(link("EPG de TV"){source(Kind.EPG)},link("EPG de radio"){source(Kind.EPG_RADIO)}))
+                },
+                link("Proveedores de metadatos","TheTVDB, TMDB, Trakt y OMDb"){
+                    page("Proveedores de metadatos",listOf(
+                        link("TheTVDB","Imágenes y sinopsis de series, películas y capítulos"){tvdbPage()},
+                        link("TMDB","Metadatos e imágenes"){tmdbPage()},
+                        link("Trakt.tv","Metadatos, imágenes y cuenta"){traktPage()},
+                        link("OMDb","IMDb, Rotten Tomatoes y Metacritic"){omdbPage()}
+                    ))
+                },
+                link("Imágenes de contenidos","Póster, fanart, episodios y logos"){
+                    page("Imágenes de contenidos",listOf(
+                        link("Prioridad de imágenes"){artworkPriorityPage()},
+                        link("Diagnóstico de imágenes TV"){artworkDiagnosticsPage()}
+                    ))
+                },
+                link("Prioridad de metadatos","Origen de cada dato"){metadataPriorityPage()},
                 link("Clasificaciones y niveles",if(Ratings.installed(host))"OneTV-Ratings activo" else "Avisos XMLTV · Importar por QR"){
                     page("Clasificaciones y niveles",listOf(
                         Option("Diagnóstico de OneTV-Ratings"){ratingsDiagnostics()},
@@ -210,13 +237,17 @@ internal class SettingsHost(
                         Option("Volver"){backPanel()}
                     ),message="Los niveles van de 0 a 3. Sin datos indica intensidad desconocida. La base local se consulta por programa, sin aplicar niveles de serie a capítulos.")
                 },
-                link("Prioridad de imágenes","EPG, TMDB y Trakt.tv"){artworkPriorityPage()},
-                link("Diagnóstico de imágenes TV","Últimos programas y consultas"){artworkDiagnosticsPage()},
-                link("Prioridad de metadatos","EPG, TMDB, Trakt y TheTVDB"){metadataPriorityPage()},
+                link("Logotipos de canales","EPG, listas IPTV y OneTV-Assets"){
+                    page("Logotipos de canales",listOf(
+                        link("Prioridad de logos"){logoSettings()},
+                        link("Gestionar assets","Logos, iconos y variantes"){assetLibrary()}
+                    ))
+                },
                 link("Biblioteca local","USB y NAS"){source(Kind.LIBRARY)})
-            else -> listOf(interactiveTv(),link("Créditos","Fuentes y atribuciones"){tmdbCredits()},Option("Actualizaciones","Versión y novedades",submenu=true){
+            "Sistema" -> listOf(Option("Actualizaciones","Versión y novedades",submenu=true){
                 host.startActivity(Intent(host,UpdateActivity::class.java))
             })
+            else -> listOf(link("Créditos","Fuentes y atribuciones"){tmdbCredits()})
         })
     }
     private fun ratingsDiagnostics(){
@@ -502,16 +533,10 @@ internal class SettingsHost(
         },message="Orden independiente por metadato. Si falta un dato, se utiliza la siguiente fuente. Se priorizan las sinopsis del capítulo frente a la sinopsis general.")
     }
     private fun metadataOrder(title:String,field:String){
-        val items=MetadataPriority.order(host,field)
-        page(title,items.mapIndexed { index,source ->
-            link("${index+1} · "+MetadataPriority.label(source),"Mover"){
-                page(MetadataPriority.label(source),buildList {
-                    if(index>0)add(Option("Subir"){MetadataPriority.move(host,field,index,-1);backPanel()})
-                    if(index<items.lastIndex)add(Option("Bajar"){MetadataPriority.move(host,field,index,1);backPanel()})
-                    add(Option("Volver"){backPanel()})
-                })
-            }
-        })
+        reorder(title,MetadataPriority.order(host,field),MetadataPriority::label){ order ->
+            host.getSharedPreferences("metadata_priority",Context.MODE_PRIVATE).edit()
+                .putString(field,order.joinToString(",")).apply()
+        }
     }
     private fun artworkDiagnosticsPage(){
         val recent=DashboardArtwork.recentDiagnostics()
@@ -537,16 +562,10 @@ internal class SettingsHost(
         ),message="Selecciona una categoría para ordenar fuentes. Se respeta la desactivación de imágenes por canal.")
     }
     private fun artworkOrder(title:String,kind:String){
-        val items=ArtworkPriority.order(host,kind)
-        page(title,items.mapIndexed { index,source ->
-            link("${index+1} · "+ArtworkPriority.label(source),"Mover"){
-                page(ArtworkPriority.label(source),buildList {
-                    if(index>0)add(Option("Subir"){ArtworkPriority.move(host,kind,index,-1);backPanel()})
-                    if(index<items.lastIndex)add(Option("Bajar"){ArtworkPriority.move(host,kind,index,1);backPanel()})
-                    add(Option("Volver"){backPanel()})
-                })
-            }
-        })
+        reorder(title,ArtworkPriority.order(host,kind),ArtworkPriority::label){ order ->
+            host.getSharedPreferences("artwork_priority",Context.MODE_PRIVATE).edit()
+                .putString(kind,order.joinToString(",")).apply()
+        }
     }
 
     private fun interactiveTv():Option {
@@ -565,16 +584,11 @@ internal class SettingsHost(
         val ordered=repo.order().filter { it in labels }
         val fallback=repo.fallbackEnabled
         page("Logotipos de canales",buildList {
-            ordered.forEachIndexed { index,origin ->
-                add(Option(labels.getValue(origin),when {
-                    index==0 -> if(fallback)"Preferido" else "Único origen"
-                    fallback -> "Prioridad ${index+1} · OK para poner primero"
-                    else -> "OK para seleccionar"
-                }){
-                    repo.priority(listOf(Origin.MANUAL,Origin.CUSTOM,origin)+(ordered-origin))
-                    refresh(0)
-                })
-            }
+            add(link("Orden de orígenes",ordered.joinToString(" · "){labels.getValue(it)}){
+                reorder("Prioridad de logos",repo.order().filter { it in labels },{labels.getValue(it)}){ order ->
+                    repo.priority(listOf(Origin.MANUAL,Origin.CUSTOM)+order)
+                }
+            })
             add(Option("Usar otros orígenes si falta el logo",checked=fallback){
                 repo.fallbackEnabled=!fallback
                 refresh()
@@ -694,35 +708,33 @@ internal class SettingsHost(
             } },choices.indexOf(current))
         }
     }
-    private fun tabs(reorder:Boolean){
-        val order=TvWidgetSettings.tabs(prefs).toMutableList()
-        page(if(reorder)"Orden de apartados" else "Apartados visibles",order.mapIndexed { i,tab->
-            if(!reorder)if(tab=="TV")Option("TV","Siempre visible") else toggle(tab,"tab.$tab") else Option(tab,if(i==0)"Primero" else "Mover a la izquierda"){
-                if(i>0){
-                    java.util.Collections.swap(order,i,i-1)
-                    prefs.edit().putString("tabs",order.joinToString(",")).apply()
-                    refresh(i-1)
-                }
+    private fun tabs(reordering:Boolean){
+        val order=TvWidgetSettings.tabs(prefs)
+        if(reordering){
+            reorder("Orden de apartados",order,{it}){ tabs ->
+                prefs.edit().putString("tabs",tabs.joinToString(",")).apply()
             }
+        }else page("Apartados visibles",order.map { tab ->
+            if(tab=="TV")Option("TV","Siempre visible") else toggle(tab,"tab.$tab")
         })
     }
     private fun widgetsPage(){
-        page("Personalizar widgets",TvWidgetSettings.order(prefs).map { widget->
+        page("Personalizar widgets",listOf(link("Orden de widgets"){
+            reorder("Orden de widgets",TvWidgetSettings.order(prefs),{it.title}){ order ->
+                prefs.edit().putString("tv.widgets.order",order.joinToString("|"){it.name}).apply()
+            }
+        })+TvWidgetSettings.order(prefs).map { widget->
             link(widget.title,if(TvWidgetSettings.enabled(prefs,widget))TvWidgetSettings.size(prefs,widget) else "Oculto"){
                 widgetPage(widget)
             }
         },message="Activa, ordena y cambia el tamaño de cada widget de TV.")
     }
     private fun widgetPage(widget:TvWidget){
-        val items=TvWidgetSettings.order(prefs)
-        val index=items.indexOf(widget)
         page(widget.title,buildList {
             add(Option("Mostrar widget",checked=TvWidgetSettings.enabled(prefs,widget)){
                 prefs.edit().putBoolean("tv.widget.${widget.name}",!TvWidgetSettings.enabled(prefs,widget)).apply();refresh()
             })
             add(choice("Tamaño","tv.widget.size.${widget.name}","Mediano","Pequeño","Grande"))
-            if(index>0)add(Option("Mover hacia arriba"){TvWidgetSettings.move(prefs,widget,-1);backPanel()})
-            if(index<items.lastIndex)add(Option("Mover hacia abajo"){TvWidgetSettings.move(prefs,widget,1);backPanel()})
             add(Option("Volver"){backPanel()})
         })
     }
@@ -830,10 +842,20 @@ internal class SettingsHost(
                     add(Option("Radio IPTV","QR, URL o archivo",submenu=true){network(1)})
                 }
                 Kind.EPG,Kind.EPG_RADIO -> {
-                    if(kind==Kind.EPG)add(Option("EPG de IPTV","QR, URL o archivo",submenu=true){network(2)})
+                    if(kind==Kind.EPG)add(Option("Fuentes XMLTV y TDT","QR, URL o archivo",submenu=true){network(2)})
                     add(Option("Añadir XMLTV por URL"){edit(kind,false)})
                     add(Option("Elegir archivo XMLTV"){pick.accept(kind)})
-                    if(entries.isNotEmpty())add(link("Comprobar asignación"){assignments(kind)})
+                    if(entries.isNotEmpty()){
+                        add(link("Orden de fuentes"){
+                            reorder("Orden de fuentes",sources.list(kind),{it.name()}){ order ->
+                                order.forEachIndexed { index,item ->
+                                    var current=sources.list(kind).indexOf(item)
+                                    while(current>index){sources.moveGuide(kind,item,-1);current--}
+                                }
+                            }
+                        })
+                        add(link("Comprobar asignación"){assignments(kind)})
+                    }
                 }
                 Kind.LIBRARY -> {
                     add(Option("Elegir carpeta USB o local"){pick.accept(kind)})
@@ -867,20 +889,8 @@ internal class SettingsHost(
         }
     }
     private fun details(kind:Kind,item:SourceCatalog.Entry){
-        val entries=sources.list(kind)
-        val index=entries.indexOf(item)
         page(item.name(),buildList {
             add(Option("Volver"){backPanel()})
-            if(kind.isGuide){
-                for(dir in listOf(-1,1))if(index+dir in entries.indices){
-                    add(Option(if(dir<0)"Subir prioridad" else "Bajar prioridad"){
-                        sources.moveGuide(kind,item,dir)
-                        val parent=history.removeLast()
-                        history.addLast(parent.first to (parent.second+dir))
-                        refresh()
-                    })
-                }
-            }
             add(Option("Quitar fuente"){sources.remove(kind,item);backPanel()})
         })
     }

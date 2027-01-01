@@ -685,9 +685,9 @@ internal class FullGuide(
                 Label(heading,12,if(live)Highlight.current else Muted,true)
             }
         }
-        Label(show.title,if(full)37 else 26,Paper,true,if(full)2 else 1)
-        val episode=listOf(show.episode,show.subtitle).filter(String::isNotBlank).joinToString(" · ")
-        if(episode.isNotBlank())Label(episode,if(full)18 else 14,Muted)
+        val programmeHeading=cinemaHeading(show,Tmdb.query(show)?.type)
+        Label(programmeHeading.title,if(full)37 else 26,Paper,true,if(full)2 else 1)
+        if(programmeHeading.episodeLine.isNotBlank())Label(programmeHeading.episodeLine,if(full)18 else 14,Muted)
         val metadata=listOf(show.genre,show.year,"${(show.end-show.start)/60000} min",show.country)
             .filter(String::isNotBlank).joinToString(" · ")
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -972,4 +972,3 @@ internal class FullGuide(
 
     private fun clock(time:Long)=java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(time))
 }
-

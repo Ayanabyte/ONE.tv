@@ -88,7 +88,7 @@ class SourceScreen:ComponentActivity(){
         if(kind==2) lifecycleScope.launch {
             ManualGuideRefresh.running.drop(1).collect {
                 loadJob?.join()
-                render()
+                if(model.panel.value.options.none { it.cancelMove!=null })render()
             }
         }
     }
@@ -122,6 +122,7 @@ class SourceScreen:ComponentActivity(){
         render(0)
     }
     private fun back(){
+        model.panel.value.options.getOrNull(model.cursor)?.cancelMove?.let { it();return }
         val parent=stack.removeLastOrNull()
         if(parent==null)finish() else { route=parent.first;render(parent.second) }
     }
@@ -263,20 +264,11 @@ class SourceScreen:ComponentActivity(){
     }
     private suspend fun rank(field:Int):Panel{
         val entries=actions.ranked(kind,field)
-        return Panel("Prioridad · Selecciona para mover",entries.mapIndexed { i,pair->
-            Option("${i+1} · ${pair.second}"){
-                choose(pair.second,listOf("Subir","Bajar")){ direction->
-                    val pos=i+if(direction==0)-1 else 1
-                    if(pos in entries.indices){
-                        val ids=entries.map { it.first }.toMutableList()
-                        java.util.Collections.swap(ids,i,pos)
-                        prefs.edit().putString("${kind}rank$field",ids.joinToString(",")).apply()
-                        render(pos)
-                    }
-                }
-            }
-        },message=if(entries.isEmpty())"Sin fuentes activas para este apartado" else "")
+        return ReorderPanel("Prioridad",entries,{it.second},{ order ->
+            prefs.edit().putString("${kind}rank$field",order.joinToString(","){it.first}).apply()
+        }){ panel -> model.show(panel.title,panel.options,panel.focus,panel.message) }.panel()
     }
+
     private fun guideChoice(id:String,field:Int,available:List<Pair<String,String>>):Option{
         val title=when(field){0 -> "EPG principal";2 -> "EPG para póster";else -> "EPG para fanart"}
         val key=(when(field){0 -> "guide";2 -> "thumb";else -> "fanart"})+id
@@ -329,4 +321,3 @@ class SourceScreen:ComponentActivity(){
         }
     }
 }
-
