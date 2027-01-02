@@ -78,19 +78,20 @@ internal object CinemaRatings {
 }
 
 internal val CinemaIcons=staticCompositionLocalOf<Map<String,Bitmap>> { emptyMap() }
-@Composable internal fun CinemaResources(content:@Composable ()->Unit){
+@Composable internal fun CinemaResources(scoreOnly:Boolean=false,content:@Composable ()->Unit){
     val app=LocalContext.current.applicationContext
     val icons=remember { mutableStateMapOf<String,Bitmap>() }
-    LaunchedEffect(app){
+    LaunchedEffect(app,scoreOnly){
         val loader=ImageLoader.Builder(app).components { add(SvgDecoder.Factory()) }.build()
         try {
-            val version=async { CinemaRatings.version() }
             suspend fun load(id:String,url:String){
                 val result=loader.execute(ImageRequest.Builder(app).data(url).size(192,192).allowHardware(false)
                     .diskCachePolicy(CachePolicy.ENABLED).build())
                 if(result is SuccessResult)icons[id]=result.drawable.toBitmap()
             }
             for(id in CinemaRatings.scoreIcons)load(id,"file:///android_asset/cinema/scores/$id.svg")
+            if(scoreOnly)return@LaunchedEffect
+            val version=async { CinemaRatings.version() }
             for(id in CinemaRatings.files)load(id,"file:///android_asset/cinema/$id.svg")
             val prefix=CinemaRatings.root+version.await()+"/"
             val paths=CinemaRatings.files.associateWith { "clasificaciones/one/epg/$it.svg" }
@@ -181,7 +182,7 @@ private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(t
         for(score in scores){
             val color=when(score.source){"IMDb"->Color(0xFFF6C700);"Metacritic"->Color(0xFFFFCC33);else->Color(0xFFF5F5F5)}
             Row(Modifier.size(138.px,36.px).background(color,RoundedCornerShape(5.px))
-                .semantics { contentDescription=score.description+" "+score.note }.padding(horizontal=6.px),
+                .testTag("score-"+score.icon).semantics { contentDescription=score.description+" "+score.note }.padding(horizontal=6.px),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
                 Symbol(score.icon,score.short,Modifier.size(61.px,30.px),Color.Black)
                 Box(Modifier.width(1.px).height(22.px).background(Color.Black.copy(alpha=.30f)))

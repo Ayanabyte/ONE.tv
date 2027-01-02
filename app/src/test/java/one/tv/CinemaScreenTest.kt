@@ -24,7 +24,15 @@ class CinemaScreenTest {
     @Test fun previewRendersAcrossMidnight(){
         ui.setContent { CompositionLocalProvider(LocalInspectionMode provides true) { CinemaPreview() } }
         ui.onAllNodesWithText("Origen").onFirst().assertIsDisplayed()
-        ui.onNodeWithText("22:45").assertIsDisplayed()
+        ui.onNodeWithTag("cinema-clock").assertIsDisplayed()
+        ui.onNodeWithTag("cinema-clock").assertTextEquals("22:45")
+        ui.onNodeWithText("VISTA PREVIA").assertDoesNotExist()
+        val imdb=ui.onNodeWithTag("score-imdb").getUnclippedBoundsInRoot()
+        for(id in listOf("rt-fresh","rt-hot","metacritic")){
+            val badge=ui.onNodeWithTag("score-"+id).getUnclippedBoundsInRoot()
+            assertEquals(imdb.width,badge.width)
+            assertEquals(imdb.height,badge.height)
+        }
         ui.onNodeWithText("Quedan 1 h 43 min").assertIsDisplayed()
         ui.onNodeWithText("Cuatro").assertDoesNotExist()
         for(i in 1..6)ui.onNodeWithText(i.toString()).assertIsDisplayed()

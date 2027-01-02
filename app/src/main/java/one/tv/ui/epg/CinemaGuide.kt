@@ -183,7 +183,7 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
             if(showClock){
                 val date=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
                 Column(horizontalAlignment=Alignment.End){
-                    CinemaText(D.time(now),40,Color.White,bold=true)
+                    CinemaText(D.time(now),40,Color.White,Modifier.testTag("cinema-clock"),bold=true)
                     CinemaText(date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")),20,D.description)
                 }
             }
