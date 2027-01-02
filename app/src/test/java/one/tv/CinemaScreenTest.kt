@@ -30,8 +30,8 @@ class CinemaScreenTest {
         val imdb=ui.onNodeWithTag("score-imdb").getUnclippedBoundsInRoot()
         for(id in listOf("rt-fresh","rt-hot","metacritic")){
             val badge=ui.onNodeWithTag("score-"+id).getUnclippedBoundsInRoot()
-            assertEquals(imdb.width,badge.width)
-            assertEquals(imdb.height,badge.height)
+            assertEquals(imdb.right-imdb.left,badge.right-badge.left)
+            assertEquals(imdb.bottom-imdb.top,badge.bottom-badge.top)
         }
         ui.onNodeWithText("Quedan 1 h 43 min").assertIsDisplayed()
         ui.onNodeWithText("Cuatro").assertDoesNotExist()
