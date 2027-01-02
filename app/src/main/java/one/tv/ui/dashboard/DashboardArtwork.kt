@@ -17,7 +17,7 @@ internal object DashboardArtwork {
     private val slot=Semaphore(1)
     private val detailSlot=Semaphore(1)
     internal data class VisualKey(val group:String,val start:Long,val title:String,val landscape:Boolean)
-    private data class Key(val visual:VisualKey,val revision:Long,val order:List<String>,val fallback:Boolean,val settings:List<Any>)
+    private data class Key(val visual:VisualKey,val revision:Long,val order:List<String>,val fallback:Boolean,val settings:List<Any>,val content:List<Any>)
     private data class Cached(val key:Key,val at:Long,val bitmap:Bitmap?,val source:String,val success:Boolean)
     // Keep a small, byte-bounded UI cache independent of lazy card lifetime. Disk
     // caching still follows the user preference, and only visible cards decode.
@@ -25,18 +25,22 @@ internal object DashboardArtwork {
     private val results=object:LruCache<VisualKey,Cached>(budget){
         override fun sizeOf(key:VisualKey,value:Cached)=512+(value.bitmap?.allocationByteCount ?: 0)
     }
+    // Small grid images survive scrolling independently of full-sized widget/poster artwork.
+    private val gridResults=object:LruCache<VisualKey,Cached>((Runtime.getRuntime().maxMemory()/20).coerceIn(5L*1024*1024,10L*1024*1024).toInt()){
+        override fun sizeOf(key:VisualKey,value:Cached)=512+(value.bitmap?.allocationByteCount ?: 0)
+    }
     fun visualKey(group:ChannelGroup,show:GridProgramme,landscape:Boolean)=
         VisualKey(group.key,show.start,show.title.trim(),landscape)
-    fun peek(group:ChannelGroup,show:GridProgramme,landscape:Boolean):Bitmap? =
-        results.get(visualKey(group,show,landscape))?.bitmap
-    internal fun thumbnailSize(width:Int,height:Int,landscape:Boolean):Pair<Int,Int>{
-        val maxWidth=if(landscape)432 else 240
-        val maxHeight=if(landscape)270 else 360
+    fun peek(group:ChannelGroup,show:GridProgramme,landscape:Boolean,grid:Boolean=false):Bitmap? =
+        (if(grid)gridResults else results).get(visualKey(group,show,landscape))?.bitmap
+    internal fun thumbnailSize(width:Int,height:Int,landscape:Boolean,grid:Boolean=false):Pair<Int,Int>{
+        val maxWidth=if(grid){if(landscape)192 else 120}else if(landscape)432 else 240
+        val maxHeight=if(grid){if(landscape)120 else 180}else if(landscape)270 else 360
         val scale=minOf(1f,maxWidth.toFloat()/width.coerceAtLeast(1),maxHeight.toFloat()/height.coerceAtLeast(1))
         return (width*scale).toInt().coerceAtLeast(1) to (height*scale).toInt().coerceAtLeast(1)
     }
-    private fun thumbnail(bitmap:Bitmap,landscape:Boolean):Bitmap{
-        val (w,h)=thumbnailSize(bitmap.width,bitmap.height,landscape)
+    private fun thumbnail(bitmap:Bitmap,landscape:Boolean,grid:Boolean):Bitmap{
+        val (w,h)=thumbnailSize(bitmap.width,bitmap.height,landscape,grid)
         return if(w==bitmap.width && h==bitmap.height)bitmap else Bitmap.createScaledBitmap(bitmap,w,h,true)
     }
 
@@ -52,10 +56,11 @@ internal object DashboardArtwork {
     }
     @Synchronized fun recentDiagnostics():List<Pair<String,List<String>>> =
         traces.entries.reversed().map { it.key to it.value.toList() }
-    fun clear(){results.evictAll();evidence.evictAll()}
+    fun clear(){results.evictAll();gridResults.evictAll();evidence.evictAll()}
 
     suspend fun load(context:Context,repo:CatalogRepository,group:ChannelGroup,show:GridProgramme,
-        landscape:Boolean,detail:Boolean=false):Bitmap?=withContext(Dispatchers.IO){
+        landscape:Boolean,detail:Boolean=false,grid:Boolean=false):Bitmap?=withContext(Dispatchers.IO){
+            val memory=if(grid)gridResults else results
             val app=context.applicationContext
             val sources=OnePreferences.sources(app)
             val field=if(landscape)4 else 2
@@ -77,9 +82,14 @@ internal object DashboardArtwork {
             val visual=visualKey(group,show,landscape)
             val key=Key(visual,revision,configuredOrder,fallback,
                 listOf(tm.enabled,tm.language,tm.on("poster"),tm.on("fanart"),tm.on("still"),
-                    tr.enabled,tr.language,tr.on("poster"),tr.on("fanart"),tr.on("still"),tr.on("season"),Ratings.installed(app),tvdb.enabled,tvdb.preferEpisode,TvdbArtwork.revision))
-            fun hit():Cached?=results.get(visual)?.takeIf {
-                it.key==key && System.currentTimeMillis()-it.at < (if(it.success)30*60000L else 90000L)
+                    tr.enabled,tr.language,tr.on("poster"),tr.on("fanart"),tr.on("still"),tr.on("season"),Ratings.installed(app),tvdb.enabled,tvdb.preferEpisode,TvdbArtwork.revision),
+                listOf(show.end,show.episode,show.subtitle,show.image,show.imageAlternatives,group.broadcasts.map { it.guideStation() }))
+            fun hit():Cached?=memory.get(visual)?.takeIf {
+                // A background EIT import for another channel must not reload
+                // already decoded, unchanged grid pictures. Failed lookups retry on revision.
+                val age=System.currentTimeMillis()-it.at
+                val same=it.key==key || (grid && it.success && age<10*60000L && it.key.copy(revision=revision)==key)
+                same && age < (if(it.success)30*60000L else 90000L)
             }
             // A memory hit never waits behind a slow provider or another card.
             hit()?.let { log("Caché · "+it.source);return@withContext it.bitmap }
@@ -220,12 +230,12 @@ internal object DashboardArtwork {
                 }
                 return null
             }
-            val bitmap=search()?.let { thumbnail(it,landscape) }
+            val bitmap=search()?.let { thumbnail(it,landscape,grid) }
             if(bitmap==null)log("Sin imagen válida (o tiempo de búsqueda agotado)")
             ensureActive()
-            val old=results.get(visual)
+            val old=memory.get(visual)
             val retained=bitmap ?: old?.bitmap
-            results.put(visual,Cached(key,System.currentTimeMillis(),retained,if(bitmap!=null)chosenSource else old?.source ?: chosenSource,bitmap!=null))
+            memory.put(visual,Cached(key,System.currentTimeMillis(),retained,if(bitmap!=null)chosenSource else old?.source ?: chosenSource,bitmap!=null))
             retained
         }
     }

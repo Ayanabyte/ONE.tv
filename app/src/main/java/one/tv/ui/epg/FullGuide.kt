@@ -105,6 +105,7 @@ internal class FullGuide(
     private data class RowKey(val start:Long,val channel:String)
     private val rows=mutableStateMapOf<RowKey,List<GridProgramme>>()
     private val rowOrder=LinkedHashSet<RowKey>()
+    private val rowVersions=mutableMapOf<RowKey,Long>()
     private var failed by mutableStateOf(false)
     private val visibleCount get()=if(columns)4 else 8
     private val visible get()=groups.drop(first).take(visibleCount)
@@ -123,7 +124,7 @@ internal class FullGuide(
         index=if(match>=0)match else index.coerceIn(0,visibleGroups.lastIndex.coerceAtLeast(0))
         first=if(editedChannel==null) index.coerceAtMost((visibleGroups.size-visibleCount).coerceAtLeast(0))
             else first.coerceIn((index-visibleCount+1).coerceAtLeast(0),index)
-        if(editedChannel!=null){ rows.clear();rowOrder.clear();logos.invalidateLogos();editRevision++ }
+        if(editedChannel!=null){ rows.clear();rowOrder.clear();rowVersions.clear();logos.invalidateLogos();editRevision++ }
     }
 
     private fun channel(step:Int){
@@ -382,29 +383,37 @@ internal class FullGuide(
             while(true){delay(15000); now=System.currentTimeMillis()}
         }
 
-        LaunchedEffect(cacheRevision){
-            rows.clear();rowOrder.clear()
-        }
         LaunchedEffect(batch,from,cacheRevision,editRevision){
             failed=false
             val requested=(listOfNotNull(selectedGroup)+batch).distinctBy { it.key }
             try {
-                for(group in requested){
+                suspend fun retain(group:ChannelGroup){
                     val key=RowKey(from,group.key)
-                    rows[key]=repository.guideRow(group,from,from+duration)
+                    if(rowVersions[key]!=cacheRevision || !rows.containsKey(key)){
+                        rows[key]=repository.guideRow(group,from,from+duration)
+                        rowVersions[key]=cacheRevision
+                    }
                     rowOrder.remove(key)
                     rowOrder.add(key)
                 }
-                while(rowOrder.size>64){
+                for(group in requested)retain(group)
+                while(rowOrder.size>160){
                     val oldest=rowOrder.firstOrNull { it.start!=from || requested.none { group -> group.key==it.channel } }
                         ?: break
                     rowOrder.remove(oldest)
                     rows.remove(oldest)
+                    rowVersions.remove(oldest)
                 }
                 delay(180)
-                val neighbours=groups.drop(first+batch.size).take(4)+
-                    groups.subList((first-2).coerceAtLeast(0),first).asReversed()
-                for(group in neighbours)repository.guideRow(group,from,from+duration)
+                val neighbours=groups.drop(first+batch.size).take(6)+
+                    groups.subList((first-6).coerceAtLeast(0),first).asReversed()
+                for(group in neighbours){
+                    retain(group)
+                    while(rowOrder.size>160){
+                        val oldest=rowOrder.firstOrNull { it.start!=from || requested.none { group -> group.key==it.channel } } ?: break
+                        rowOrder.remove(oldest);rows.remove(oldest);rowVersions.remove(oldest)
+                    }
+                }
             } catch(_:android.database.SQLException){failed=true}
         }
         val baseSelected=selected

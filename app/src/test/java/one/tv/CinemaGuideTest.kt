@@ -50,6 +50,34 @@ class CinemaGuideTest {
         assertEquals(0f,cinemaThumbnailWidth(399f,200,300,false),0f)
     }
 
+    @Test fun visitedRowsAndEmptyRowsSurviveMovingBackAndBetweenWindows(){
+        val memory=CinemaRowMemory()
+        val p=cinemaSample().selected!!
+        val start=p.start
+        repeat(30){i->memory.put(start,"channel$i",1L,if(i==5)emptyList() else listOf(p))}
+        assertEquals(30,memory.window(start).size)
+        assertTrue(memory.fresh(start,"channel0",1L))
+        assertTrue(memory.fresh(start,"channel5",1L))
+        assertFalse(memory.fresh(start,"channel0",2L))
+        assertEquals(listOf(p),memory.window(start)["channel0"])
+        memory.put(start+D.interval,"channel0",1L,listOf(p))
+        assertEquals(30,memory.window(start).size)
+        assertEquals(1,memory.window(start+D.interval).size)
+    }
+    @Test fun rowMemoryIsBoundedAndProtectsRecentlyUsedRows(){
+        val memory=CinemaRowMemory(maxRows=3)
+        val p=cinemaSample().selected!!
+        for(i in 0..2)memory.put(0L,"$i",1L,listOf(p))
+        assertTrue(memory.fresh(0L,"0",1L))
+        memory.put(0L,"3",1L,listOf(p))
+        assertEquals(setOf("0","2","3"),memory.window(0L).keys)
+    }
+    @Test fun gridArtworkUsesSmallerIndependentDimensions(){
+        assertEquals(192 to 108,DashboardArtwork.thumbnailSize(1920,1080,true,grid=true))
+        assertEquals(120 to 180,DashboardArtwork.thumbnailSize(600,900,false,grid=true))
+        assertEquals(240 to 360,DashboardArtwork.thumbnailSize(600,900,false))
+    }
+
     @Test fun alignAcrossMidnight(){
         val s=cinemaSample()
         assertEquals(6,s.visible.size)
@@ -137,4 +165,3 @@ class CinemaGuideTest {
         assertNull(archiveUrl(url+"{unsupported}",1,p,p.end))
     }
 }
-

@@ -29,14 +29,14 @@ internal fun cinemaThumbnailWidth(blockWidth:Float,imageWidth:Int,imageHeight:In
         Tmdb.allowsGuideField(c,group,if(landscape)4 else 2)
     if(!enabled)return null
     val stable=DashboardArtwork.visualKey(group,p,landscape)
-    val bitmap by key(stable,revision,detail){
-        val initial=remember { DashboardArtwork.peek(group,p,landscape) }
+    val bitmap by key(stable,revision,detail,p.image,p.imageAlternatives,p.episode,p.subtitle){
+        val initial=remember { DashboardArtwork.peek(group,p,landscape,grid=!detail) }
         produceState<Bitmap?>(initial){
             // Briefly debounce selection changes so fast DPAD movement doesn't
             // start remote searches for every focused programme.
             delay(if(detail)150L else 250L)
             try {
-                value=DashboardArtwork.load(c,repo,group,p,landscape,detail) ?: value
+                value=DashboardArtwork.load(c,repo,group,p,landscape,detail,grid=!detail) ?: value
             }catch(e:CancellationException){throw e}
             catch(_:Exception){ /* Leave the title visible if no image can be obtained. */ }
         }

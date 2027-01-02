@@ -61,7 +61,14 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
     val c=LocalContext.current
     val base=s.selected
     val group=s.group
-    val info by produceState<CinemaDetail?>(null,base,group,s.revision){
+    data class DetailKey(val programme:GridProgramme,val channel:String,val revision:Int)
+    val cache=remember { android.util.LruCache<DetailKey,Pair<Long,CinemaDetail>>(48) }
+    val cacheKey=if(base!=null && group!=null)DetailKey(base,group.key,s.revision) else null
+    val cached=cacheKey?.let { cache.get(it) }?.takeIf { System.currentTimeMillis()-it.first<10*60000L }?.second
+    val initialDetail=remember(cacheKey,cached){cached ?: base?.let { CinemaDetail(it.copy(image="",imageAlternatives=emptyList()),Ratings.combine(it.descriptors,emptyList(),true)) }}
+    val info by key(cacheKey){
+        produceState<CinemaDetail?>(initialDetail){
+        if(cached!=null)return@produceState
         if(base==null || group==null){value=null;return@produceState}
         val initial=base.copy(image="",imageAlternatives=emptyList())
         value=CinemaDetail(initial,Ratings.combine(base.descriptors,emptyList(),true))
@@ -105,8 +112,10 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
                 val scores=OnlineRatings.fetchCombined(c,id,t?.mediaType ?: k?.mediaType ?: tvdb?.mediaType ?: Tmdb.query(lookup)?.type,ProgrammeIdentity.of(lookup).hasEpisode || t?.episodeMatched==true || k?.metadata?.episodeMatched==true || tvdb?.episodeMatched==true)
                 if(scores.isNotBlank())value=value?.copy(show=show.copy(providerScores=scores))
             }
+            if(cacheKey!=null)value?.let { cache.put(cacheKey,System.currentTimeMillis() to it) }
         }catch(e:CancellationException){throw e}
         catch(_:Exception){ /* Keep the last complete local metadata. */ }
+        }
     }
     return info
 }
