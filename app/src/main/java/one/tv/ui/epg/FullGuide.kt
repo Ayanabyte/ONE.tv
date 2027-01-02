@@ -444,11 +444,11 @@ internal class FullGuide(
         }
         val match=if(remoteMatch.id.isNotBlank() && remoteMatch.levels.isNotEmpty())remoteMatch else if(localMatch.levels.isNotEmpty())localMatch else if(remoteMatch.id.isNotBlank())remoteMatch else localMatch
         val levels=match.levels
-        val scores by key(match.id){
+        val scores by key(match.id,baseSelected,tmdbInfo, traktInfo,tvdbMetadata){
             produceState(""){
                 if(match.id.isNotBlank()){
                     delay(600)
-                    value=OnlineRatings.fetch(context,match.id)
+                    value=OnlineRatings.fetchCombined(context,match.id,tmdbInfo?.mediaType ?: traktInfo?.mediaType ?: tvdbMetadata?.mediaType ?: baseSelected?.let { Tmdb.query(it)?.type },baseSelected?.let { ProgrammeIdentity.of(it).hasEpisode }==true || tmdbInfo?.episodeMatched==true || traktInfo?.metadata?.episodeMatched==true || tvdbMetadata?.episodeMatched==true)
                 }
             }
         }
@@ -533,19 +533,8 @@ internal class FullGuide(
                 traktInfo?.logo?.takeIf { allowLogo && traktSettings.on("logo") }.orEmpty())
             return
         }
-        var windowOrigin by remember { mutableStateOf(Offset.Zero) }
-        var videoBounds by remember { mutableStateOf<Rect?>(null) }
         Box(Modifier.fillMaxSize()){
-        Column(Modifier.fillMaxSize()
-            .onGloballyPositioned { windowOrigin=it.positionInWindow() }
-            .drawBehind {
-                val slot=videoBounds
-                if(slot==null) drawRect(Color.Black)
-                else clipRect(
-                    slot.left-windowOrigin.x,slot.top-windowOrigin.y,
-                    slot.right-windowOrigin.x,slot.bottom-windowOrigin.y,ClipOp.Difference
-                ){ drawRect(Color.Black) }
-            }
+        Column(Modifier.fillMaxSize().background(Color.Black)
             .padding(horizontal=20.dp,vertical=10.dp)){
             Row(Modifier.fillMaxWidth().height(174.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f).fillMaxHeight().background(background).padding(start=10.dp,top=4.dp,end=16.dp),
@@ -566,42 +555,6 @@ internal class FullGuide(
                 Box(Modifier.width(if(landscape) 176.dp else 108.dp).fillMaxHeight().background(background).padding(7.dp),
                     contentAlignment=Alignment.Center){
                     image?.let { Image(it.bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) }
-                }
-                Column(Modifier.width(258.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                    val playingBroadcast=allGroups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) }
-                    val liveChannel=playingBroadcast?.name.orEmpty()
-                    Label(if(playingBroadcast==null)"VISTA PREVIA" else "EN DIRECTO · $liveChannel",11,Muted,true)
-                    if(playingBroadcast==null){
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Color.Black),contentAlignment=Alignment.Center){ Label("Selecciona un canal para verlo",12,Muted) }
-                    } else if(tdtPreview!=null){
-                        val frame by produceState<Bitmap?>(null,tdtPreview){
-                            while(true){
-                                val image=tdtPreview.frame()
-                                value=image
-                                delay(if(image==null)1000 else 150)
-                            }
-                        }
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(Color.Black),
-                            contentAlignment=Alignment.Center){
-                            val image=frame
-                            if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-                            else Column(horizontalAlignment=Alignment.CenterHorizontally){
-                                if(playingBroadcast!=null)Logo(playingBroadcast)
-                                Label("Vista previa no disponible",12,Muted)
-                            }
-                        }
-                    } else {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).onGloballyPositioned { coordinates ->
-                        val position=coordinates.positionInWindow()
-                        val left=position.x.roundToInt()
-                        val top=position.y.roundToInt()
-                        val bounds=Rect(left,top,left+coordinates.size.width,top+coordinates.size.height)
-                        if(videoBounds!=bounds){
-                            videoBounds=bounds
-                            preview(bounds)
-                        }
-                    })
-                    }
                 }
                 DisposableEffect(Unit){ onDispose { preview(null) } }
             }
@@ -703,7 +656,7 @@ internal class FullGuide(
             if(show.metadataTvdb)Image(androidx.compose.ui.res.painterResource(R.drawable.tvdb_brand_dark),
                 "TheTVDB.com",Modifier.size(46.dp,20.dp),contentScale=ContentScale.Fit)
         }
-        if(show.providerScores.isNotBlank())Label(show.providerScores,12,Muted,false,if(full)2 else 1)
+        ProviderScoreBadges(show.providerScores)
         Metadata(show,full,levels)
         if(show.description.isNotBlank())Label(show.description,if(full)16 else 14,Muted,false,if(full)Int.MAX_VALUE else 2)
         if(full && show.credits.isNotBlank())Label(show.credits,14,Muted,false,6)

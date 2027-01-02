@@ -20,7 +20,7 @@ internal fun cinemaSample():CinemaState {
     val movie=show(0,148,"Origen").copy(year="2010",genre="Ciencia ficción / Thriller",age="12",
         description="Dom Cobb roba secretos del subconsciente mientras sus víctimas sueñan. Para recuperar su vida deberá implantar una idea en la mente de otra persona.",
         descriptors="violencia:2|miedo:2|lenguaje:1|drogas:1",
-        providerScores="IMDb 8.8/10 · Rotten Tomatoes 87% · Metacritic 74/100")
+        providerScores="IMDb 8.8/10 · Rotten Tomatoes 87% · Popcornmeter 91% · Metacritic 74/100")
     return CinemaState(now=start+45*60000L,start=start,channels=channels,focus=3,live=channels[3].preferred,rows=mapOf(
         "1" to listOf(show(0,60,"La Revuelta"),show(60,150,"Cine · Campeones")),
         "2" to listOf(show(0,30,"Cifras y letras"),show(30,90,"Documentos TV"),show(90,150,"La noche temática")),
@@ -36,9 +36,9 @@ internal fun cinemaSample():CinemaState {
     val s=remember { cinemaSample() }
     val p=requireNotNull(s.selected)
     val icons=remember {
-        CinemaRatings.files.associateWith { id->
+        (CinemaRatings.files+CinemaRatings.scoreIcons).associateWith { id->
             val bitmap=android.graphics.Bitmap.createBitmap(160,160,android.graphics.Bitmap.Config.ARGB_8888)
-            c.assets.open("cinema/$id.svg").use {
+            c.assets.open(if(id in CinemaRatings.scoreIcons)"cinema/scores/$id.svg" else "cinema/$id.svg").use {
                 com.caverock.androidsvg.SVG.getFromInputStream(it).renderToCanvas(android.graphics.Canvas(bitmap))
             }
             bitmap

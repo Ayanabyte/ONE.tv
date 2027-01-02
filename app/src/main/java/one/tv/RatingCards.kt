@@ -49,7 +49,7 @@ private object IconLoader {
     val title=item.label
     Column(Modifier.width(if(full)96.dp else if(age)22.dp else 28.dp)
         .clearAndSetSemantics { contentDescription=if(age)title else "$title, $level" }
-        .clip(shape).background(Color(0xFF10151B)).then(if(full)Modifier.border(1.dp,color,shape) else Modifier),
+        .clip(shape).then(if(age)Modifier else Modifier.background(Color(0xFF10151B)).then(if(full)Modifier.border(1.dp,color,shape) else Modifier)),
         horizontalAlignment=Alignment.CenterHorizontally){
         Box(Modifier.size(if(full)46.dp else 18.dp),contentAlignment=Alignment.Center){
             val b=image
@@ -62,9 +62,9 @@ private object IconLoader {
                     .background(if(item.severity==null)Color.Transparent else if(i<=item.severity)color else Color.DarkGray,RoundedCornerShape(2.dp)))
             }
             if(full)Label(level,11,color,true)
-        }else if(full)Spacer(Modifier.height(17.dp))
-        if(full)Box(Modifier.fillMaxWidth().height(30.dp).background(color),contentAlignment=Alignment.Center){
-            Label(title,10,Color.Black,true,2)
+        }else if(full)Spacer(Modifier.height(4.dp))
+        if(full)Box(Modifier.fillMaxWidth().height(30.dp).then(if(age)Modifier else Modifier.background(color)),contentAlignment=Alignment.Center){
+            Label(title,10,if(age)color else Color.Black,true,2)
         }
     }
 }

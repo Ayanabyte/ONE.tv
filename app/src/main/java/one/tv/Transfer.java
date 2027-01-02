@@ -109,7 +109,8 @@ final class Transfer implements Closeable {
  String serveCredential(boolean trakt){return serveCredential(trakt,false);}
  String serveCredential(boolean trakt,boolean omdb){return serveCredential(trakt,omdb,false);}
  String serveCredential(boolean trakt,boolean omdb,boolean github){return serveCredential(trakt,omdb,github,false,false);}
- String serveCredential(boolean trakt,boolean omdb,boolean github,boolean tvdb,boolean tvdbPin){
+ String serveCredential(boolean trakt,boolean omdb,boolean github,boolean tvdb,boolean tvdbPin){return serveCredential(trakt,omdb,github,tvdb,tvdbPin,false);}
+ String serveCredential(boolean trakt,boolean omdb,boolean github,boolean tvdb,boolean tvdbPin,boolean mdbList){
   while(!closed){
    long remaining=expiresAt-System.nanoTime();
    if(remaining<=0)break;
@@ -130,7 +131,7 @@ final class Transfer implements Closeable {
     if(!ended)continue;
     String body="<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
       "<style>body{background:black;color:white;font:18px sans-serif;margin:8%}input,button{width:100%;margin:12px 0;padding:10px;box-sizing:border-box;font-size:16px}</style>"+
-      "<h2>ONE.tv · "+(github?"GitHub · OneTV-Ratings":tvdbPin?"TheTVDB · PIN":tvdb?"TheTVDB":omdb?"OMDb":trakt?"Trakt.tv":"TMDB")+"</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma en el televisor.</p>"+
+      "<h2>ONE.tv · "+(github?"GitHub · OneTV-Ratings":tvdbPin?"TheTVDB · PIN":tvdb?"TheTVDB":mdbList?"MDBList":omdb?"OMDb":trakt?"Trakt.tv":"TMDB")+"</h2><p>Solo en una red privada de confianza. HTTP local sin cifrar. Confirma en el televisor.</p>"+
       "<input type=password id=k placeholder='"+(github?"github_pat_…":tvdbPin?"PIN de suscriptor":tvdb?"Clave API v4":trakt?"Client ID":"Clave API o token")+"' autocomplete=off maxlength=512><button id=b>Enviar</button><p id=m></p>"+
       "<script>b.onclick=async()=>{b.disabled=true;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-One':'credential'},body:k.value.trim()});m.textContent=await r.text();k.value=''}catch(e){m.textContent='Sin respuesta. Comprueba el televisor.'}b.disabled=false}</script>";
     String credential=null;
@@ -138,7 +139,7 @@ final class Transfer implements Closeable {
      byte[] bytes=new byte[size];new DataInputStream(in).readFully(bytes);
      String value=new String(bytes,StandardCharsets.UTF_8).trim();
      Arrays.fill(bytes,(byte)0);
-     if(validCredential(value,trakt,omdb,github,tvdb,tvdbPin) && !closed && System.nanoTime()<expiresAt){
+     if((mdbList?value.matches("[A-Za-z0-9._~-]{16,128}"):validCredential(value,trakt,omdb,github,tvdb,tvdbPin)) && !closed && System.nanoTime()<expiresAt){
       credential=value;body="Recibida. Confirma en el televisor.";
      }else body="Formato incorrecto.";
     }else if(!req[0].equals("GET"))continue;

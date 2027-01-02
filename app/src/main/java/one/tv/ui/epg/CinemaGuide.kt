@@ -102,7 +102,7 @@ internal data class CinemaDetail(val show:GridProgramme,val warnings:List<Adviso
             value=CinemaDetail(show,Ratings.combine(poster.descriptors,tvdbMatch.levels,true),t?.mediaType ?: k?.mediaType ?: tvdb?.mediaType)
             val id=tvdbMatch.id.ifBlank { t?.imdbId ?: k?.metadata?.imdbId.orEmpty() }
             if(id.isNotBlank()){
-                val scores=OnlineRatings.fetch(c,id)
+                val scores=OnlineRatings.fetchCombined(c,id,t?.mediaType ?: k?.mediaType ?: tvdb?.mediaType ?: Tmdb.query(lookup)?.type,ProgrammeIdentity.of(lookup).hasEpisode || t?.episodeMatched==true || k?.metadata?.episodeMatched==true || tvdb?.episodeMatched==true)
                 if(scores.isNotBlank())value=value?.copy(show=show.copy(providerScores=scores))
             }
         }catch(e:CancellationException){throw e}
@@ -169,39 +169,29 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
         chapter.takeIf(String::isNotBlank)).joinToString(" · "))
 }
 
-@Composable private fun CinemaInfo(info:CinemaDetail,now:Long){
+@Composable private fun CinemaInfo(info:CinemaDetail,now:Long,showClock:Boolean){
     val p=info.show
     val q=Tmdb.query(p)
     val heading=cinemaHeading(p,info.kind ?: q?.type)
     val kind=when(info.kind ?: q?.type){"movie"->"PELÍCULA";"tv","show"->"SERIE";else->""}
-    val scores=p.providerScores.split('·').mapNotNull { item->
-        val name=listOf("IMDb","Rotten Tomatoes","Metacritic").firstOrNull { item.trim().startsWith("$it ") }
-        if(name==null)null else name to item.trim().removePrefix(name).trim().substringBefore('/')
-    }
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceBetween){
-        if(kind.isNotEmpty())CinemaText(kind,15,D.label)
-        CinemaText(heading.title,D.title,Color.White,bold=true)
-        if(heading.episodeLine.isNotBlank())CinemaText(heading.episodeLine,26,Color.White,lines=2)
-        CinemaText(listOfNotNull(p.year,p.genre.replace(" / "," · "),D.duration((p.end-p.start)/60000))
-            .filter { it.isNotBlank() && it!="null" }.joinToString(" · "),D.meta,D.amber,bold=true)
-        if(scores.isNotEmpty())Row(horizontalArrangement=Arrangement.spacedBy(12.px)){
-            for((name,note) in scores){
-                if(name=="IMDb")Row(Modifier.height(34.px).background(Color(0xFFF5C518),RoundedCornerShape(5.px)).padding(horizontal=6.px),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
-                    val icon=CinemaIcons.current[name]
-                    if(icon!=null)Image(icon.asImageBitmap(),name,Modifier.size(56.px,26.px))
-                    else CinemaText(name,20,Color.Black,bold=true)
-                    Box(Modifier.width(1.px).height(21.px).background(Color.Black.copy(alpha=.30f)))
-                    CinemaFit(note.replace('.',','),23,Modifier.width(37.px),Color.Black)
-                }else Row(Modifier.height(34.px).background(D.chip,RoundedCornerShape(6.px)).padding(horizontal=9.px),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.px)){
-                    val icon=CinemaIcons.current[name]
-                    if(icon!=null)Image(icon.asImageBitmap(),name,Modifier.size(28.px,26.px))
-                    else CinemaText(name,16,Color.White)
-                    CinemaText(note.replace('.',','),20,D.description)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(20.px)){
+            Column(Modifier.weight(1f)){
+                if(kind.isNotEmpty())CinemaText(kind,15,D.label)
+                CinemaText(heading.title,D.title,Color.White,bold=true)
+            }
+            if(showClock){
+                val date=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+                Column(horizontalAlignment=Alignment.End){
+                    CinemaText(D.time(now),40,Color.White,bold=true)
+                    CinemaText(date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")),20,D.description)
                 }
             }
         }
+        if(heading.episodeLine.isNotBlank())CinemaText(heading.episodeLine,26,Color.White,lines=1)
+        CinemaText(listOfNotNull(p.year,p.genre.replace(" / "," · "),D.duration((p.end-p.start)/60000))
+            .filter { it.isNotBlank() && it!="null" }.joinToString(" · "),D.meta,D.amber,bold=true)
+        ProviderScoreBadges(p.providerScores)
         if(p.description.isNotBlank())CinemaText(p.description,D.synopsis,D.description,lines=if(heading.episodeLine.isBlank())3 else 2)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.px)){
             CinemaText(D.time(p.start)+" – "+D.time(p.end),D.meta,D.amber,bold=true)
@@ -221,46 +211,18 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
 }
 
 @Composable internal fun CinemaScreen(s:CinemaState,info:CinemaDetail?,logos:ChannelLogos,management:CinemaManagementUi=CinemaManagementUi(),
-    video:@Composable BoxScope.()->Unit){
+    video:@Composable BoxScope.()->Unit={}){
     val context=LocalContext.current.applicationContext
     val artworkRepo=remember(context){CatalogRepository(context)}
     BoxWithConstraints(Modifier.fillMaxSize()){
         val scale=minOf(constraints.maxWidth/960f,constraints.maxHeight/540f)
         CompositionLocalProvider(LocalDensity provides Density(scale,1f)){
-            Box(Modifier.size(960.dp,540.dp).align(Alignment.Center).drawBehind {
-                val window=Path().apply { addRoundRect(RoundRect(androidx.compose.ui.geometry.Rect(
-                    D.videoX.px.toPx(),D.top.px.toPx(),(D.width-D.margin).px.toPx(),(D.top+D.videoH).px.toPx()),
-                    CornerRadius(D.radius.px.toPx()))) }
-                clipPath(window,ClipOp.Difference){ drawRect(Color.Black) }
-            }){
+            Box(Modifier.size(960.dp,540.dp).align(Alignment.Center).background(Color.Black)){
                 val poster=Modifier.offset(D.margin.px,D.top.px).size(D.poster.px,D.posterH.px).clip(RoundedCornerShape(D.radius.px))
                 if(s.selected!=null)CinemaArtwork(s.selected!!,s.group,s.revision,artworkRepo,poster) else Box(poster.background(D.station))
-                Box(Modifier.offset(D.info.px,D.top.px).size((D.videoX-D.info-40).px,D.videoH.px)){
-                    if(info!=null)CinemaInfo(info,s.now)
+                Box(Modifier.offset(D.info.px,D.top.px).size((D.width-D.margin-D.info).px,D.videoH.px)){
+                    if(info!=null)CinemaInfo(info,s.now,OnePreferences.home(context).getBoolean("clock",true))
                     else CinemaText(if(s.channels.isEmpty())"Guía TV" else "Sin programación disponible",32,D.muted)
-                }
-                Box(Modifier.offset(D.videoX.px,D.top.px).size(D.videoW.px,D.videoH.px).clip(RoundedCornerShape(D.radius.px))){
-                    video()
-                    // No live TV session: do not expose the dashboard through the preview hole.
-                    if(s.live==null){
-                        Box(Modifier.fillMaxSize().background(Color.Black))
-                        if(OnePreferences.home(context).getBoolean("clock",true)){
-                            val date=java.time.Instant.ofEpochMilli(s.now).atZone(java.time.ZoneId.systemDefault())
-                            Column(Modifier.align(Alignment.TopEnd).padding(top=8.px,end=18.px)
-                                .width(210.px),horizontalAlignment=Alignment.End){
-                                CinemaFit(D.time(s.now),43,Modifier.fillMaxWidth(),Color.White)
-                                CinemaFit(date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")),20,
-                                    Modifier.fillMaxWidth(),D.description,false)
-                            }
-                        }
-                    }
-                    Row(Modifier.padding(12.px).background(D.red,RoundedCornerShape(15.px)).padding(horizontal=10.px,vertical=4.px),
-                        verticalAlignment=Alignment.CenterVertically){
-                        CinemaText(if(s.live!=null)"●  EN DIRECTO" else "VISTA PREVIA",15,Color.White,bold=true)
-                    }
-                    s.live?.let { b->Box(Modifier.align(Alignment.TopEnd).padding(10.px).size(83.px,45.px)){
-                        CinemaLogo(logos,b,s.revision)
-                    } }
                 }
                 if(info!=null)Box(Modifier.offset(D.info.px,D.labels.px).size((D.width-D.margin-D.info).px,D.labelH.px)){
                     CinemaLabels(info.show.age,info.warnings)
@@ -348,16 +310,7 @@ internal class CinemaGuide(private val context:android.content.Context,private v
         val info=Details(s,repo)
         SideEffect { detail=info }
         CinemaResources {
-            CinemaScreen(s,info,logos,management.ui(s)){
-                var last by remember { mutableStateOf<Rect?>(null) }
-                Box(Modifier.fillMaxSize().onGloballyPositioned {
-                    val origin=it.positionInWindow()
-                    val x=origin.x.roundToInt()
-                    val y=origin.y.roundToInt()
-                    val rect=Rect(x,y,x+it.size.width,y+it.size.height)
-                    if(last!=rect){ last=rect;preview(rect) }
-                })
-            }
+            CinemaScreen(s,info,logos,management.ui(s))
         }
         management.Content()
     }

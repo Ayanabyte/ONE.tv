@@ -172,7 +172,7 @@ internal class PlaybackGuide(
         NativeProviderGuide.Watch(context,groups.flatMap { it.broadcasts }.filterIsInstance<Broadcast.Terrestrial>().map { it.channel })
         cinema?.let { it.Screen();return }
         fullGuide?.let {
-            it.Screen()
+            CinemaResources { it.Screen() }
             return
         }
         val group = groups.getOrNull(index)

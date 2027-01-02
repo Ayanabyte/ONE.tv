@@ -61,6 +61,7 @@ internal object CinemaRatings {
     const val pinned="e10f9f6f444e650e55f84332c7ff62221a69c2e8"
     const val root="https://cdn.jsdelivr.net/gh/Ayanabyte/OneTV-Assets@"
     val files=ages.keys.map { "edad-$it" }+tags.keys+levels.map { "intensidad-"+it.key }
+    val scoreIcons=listOf("imdb","metacritic","rt-fresh","rt-rotten","rt-certified","rt-hot","rt-stale","rt-verified")
     suspend fun version():String=withContext(Dispatchers.IO){
         runCatching {
             val conn=URL("https://api.github.com/repos/Ayanabyte/OneTV-Assets/commits/main").openConnection() as HttpURLConnection
@@ -89,12 +90,10 @@ internal val CinemaIcons=staticCompositionLocalOf<Map<String,Bitmap>> { emptyMap
                     .diskCachePolicy(CachePolicy.ENABLED).build())
                 if(result is SuccessResult)icons[id]=result.drawable.toBitmap()
             }
+            for(id in CinemaRatings.scoreIcons)load(id,"file:///android_asset/cinema/scores/$id.svg")
             for(id in CinemaRatings.files)load(id,"file:///android_asset/cinema/$id.svg")
             val prefix=CinemaRatings.root+version.await()+"/"
-            val paths=CinemaRatings.files.associateWith { "clasificaciones/one/epg/$it.svg" }+mapOf(
-                "IMDb" to "servicios/valoraciones/imdb-logo-2016.svg",
-                "Rotten Tomatoes" to "servicios/valoraciones/rotten-tomatoes/rotten-tomatoes.svg",
-                "Metacritic" to "servicios/valoraciones/metacritic.svg")
+            val paths=CinemaRatings.files.associateWith { "clasificaciones/one/epg/$it.svg" }
             for(batch in paths.entries.chunked(4))coroutineScope {
                 batch.forEach { (id,path)->launch { load(id,prefix+path) } }
             }
@@ -136,11 +135,9 @@ private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(t
     val key=CinemaRatings.age(age)
     val rating=CinemaRatings.ages[key]
     val tags=CinemaRatings.group(advisories)
-    val shape=RoundedCornerShape(0.dp)
-    val frame=Modifier.fillMaxHeight().background(D.card,shape).border(2.px,D.cardBorder,shape)
     Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(D.cardGap.px),
         verticalAlignment=Alignment.CenterVertically){
-        if(rating!=null)Row(frame.width(D.ageCardW.px).testTag("cinema-age").padding(5.px),
+        if(rating!=null)Row(Modifier.fillMaxHeight().width(D.ageCardW.px).testTag("cinema-age").padding(5.px),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.px)){
             val mark=ageMark(key)
             Box(Modifier.size(50.px).background(rating.color,RoundedCornerShape(4.px))
@@ -173,5 +170,24 @@ private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(t
                 }
             }
         }
+    }
+}
+
+/** Equal badge dimensions and original, unmodified source logos. */
+@Composable internal fun ProviderScoreBadges(raw:String){
+    val scores=ProviderScores.parse(raw)
+    if(scores.isEmpty())return
+    Row(horizontalArrangement=Arrangement.spacedBy(12.px),verticalAlignment=Alignment.CenterVertically){
+        for(score in scores){
+            val color=when(score.source){"IMDb"->Color(0xFFF6C700);"Metacritic"->Color(0xFFFFCC33);else->Color(0xFFF5F5F5)}
+            Row(Modifier.size(138.px,36.px).background(color,RoundedCornerShape(5.px))
+                .semantics { contentDescription=score.description+" "+score.note }.padding(horizontal=6.px),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
+                Symbol(score.icon,score.short,Modifier.size(61.px,30.px),Color.Black)
+                Box(Modifier.width(1.px).height(22.px).background(Color.Black.copy(alpha=.30f)))
+                CinemaFit(score.note.replace('.',','),23,Modifier.weight(1f),Color.Black)
+            }
+        }
+        if(raw.split('·').any { it.trim()=="MDBList" })CinemaText("MDBList",15,D.muted)
     }
 }

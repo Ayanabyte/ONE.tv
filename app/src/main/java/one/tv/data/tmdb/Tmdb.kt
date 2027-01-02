@@ -53,6 +53,7 @@ internal class TmdbSettings(context:Context,private val provider:String="tmdb"){
     fun save(value:String):Boolean {
         val valid=when(provider){
             "omdb"->value.matches(Regex("[a-zA-Z0-9]{6,32}"))
+            "mdblist"->value.matches(Regex("[A-Za-z0-9._~-]{16,128}"))
             "tvdb"->value.matches(Regex("[A-Za-z0-9._~-]{16,512}"))
             "tvdb_pin"->value.matches(Regex("[A-Za-z0-9_-]{1,64}"))
             "ratings"->value.matches(Regex("github_pat_[A-Za-z0-9_]{40,245}"))
