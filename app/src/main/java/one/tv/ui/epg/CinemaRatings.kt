@@ -174,21 +174,75 @@ private fun descriptorLines(tag:CinemaRatings.Tag):Pair<String,String?> = when(t
     }
 }
 
+/** Right-hand ratings panel. All seven descriptors fit without covering the timeline. */
+@Composable internal fun CinemaRatingsPanel(age:String,advisories:List<Advisory>,now:Long,showClock:Boolean){
+    val key=CinemaRatings.age(age)
+    val rating=CinemaRatings.ages[key]
+    val tags=CinemaRatings.group(advisories)
+    val compact=tags.size>5
+    val height=if(compact)36 else if(tags.size==5)52 else 64
+    val iconSize=if(compact)32 else 48
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(3.px)){
+        Row(Modifier.fillMaxWidth().height(62.px),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(10.px)){
+            if(rating!=null){
+                Row(Modifier.weight(1f).testTag("cinema-age"),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(10.px)){
+                    val mark=ageMark(key)
+                    Box(Modifier.size(63.px,48.px).background(rating.color,RoundedCornerShape(7.px))
+                        .semantics { contentDescription=mark },contentAlignment=Alignment.Center){
+                        CinemaFit(mark,29,Modifier.fillMaxWidth(),if(key in setOf("7","12","tp","0"))D.ink else Color.White)
+                    }
+                    CinemaText(rating.name.lowercase().replaceFirstChar { it.uppercase() },23,Color.White,Modifier.weight(1f),bold=true,lines=2)
+                }
+            }else Spacer(Modifier.weight(1f))
+            if(showClock){
+                val date=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+                Column(horizontalAlignment=Alignment.End){
+                    CinemaText(D.time(now),42,Color.White,Modifier.testTag("cinema-clock"),bold=true)
+                    CinemaText(date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")),20,D.description)
+                }
+            }
+        }
+        for((tag,lvl) in tags){
+            Row(Modifier.fillMaxWidth().height(height.px).testTag("cinema-descriptor-"+tag.file)
+                .semantics { contentDescription=tag.name },verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(12.px)){
+                Symbol(tag.file,tag.name.take(1),Modifier.size((iconSize+10).px,iconSize.px)
+                    .background(tag.color,RoundedCornerShape(7.px)),D.navy)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.Center){
+                    CinemaText(tag.name,if(compact)16 else 22,tag.color,bold=true)
+                    CinemaText(if(lvl.key=="sd")lvl.name else lvl.key+" · "+lvl.name,if(compact)16 else 21,
+                        if(lvl.key=="sd")D.description else lvl.color,bold=true)
+                }
+                Row(Modifier.width(216.px).height(8.px),horizontalArrangement=Arrangement.spacedBy(5.px)){
+                    repeat(D.segments){index->
+                        Box(Modifier.weight(1f).fillMaxHeight().background(if(index<lvl.count)lvl.color else D.progressTrack,RoundedCornerShape(5.px)))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Equal badge dimensions and original, unmodified source logos. */
 @Composable internal fun ProviderScoreBadges(raw:String){
     val scores=ProviderScores.parse(raw)
     if(scores.isEmpty())return
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+    val badgeWidth=minOf(138f,((maxWidth.value*2f)-12f*(scores.size-1)-(if(raw.split('·').any { it.trim()=="MDBList" })110f else 0f))/scores.size).coerceAtLeast(58f)
     Row(horizontalArrangement=Arrangement.spacedBy(12.px),verticalAlignment=Alignment.CenterVertically){
         for(score in scores){
             val color=when(score.source){"IMDb"->Color(0xFFF6C700);"Metacritic"->Color(0xFFFFCC33);else->Color(0xFFF5F5F5)}
-            Row(Modifier.size(138.px,36.px).background(color,RoundedCornerShape(5.px))
+            Row(Modifier.size(badgeWidth.px,36.px).background(color,RoundedCornerShape(5.px))
                 .testTag("score-"+score.icon).semantics { contentDescription=score.description+" "+score.note }.padding(horizontal=6.px),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.px)){
-                Symbol(score.icon,score.short,Modifier.size(61.px,30.px),Color.Black)
+                Symbol(score.icon,score.short,Modifier.size((badgeWidth*.44f).px,30.px),Color.Black)
                 Box(Modifier.width(1.px).height(22.px).background(Color.Black.copy(alpha=.30f)))
                 CinemaFit(score.note.replace('.',','),23,Modifier.weight(1f),Color.Black)
             }
         }
         if(raw.split('·').any { it.trim()=="MDBList" })CinemaText("MDBList",15,D.muted)
     }
+}
 }

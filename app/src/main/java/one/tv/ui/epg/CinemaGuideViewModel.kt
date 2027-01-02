@@ -108,7 +108,10 @@ internal class CinemaGuideViewModel(private val repo:CatalogRepository):ViewMode
         val index=groups.indexOfFirst { g->g.broadcasts.any { it.editorId()==(edited ?: live)?.editorId() } }
             .takeIf { it>=0 } ?: s.focus.coerceAtMost(maxOf(0,groups.lastIndex))
         val first=(index-3).coerceIn(0,maxOf(0,groups.size-D.rows))
-        current.value=s.copy(channels=groups,first=first,focus=index,live=live,revision=s.revision+1,rows=emptyMap())
+        val now=if(edited==null && s.channels.isEmpty())System.currentTimeMillis() else s.now
+        val start=if(edited==null && s.channels.isEmpty())now/D.interval*D.interval else s.start
+        val cursor=if(edited==null && s.channels.isEmpty())now else s.cursor
+        current.value=s.copy(channels=groups,first=first,focus=index,live=live,revision=s.revision+1,rows=emptyMap(),now=now,start=start,cursor=cursor)
         refresh()
     }
     // Batch editing can reorder the list without discarding the programme rows.

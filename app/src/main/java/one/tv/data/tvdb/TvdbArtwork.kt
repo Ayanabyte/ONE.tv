@@ -123,15 +123,53 @@ internal object TvdbArtwork {
             .singleOrNull()
     }
 
-    private fun episodeRecord(id:Int,identity:ProgrammeIdentity,get:(String,Map<String,String>)->JSONObject):JSONObject?{
-        if(identity.season==null || identity.conflict || (identity.episode==null && identity.subtitle.isBlank()))return null
-        val params=mutableMapOf("page" to "0","season" to identity.season.toString())
-        if(identity.episode!=null)params["episodeNumber"]=identity.episode.toString()
-        val spanish=try { get("series/$id/episodes/official/spa",params) }catch(_:IOException){null}
-        matchingEpisode(identity,spanish)?.let { return it }
-        // An English response is useful only if it preserves the exact episode identity.
-        val fallback=try { get("series/$id/episodes/official",params) }catch(_:IOException){null}
-        return matchingEpisode(identity,fallback)
+    internal fun matchUnnumberedEpisode(identity:ProgrammeIdentity,description:String,episodes:List<JSONObject>):JSONObject?{
+        if(identity.conflict)return null
+        val title=Tmdb.normalize(identity.subtitle)
+        val synopsis=Tmdb.normalize(description)
+        val titleUsable=title.length>=6 && title!=Tmdb.normalize(identity.title) &&
+            !title.matches(Regex("(?i)(episodio|capitulo|temporada) *[0-9]*"))
+        val descriptionUsable=synopsis.length>=65
+        if(!titleUsable && !descriptionUsable)return null
+        val candidates=episodes.filter {
+            it.optInt("seasonNumber",-1)>=0 && it.optInt("number",-1)>0 &&
+                (identity.season==null || it.optInt("seasonNumber")==identity.season) &&
+                (identity.episode==null || it.optInt("number")==identity.episode)
+        }
+        fun unique(matches:List<JSONObject>)=matches.distinctBy { it.optInt("id") }.singleOrNull()
+        val byTitle=if(titleUsable)candidates.filter { Tmdb.normalize(it.str("name"))==title } else emptyList()
+        val bySynopsis=if(descriptionUsable)candidates.filter { Tmdb.normalize(it.str("overview"))==synopsis } else emptyList()
+        if(byTitle.isNotEmpty() && bySynopsis.isNotEmpty())return unique(byTitle.filter { a->bySynopsis.any { it.optInt("id")==a.optInt("id") } })
+        return unique(byTitle.ifEmpty { bySynopsis })
+    }
+
+    private fun episodeRecord(id:Int,identity:ProgrammeIdentity,get:(String,Map<String,String>)->JSONObject,description:String=""):JSONObject?{
+        if(identity.conflict)return null
+        val params=mutableMapOf("page" to "0")
+        identity.season?.let { params["season"]=it.toString() }
+        identity.episode?.let { params["episodeNumber"]=it.toString() }
+        if(identity.hasEpisode){
+            val spanish=try { get("series/$id/episodes/official/spa",params) }catch(_:IOException){null}
+            matchingEpisode(identity,spanish)?.let { return it }
+            val fallback=try { get("series/$id/episodes/official",params) }catch(_:IOException){null}
+            return matchingEpisode(identity,fallback)
+        }
+        if(identity.subtitle.isBlank() && description.length<65)return null
+        // Search bounded pages and only accept a unique match after the complete
+        // filtered list has been read. Never assign a number from an incomplete search.
+        fun scan(path:String):JSONObject?{
+            val all=mutableListOf<JSONObject>()
+            for(page in 0..7){
+                params["page"]=page.toString()
+                val response=try { get(path,params) }catch(_:IOException){return null}
+                val data=response.optJSONObject("data") ?: return null
+                all+=data.optJSONArray("episodes").objects()
+                if(response.optJSONObject("links")?.str("next").orEmpty().isBlank())
+                    return matchUnnumberedEpisode(identity,description,all)
+            }
+            return null
+        }
+        return scan("series/$id/episodes/official/spa") ?: scan("series/$id/episodes/official")
     }
 
     internal fun preferredText(spanish:String,english:String)=spanish.ifBlank { english }
@@ -162,7 +200,7 @@ internal object TvdbArtwork {
         val q=Tmdb.query(show) ?: return@withPermit null
         val identity=ProgrammeIdentity.of(show)
         if(identity.conflict)return@withPermit null
-        val key="$q/"+identity.subtitle
+        val key="$q/"+identity.subtitle+if(identity.hasEpisode)"" else "/"+show.start+"/"+show.description.hashCode()
         metadataCache.get(key)?.takeIf { System.currentTimeMillis()-it.first<
             (if(it.second==null)90000L else 30*60000L) }?.let { return@withPermit it.second }
         val stamp=revision
@@ -190,7 +228,7 @@ internal object TvdbArtwork {
                 metadataFields(detail,translated.first,q.year).copy(description=translated.second.ifBlank { detail?.str("overview").orEmpty() },mediaType="movie")
             }else{
                 val id=match.second
-                val record=episodeRecord(id,identity,::get)
+                val record=episodeRecord(id,identity,::get,show.description)
                 val chapterId=record?.optInt("id",0) ?: 0
                 val chapter=if(chapterId>0)translation("episodes/$chapterId") else "" to ""
                 val description=chapter.second.ifBlank { record?.str("overview").orEmpty() }
@@ -226,7 +264,7 @@ internal object TvdbArtwork {
         }catch(_:IOException){null}else null
         val id=inferred?.second ?: byId ?: findTitle(q,get("search",mapOf("query" to q.title,"type" to kind,"limit" to "30")).optJSONArray("data").objects(),kind) ?: return null
         var still=""
-        if(kind=="series")still=image(episodeRecord(id,identity,::get)?.str("image").orEmpty())
+        if(kind=="series" && identity.season!=null)still=image(episodeRecord(id,identity,::get)?.str("image").orEmpty())
         if(episodeOnly)return Art(still=still)
         // Use the official movie/series artwork, not arbitrary chapter images.
         val path=if(kind=="movie")"movies" else "series"

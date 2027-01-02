@@ -12,6 +12,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -62,6 +63,26 @@ class CinemaScreenTest {
         ui.onNodeWithText("Temporada 4 · Episodio 7 · Muerte en el trabajo").assertIsDisplayed()
         ui.onNodeWithText("The Closer T4 E7 Muerte en el trabajo · Muerte en el trabajo").assertDoesNotExist()
     }
+    @Test fun ratingsFitVerticallyAtTheRightOfThePosterAndDetails(){
+        val old=cinemaSample()
+        val p=old.selected!!.copy(age="12")
+        val warnings=CinemaRatings.tags.values.map { Advisory(it.file,it.name,2) }
+        ui.setContent { CompositionLocalProvider(LocalInspectionMode provides true) {
+            CinemaScreen(old,CinemaDetail(p,warnings,"movie"),ChannelLogos(ui.activity))
+        } }
+        val age=ui.onNodeWithTag("cinema-age").getUnclippedBoundsInRoot()
+        val clock=ui.onNodeWithTag("cinema-clock").getUnclippedBoundsInRoot()
+        assertTrue(age.right<=clock.left)
+        var last=age.bottom
+        CinemaRatings.tags.keys.forEach { id ->
+            val node=ui.onNodeWithTag("cinema-descriptor-"+id)
+            node.assertIsDisplayed()
+            val bounds=node.getUnclippedBoundsInRoot()
+            assertTrue(bounds.top>=last)
+            last=bounds.bottom
+        }
+    }
+
     @Test fun cardsKeepTheirWidthWhenTheNumberOfWarningsChanges(){
         val warnings=mutableStateOf(listOf(Advisory("violencia","Violencia",2)))
         ui.setContent {

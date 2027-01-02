@@ -14,11 +14,13 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
         // Verified local/original names refer to the same 2007 film, not the sequel.
         private val celebrityTitle="Los gemelos reforman dos veces: Edición Celebrity"
         private val celebrityTitles=setOf("los gemelos reforman dos veces edicion celebrity","celebrity iou")
+        private val hawaiiTitles=setOf("hawai 5 0","hawaii 5 0","hawaii five 0","hawai cinco cero","hawai i 5 0")
         private val betaTitles=setOf("beta podcast","betapodcast")
         private val surfTitles=setOf("bojos pel surf","locos por el surf","surf s up","surfs up")
         fun canonicalTitle(value:String,series:Boolean=false):String=when{
             normalize(value) in surfTitles -> "Surf's Up"
             normalize(value) in celebrityTitles -> "Celebrity IOU"
+            normalize(value) in hawaiiTitles -> "Hawaii Five-0"
             normalize(value) in betaTitles -> "Beta Podcast"
             series && normalize(value) in setOf("big bang","big bang theory","the big bang theory") -> "The Big Bang Theory"
             else -> value
@@ -48,8 +50,10 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
             val metaPair=pair.find(episode)
             val s1=titleSeason?.groupValues?.getOrNull(1)?.toIntOrNull()
             val s2=(metaPair ?: seasonMarker.find(episode))?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: seasonMarker.find(subtitle)?.takeIf { it.range.first==0 }?.groupValues?.getOrNull(1)?.toIntOrNull()
             val e1=if(titlePair!=null)titlePair.groupValues[2].toIntOrNull() else titleEpisode?.groupValues?.getOrNull(1)?.toIntOrNull()
-            val subtitleNumber=episodeMarker.find(subtitle.trim())?.takeIf { it.range.first==0 }?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val subtitleNumber=pair.find(subtitle.trim())?.takeIf { it.range.first==0 }?.groupValues?.getOrNull(2)?.toIntOrNull()
+                ?: episodeMarker.find(subtitle.trim())?.takeIf { it.range.first==0 }?.groupValues?.getOrNull(1)?.toIntOrNull()
             val e2=if(metaPair!=null)metaPair.groupValues[2].toIntOrNull() else episodeMarker.find(episode)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: subtitleNumber
             val conflict=(s1!=null && s2!=null && s1!=s2) || (e1!=null && e2!=null && e1!=e2)
             val season=if(conflict)null else s2 ?: s1
@@ -62,7 +66,7 @@ internal data class ProgrammeIdentity(val title:String,val season:Int?,val episo
         fun matchingTitle(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean {
             if(normalize(a.title)==normalize(b.title))return true
             val titles=setOf(normalize(a.title),normalize(b.title))
-            return ((a.isSeries || b.isSeries) && titles.all { it in setOf("big bang","big bang theory","the big bang theory") }) || titles.all { it in surfTitles } || titles.all { it in celebrityTitles } || titles.all { it in betaTitles }
+            return ((a.isSeries || b.isSeries) && titles.all { it in setOf("big bang","big bang theory","the big bang theory") }) || titles.all { it in surfTitles } || titles.all { it in celebrityTitles } || titles.all { it in betaTitles } || titles.all { it in hawaiiTitles }
         }
         fun compatible(a:ProgrammeIdentity,b:ProgrammeIdentity):Boolean =
             !a.conflict && !b.conflict && matchingTitle(a,b) && (a.season==null || b.season==null || a.season==b.season) &&

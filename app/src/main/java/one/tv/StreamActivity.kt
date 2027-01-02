@@ -15,6 +15,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -83,6 +84,7 @@ class StreamActivity : ComponentActivity() {
     private var previewBounds by mutableStateOf<android.graphics.Rect?>(null)
     private var playbackGuide by mutableStateOf<PlaybackGuide?>(null)
     private val guideKeys=mutableSetOf<Int>()
+    private var zapJob:Job?=null
 
     override fun dispatchKeyEvent(event:KeyEvent):Boolean {
         val code=event.keyCode
@@ -92,39 +94,53 @@ class StreamActivity : ComponentActivity() {
             return true
         }
         if(event.action==KeyEvent.ACTION_UP && guideKeys.remove(code)) return true
-        if(playing && section=="TV" && (code==KeyEvent.KEYCODE_DPAD_UP || code==KeyEvent.KEYCODE_DPAD_RIGHT) &&
+        if(playing && section=="TV" && code in setOf(KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN)){
+            if(event.action==KeyEvent.ACTION_DOWN && playbackGuide==null)zap(if(code==KeyEvent.KEYCODE_CHANNEL_UP)1 else -1)
+            return true
+        }
+        if(playing && section=="TV" && (code==KeyEvent.KEYCODE_DPAD_UP || code==KeyEvent.KEYCODE_DPAD_RIGHT || code==KeyEvent.KEYCODE_GUIDE || code==KeyEvent.KEYCODE_INFO) &&
             event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0){
-            openPlaybackGuide(full=code==KeyEvent.KEYCODE_DPAD_RIGHT)
+            openPlaybackGuide(full=code==KeyEvent.KEYCODE_DPAD_RIGHT || code==KeyEvent.KEYCODE_GUIDE)
             guideKeys.add(code)
             return true
         }
         return super.dispatchKeyEvent(event)
     }
 
+    private fun zap(step:Int){
+        if(zapJob?.isActive==true)return
+        val current=entries.getOrNull(selected) ?: return
+        zapJob=lifecycleScope.launch {
+            val groups=LiveChannelNavigation.groups(this@StreamActivity,LiveChannelNavigation.local(this@StreamActivity))
+            if(!playing || !resumed || playbackGuide!=null || entries.getOrNull(selected)!=current)return@launch
+            adjacentBroadcast(groups,Broadcast.Internet(current),step,
+                GuideChannelSettings.hidden(one.tv.system.preferences.OnePreferences.sources(this@StreamActivity)))?.let(::tuneLive)
+        }
+    }
+
+    private fun tuneLive(next:Broadcast){
+        when(next){
+            is Broadcast.Internet -> {
+                intent.removeExtra("cinemaReplay")
+                if(directSource!=null){ entries=listOf(next.entry);play(0) }
+                else {
+                    val index=entries.indexOfFirst { it.source==next.entry.source && it.channel.id==next.entry.channel.id }
+                    if(index>=0)play(index) else { entries=entries+next.entry;play(entries.lastIndex) }
+                }
+            }
+            is Broadcast.Terrestrial -> {
+                setResult(Activity.RESULT_OK,Intent().putExtra("guideTdtChannel",next.channel.id))
+                finish()
+            }
+        }
+    }
+
     private fun openPlaybackGuide(editOpacity:Boolean=false,full:Boolean=false){
         val current=entries[selected]
-        playbackGuide=PlaybackGuide(this,{
-            withContext(Dispatchers.IO){
-                val selection=TdtSelection(this@StreamActivity)
-                try {
-                    Channels.load(this@StreamActivity).filter {
-                        selection.includes(it) && selection.type(it)==Channels.Service.TV
-                    }
-                } catch(_:RuntimeException){ emptyList() }
-            }
-        },{ !intent.hasExtra("cinemaReplay") && it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id },{
-            when(it){
-                is Broadcast.Internet -> {
-                    intent.removeExtra("cinemaReplay")
-                    entries=listOf(it.entry)
-                    play(0)
-                }
-                is Broadcast.Terrestrial -> {
-                    setResult(Activity.RESULT_OK,Intent().putExtra("guideTdtChannel",it.channel.id))
-                    finish()
-                }
-            }
-        },{playbackGuide=null; previewBounds=null})
+        playbackGuide=PlaybackGuide(this,{LiveChannelNavigation.local(this)},
+            { !intent.hasExtra("cinemaReplay") && it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id },
+            ::tuneLive,{playbackGuide=null; previewBounds=null},
+            { it is Broadcast.Internet && it.entry.source==current.source && it.entry.channel.id==current.channel.id })
         if(editOpacity) playbackGuide?.startOpacityEdit()
         if(full) playbackGuide?.startFullGuide { previewBounds=it }
     }
@@ -165,6 +181,7 @@ class StreamActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); resumed=true }
     override fun onPause() {
+        zapJob?.cancel()
         playbackGuide=null
         previewBounds=null
         guideKeys.clear()
@@ -367,7 +384,7 @@ class StreamActivity : ComponentActivity() {
                             true
                         }
                         KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                            if(key.action==KeyEvent.ACTION_DOWN && entries.size>1) {
+                            if(key.action==KeyEvent.ACTION_DOWN && section!="TV" && entries.size>1) {
                                 val step=if(key.keyCode==KeyEvent.KEYCODE_CHANNEL_UP) 1 else -1
                                 play((selected+entries.size+step)%entries.size)
                             }

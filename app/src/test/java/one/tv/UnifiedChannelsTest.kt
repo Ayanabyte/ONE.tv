@@ -22,6 +22,18 @@ class UnifiedChannelsTest {
         assertEquals(1,(group.preferred as Broadcast.Terrestrial).index)
     }
 
+    @Test fun zappingUsesVisibleUnifiedOrderAndWraps(){
+        val a=Broadcast.Terrestrial(2,Channels.Channel(22L,"input","2","Antena 3",1,Channels.Service.TV))
+        val b=Broadcast.Internet(iptv("Energy"))
+        val c=Broadcast.Terrestrial(0,Channels.Channel(11L,"input","1","La 1",1,Channels.Service.TV))
+        val hidden=ChannelGroup("hidden",listOf(Broadcast.Internet(iptv("Oculto"))))
+        val groups=listOf(ChannelGroup("a",listOf(a)),hidden,ChannelGroup("b",listOf(b)),ChannelGroup("c",listOf(c)))
+        assertEquals(b,adjacentBroadcast(groups,a,1,setOf("hidden")))
+        assertEquals(a,adjacentBroadcast(groups,b,-1,setOf("hidden")))
+        assertEquals(c,adjacentBroadcast(groups,a,-1,setOf("hidden")))
+        assertEquals(a,adjacentBroadcast(groups,c,1,setOf("hidden")))
+    }
+
     @Test fun keepsDistinctStationsAndExcludesRadio(){
         val channels=unifyChannels(listOf(tdt("Radio",Channels.Service.RADIO)),listOf(
             iptv("Canal + FHD"),iptv("Canal + 4K"),iptv("Canal 2 HD"),iptv("Canal HD")

@@ -260,6 +260,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         else library(tab);
     }
     void dashboardTune(int position) { select(position); }
+    boolean isTdtPlaying(int position) { return !destroyed && resumed && tuning && nav.screen == Navigation.Screen.LIVE && index == position && playbackGuide == null; }
     void dashboardReload() { load(); }
     void dashboardSettings() { openSettings(); }
 
@@ -268,7 +269,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if (playbackGuide != null || overlay == null) return;
         stopPlayback();
         DashboardWorkGate.setGuideVisible(true);
-        PlaybackGuide guide = PlaybackGuide.forTdt(this, List.copyOf(channels), -1);
+        PlaybackGuide guide = PlaybackGuide.forTdt(this, List.copyOf(channels), -1, index);
         playbackGuide = guide;
         fullPlaybackGuide = true;
         guide.startFullGuide(bounds -> kotlin.Unit.INSTANCE);
@@ -549,7 +550,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if (playbackGuide != null) {
                 closePlaybackGuide();
             } else {
-                openPlaybackGuide(false, code == KeyEvent.KEYCODE_DPAD_RIGHT);
+                openPlaybackGuide(false, code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_GUIDE);
                 Log.i(TAG, "Playback guide opened from key=" + code);
             }
             consumed.add(code);
@@ -569,7 +570,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         }
         if(nav.screen!=Navigation.Screen.LIVE)return super.dispatchKeyEvent(e);
-        if(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_CHANNEL_DOWN){select(index+(code==KeyEvent.KEYCODE_CHANNEL_UP?1:-1));consumed.add(code);return true;}
+        if(code==KeyEvent.KEYCODE_CHANNEL_UP||code==KeyEvent.KEYCODE_CHANNEL_DOWN){LiveChannelNavigation.stepTdt(this,List.copyOf(channels),index,code==KeyEvent.KEYCODE_CHANNEL_UP?1:-1);consumed.add(code);return true;}
         if(hbb!=null&&hbb.key(code)){consumed.add(code);return true;}
         if(code>=183&&code<=185)return super.dispatchKeyEvent(e);
         if(code==KeyEvent.KEYCODE_DPAD_LEFT&&(hbb==null||!hbb.interactive())){screen(Navigation.Screen.CHANNELS);consumed.add(code);return true;}

@@ -26,6 +26,24 @@ class TvdbMetadataTest {
         assertEquals(12,TvdbArtwork.matchingEpisode(ProgrammeIdentity.parse("Big Bang","T8","Segundo capítulo"),response)?.optInt("id"))
         assertNull(TvdbArtwork.matchingEpisode(ProgrammeIdentity.parse("Big Bang","T8","Capítulo desconocido"),response))
     }
+    @Test fun matchesUnnumberedEpisodesOnlyWithUniqueEvidence(){
+        val episodes=listOf(
+            JSONObject("""{"id":11,"seasonNumber":8,"number":14,"name":"El caso de la isla","overview":"Una descripción suficientemente específica de este capítulo y su investigación distinta de las demás."}"""),
+            JSONObject("""{"id":12,"seasonNumber":9,"number":3,"name":"La investigación","overview":"Otra descripción"}"""))
+        val identity=ProgrammeIdentity.parse("Hawái 5.0","","El caso de la isla")
+        assertEquals(11,TvdbArtwork.matchUnnumberedEpisode(identity,"",episodes)?.optInt("id"))
+        assertNull(TvdbArtwork.matchUnnumberedEpisode(ProgrammeIdentity.parse("Hawái 5.0"),"",episodes))
+        val duplicate=JSONObject("""{"id":13,"seasonNumber":10,"number":5,"name":"El caso de la isla"}""")
+        assertNull(TvdbArtwork.matchUnnumberedEpisode(identity,"",episodes+duplicate))
+    }
+    @Test fun partialEpgNumberDoesNotHideVerifiedCompleteNumber(){
+        val c=RuntimeEnvironment.getApplication()
+        TvdbSettings(c).enable(true)
+        val p=GridProgramme(0,60000,"Hawái 5.0","","","","","","","",episode="T8",genre="Serie")
+        val enriched=MetadataPriority.enrich(c,p,null,null,true,TvdbMetadata(episodeNumber="T8 E14",episodeMatched=true,mediaType="tv"))
+        assertEquals("T8 E14",enriched.episode)
+    }
+
     @Test fun tvdbIsSelectableForArtworkAndMetadata(){
         val c=RuntimeEnvironment.getApplication()
         TvdbSettings(c).enable(true)

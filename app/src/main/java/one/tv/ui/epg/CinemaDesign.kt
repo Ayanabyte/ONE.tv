@@ -14,6 +14,9 @@ internal object CinemaDesign {
     const val poster=229
     const val posterH=344
     const val info=317
+    const val ratingX=1260
+    const val detailH=344
+    const val detailW=ratingX-info-28
     const val videoH=264
     const val videoW=videoH*16f/9
     const val videoX=width-margin-videoW
@@ -87,4 +90,3 @@ internal object CinemaDesign {
 internal val Int.px get()=(this/2f).dp
 internal val Float.px get()=(this/2f).dp
 internal val Int.typeSize get()=(this/2f).sp
-

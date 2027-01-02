@@ -60,7 +60,8 @@ internal class FullGuide(
     private val dismiss: ()->Unit,
     private val preview: (Rect?)->Unit,
     private val edited: (Broadcast)->Unit,
-    private val tdtPreview:TdtGuidePreview?=null
+    private val tdtPreview:TdtGuidePreview?=null,
+    private val anchor:(Broadcast)->Boolean=playing
 ){
     private val halfHour=30*60000L
     private val tickCount=4
@@ -119,7 +120,7 @@ internal class FullGuide(
         savedHidden=GuideChannelSettings.hidden(prefs).toSet()
         savedFavourites=GuideChannelSettings.favourites(prefs).toSet()
         val visibleGroups=groups
-        val match=if(editedChannel==null)visibleGroups.indexOfFirst { it.broadcasts.any(playing) }
+        val match=if(editedChannel==null)visibleGroups.indexOfFirst { it.broadcasts.any(anchor) }
             else visibleGroups.indexOfFirst { group -> group.broadcasts.any { it.editorId()==editedChannel.editorId() } }
         index=if(match>=0)match else index.coerceIn(0,visibleGroups.lastIndex.coerceAtLeast(0))
         first=if(editedChannel==null) index.coerceAtMost((visibleGroups.size-visibleCount).coerceAtLeast(0))

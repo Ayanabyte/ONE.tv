@@ -80,3 +80,17 @@ private fun orderGuideChannels(groups:List<ChannelGroup>,prefs:android.content.S
     val order=prefs?.getString("editor.order","").orEmpty().split('|').withIndex().associate { it.value to it.index }
     return groups.sortedBy { order[it.key] ?: Int.MAX_VALUE }
 }
+
+/** One shared order for the EPG, channel list and both playback engines. */
+internal fun adjacentBroadcast(groups:List<ChannelGroup>,current:Broadcast?,step:Int,hidden:Set<String>):Broadcast?{
+    if(groups.isEmpty() || step==0)return null
+    val currentId=current?.editorId()
+    val from=groups.indexOfFirst { g->g.broadcasts.any { it.editorId()==currentId } }
+    val direction=if(step>0)1 else -1
+    val start=if(from>=0)from else if(direction>0)-1 else 0
+    for(offset in 1..groups.size){
+        val g=groups[Math.floorMod(start+direction*offset,groups.size)]
+        if(g.key !in hidden && g.broadcasts.none { it.editorId()==currentId })return g.preferred
+    }
+    return null
+}

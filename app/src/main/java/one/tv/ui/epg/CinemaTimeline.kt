@@ -64,9 +64,9 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                 Box(Modifier.offset((x-1).coerceIn(0f,D.track-2f).px,34.px).size(2.px,9.px).background(D.muted))
             }
         }
-        LazyColumn(Modifier.offset(y=D.gridStart.px).height((height-D.gridStart).px).fillMaxWidth(),
-            verticalArrangement=Arrangement.spacedBy(D.spacing.px),userScrollEnabled=false){
-            itemsIndexed(s.visible,key={_,g->g.key}){i,g->
+        Column(Modifier.offset(y=D.gridStart.px).height((height-D.gridStart).px).fillMaxWidth(),
+            verticalArrangement=Arrangement.spacedBy(D.spacing.px)){
+            s.visible.forEachIndexed { i,g -> key(g.key){
                 val active=i+s.first==s.focus
                 val list=s.rows[g.key]
                 Row(Modifier.height(D.rowH.px).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -103,7 +103,7 @@ internal fun safeTextArea(left:Float,right:Float,cut:Float,needed:Float):Pair<Fl
                         }
                     }
                 }
-            }
+            } }
         }
         if(nowX>=0 && nowX<D.track){
             val offset=D.axis-D.margin

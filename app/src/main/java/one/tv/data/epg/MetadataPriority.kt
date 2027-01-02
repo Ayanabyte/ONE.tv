@@ -51,8 +51,17 @@ internal object MetadataPriority {
         val synopsis=if(exact.isNotBlank())exact else if(fallback.isNotBlank())"Sinopsis de la serie: "+fallback else p.description
         val rawTitle=if(hasEpisode)q?.title ?: p.title else p.title
         val title=select("title",rawTitle,t?.displayTitle,tr?.displayTitle,"metadata",v?.title).ifBlank { p.title }
-        val episode=select("episode",p.episode.ifBlank { if(q?.season!=null && q.episode!=null)"T${q.season} E${q.episode}" else "" },
-            t?.episodeNumber,tr?.episodeNumber,"metadata",v?.episodeNumber)
+        val original=ProgrammeIdentity.of(p)
+        val epgNumber=p.episode.ifBlank { if(q?.season!=null && q.episode!=null)"T${q.season} E${q.episode}" else "" }
+        fun complete(value:String?):String?=value?.takeIf {
+            val candidate=ProgrammeIdentity.parse(original.title,it)
+            candidate.hasEpisode && ProgrammeIdentity.compatible(original,candidate)
+        }
+        // A season-only EPG value must not suppress a verified complete episode from another provider.
+        val episode=select("episode",complete(epgNumber).orEmpty(),complete(t?.episodeNumber),complete(tr?.episodeNumber),
+            "metadata",complete(v?.episodeNumber)).ifBlank {
+            select("episode",epgNumber,t?.episodeNumber,tr?.episodeNumber,"metadata",v?.episodeNumber)
+        }
         val subtitle=select("episodeTitle",p.subtitle.ifBlank {
             if(hasEpisode) p.title.substringAfter(Regex("(?i)\\b(?:T|S)\\s*\\d{1,2}\\s*E\\s*\\d{1,3}\\b").find(p.title)?.value ?: p.title,"").trim(' ','-',':') else ""
         },t?.episodeTitle,tr?.episodeTitle,"metadata",v?.episodeTitle)

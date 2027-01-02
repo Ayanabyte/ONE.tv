@@ -35,7 +35,8 @@ internal class PlaybackGuide(
     private val terrestrial: suspend () -> List<Channels.Channel>,
     private val playing: (Broadcast) -> Boolean,
     private val tune: (Broadcast) -> Unit,
-    private val dismiss: () -> Unit
+    private val dismiss: () -> Unit,
+    private val anchor:(Broadcast)->Boolean=playing
 ) {
     private val preferences = one.tv.system.preferences.OnePreferences.home(context)
     private var savedOpacity = preferences.getString("guideOpacity","63 %")
@@ -62,10 +63,10 @@ internal class PlaybackGuide(
 
     fun startFullGuide(preview:(android.graphics.Rect?)->Unit) {
         if(preferences.getString("guideDesign","Clásica")==cinemaChoice){
-            cinema=CinemaGuide(context,repository,logos,playing,tune,dismiss,preview,::reloadEditedChannels)
+            cinema=CinemaGuide(context,repository,logos,playing,tune,dismiss,preview,::reloadEditedChannels,anchor)
             return
         }
-        fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss,preview,::reloadEditedChannels)
+        fullGuide=FullGuide(context,repository,logos,playing,tune,dismiss,preview,::reloadEditedChannels,anchor=anchor)
     }
 
     private var synopsisScroll:ScrollState?=null
@@ -164,7 +165,7 @@ internal class PlaybackGuide(
             localChannels=local
             internetChannels=online
             val result = withContext(Dispatchers.Default){ unifyChannels(local,online,sourcePreferences,includeHidden=fullGuide!=null || cinema!=null) }
-            index = result.indexOfFirst { it.broadcasts.any(playing) }.coerceAtLeast(0)
+            index = result.indexOfFirst { it.broadcasts.any(anchor) }.coerceAtLeast(0)
             groups = result
             fullGuide?.setChannels(result)
             cinema?.setChannels(result)
@@ -333,11 +334,11 @@ internal class PlaybackGuide(
             }
         }
 
-        @JvmStatic fun forTdt(host:MainActivity,channels:List<Channels.Channel>,index:Int):PlaybackGuide =
+        @JvmStatic @JvmOverloads fun forTdt(host:MainActivity,channels:List<Channels.Channel>,index:Int,anchorIndex:Int=index):PlaybackGuide =
             PlaybackGuide(host,{channels},{ it is Broadcast.Terrestrial && it.index==index },
                 { when(it){
                     is Broadcast.Terrestrial -> host.dashboardTune(it.index)
                     is Broadcast.Internet -> StreamActivity.openChannel(host,it.entry)
-                } },host::closePlaybackGuide)
+                } },host::closePlaybackGuide,{ it is Broadcast.Terrestrial && it.index==anchorIndex })
     }
 }

@@ -178,33 +178,24 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
         chapter.takeIf(String::isNotBlank)).joinToString(" · "))
 }
 
-@Composable private fun CinemaInfo(info:CinemaDetail,now:Long,showClock:Boolean){
+@Composable private fun CinemaInfo(info:CinemaDetail,now:Long){
     val p=info.show
     val q=Tmdb.query(p)
     val heading=cinemaHeading(p,info.kind ?: q?.type)
     val kind=when(info.kind ?: q?.type){"movie"->"PELÍCULA";"tv","show"->"SERIE";else->""}
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceBetween){
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(20.px)){
-            Column(Modifier.weight(1f)){
-                if(kind.isNotEmpty())CinemaText(kind,15,D.label)
-                CinemaText(heading.title,D.title,Color.White,bold=true)
-            }
-            if(showClock){
-                val date=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
-                Column(horizontalAlignment=Alignment.End){
-                    CinemaText(D.time(now),40,Color.White,Modifier.testTag("cinema-clock"),bold=true)
-                    CinemaText(date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")),20,D.description)
-                }
-            }
+        Column {
+            if(kind.isNotEmpty())CinemaText(kind,19,D.cyan,bold=true)
+            CinemaText(heading.title,D.title,Color.White,bold=true)
         }
         if(heading.episodeLine.isNotBlank())CinemaText(heading.episodeLine,26,Color.White,lines=1)
         CinemaText(listOfNotNull(p.year,p.genre.replace(" / "," · "),D.duration((p.end-p.start)/60000))
             .filter { it.isNotBlank() && it!="null" }.joinToString(" · "),D.meta,D.amber,bold=true)
         ProviderScoreBadges(p.providerScores)
-        if(p.description.isNotBlank())CinemaText(p.description,D.synopsis,D.description,lines=if(heading.episodeLine.isBlank())3 else 2)
+        if(p.description.isNotBlank())CinemaText(p.description,24,D.description,lines=if(heading.episodeLine.isBlank())4 else 3)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.px)){
             CinemaText(D.time(p.start)+" – "+D.time(p.end),D.meta,D.amber,bold=true)
-            Box(Modifier.size(D.progress.px,D.progressH.px).background(D.progressTrack)){
+            Box(Modifier.weight(1f).height(9.px).clip(RoundedCornerShape(5.px)).background(D.progressTrack)){
                 val fraction=((now-p.start).toFloat()/(p.end-p.start).coerceAtLeast(1)).coerceIn(0f,1f)
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(D.cyan))
             }
@@ -229,12 +220,14 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
             Box(Modifier.size(960.dp,540.dp).align(Alignment.Center).background(Color.Black)){
                 val poster=Modifier.offset(D.margin.px,D.top.px).size(D.poster.px,D.posterH.px).clip(RoundedCornerShape(D.radius.px))
                 if(s.selected!=null)CinemaArtwork(s.selected!!,s.group,s.revision,artworkRepo,poster) else Box(poster.background(D.station))
-                Box(Modifier.offset(D.info.px,D.top.px).size((D.width-D.margin-D.info).px,D.videoH.px)){
-                    if(info!=null)CinemaInfo(info,s.now,OnePreferences.home(context).getBoolean("clock",true))
+                Box(Modifier.offset(D.info.px,D.top.px).size(D.detailW.px,D.detailH.px)){
+                    if(info!=null)CinemaInfo(info,s.now)
                     else CinemaText(if(s.channels.isEmpty())"Guía TV" else "Sin programación disponible",32,D.muted)
                 }
-                if(info!=null)Box(Modifier.offset(D.info.px,D.labels.px).size((D.width-D.margin-D.info).px,D.labelH.px)){
-                    CinemaLabels(info.show.age,info.warnings)
+                Box(Modifier.offset(D.ratingX.px,(D.top+20).px).size(1.px,(D.detailH-34).px).background(D.outline.copy(alpha=.65f)))
+                Box(Modifier.offset((D.ratingX+25).px,D.top.px).size((D.width-D.margin-D.ratingX-25).px,D.detailH.px)){
+                    CinemaRatingsPanel(info?.show?.age.orEmpty(),info?.warnings.orEmpty(),s.now,
+                        OnePreferences.home(context).getBoolean("clock",true))
                 }
                 Box(Modifier.offset(D.margin.px,D.grid.px)){
                     CinemaTimeline(s,logos,artworkRepo,management)
@@ -252,7 +245,8 @@ internal fun cinemaHeading(p:GridProgramme,kind:String?=null):CinemaHeading {
 
 internal class CinemaGuide(private val context:android.content.Context,private val repo:CatalogRepository,
     private val logos:ChannelLogos,private val playing:(Broadcast)->Boolean,private val tune:(Broadcast)->Unit,
-    private val dismiss:()->Unit,private val preview:(Rect?)->Unit,private val edited:(Broadcast)->Unit){
+    private val dismiss:()->Unit,private val preview:(Rect?)->Unit,private val edited:(Broadcast)->Unit,
+    private val anchor:(Broadcast)->Boolean=playing){
     private val store=androidx.lifecycle.ViewModelStore()
     private val model=androidx.lifecycle.ViewModelProvider(store,object:androidx.lifecycle.ViewModelProvider.Factory{
         @Suppress("UNCHECKED_CAST")
@@ -266,7 +260,7 @@ internal class CinemaGuide(private val context:android.content.Context,private v
     }
     fun setChannels(groups:List<ChannelGroup>,changed:Broadcast?=null){
         if(changed!=null)logos.invalidateLogos()
-        management.setChannels(groups,groups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(playing) },changed)
+        management.setChannels(groups,groups.firstNotNullOfOrNull { it.broadcasts.firstOrNull(anchor) },changed)
     }
     fun key(e:KeyEvent):Boolean{
         if(management.editor.open){
